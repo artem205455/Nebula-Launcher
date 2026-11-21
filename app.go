@@ -778,14 +778,14 @@ func (a *App) ensureClient(ctx context.Context) (*client.State, error) {
 	before, err := client.Status(gameDir)
 	if err != nil {
 		a.logger.Printf("client: %v", err)
-		before = &client.Status{}
+		before = &client.State{}
 	}
 
 	a.setProgress("client", 4, "checking the client", 0, 0)
 	var target *manifest.Manifest
 	if keys.Configured(keys.ClientKeyID) {
 		fetchCtx, cancel := context.WithTimeout(ctx, config.ManifestTimeout)
-		manifest, fetchErr := a.fetchClientManifest(fetchCtx)
+		published, fetchErr := a.fetchClientManifest(fetchCtx)
 		cancel()
 		if fetchErr != nil {
 			if before.Installed && before.Healthy {
@@ -797,7 +797,7 @@ func (a *App) ensureClient(ctx context.Context) (*client.State, error) {
 			}
 			return nil, fmt.Errorf("the client is not installed and the release host could not be read: %w", fetchErr)
 		}
-		target = manifest
+		target = published
 		if before.Installed && before.Healthy && before.Version == strings.TrimPrefix(target.Version, "v") {
 			a.logger.Printf("client: %s is installed and up to date", before.Version)
 			a.setProgress("client", 20, "client "+before.Version+" is up to date", 0, 0)
