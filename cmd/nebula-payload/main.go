@@ -6,10 +6,11 @@
 //	payload/Nebula.exe
 //	payload/versions/1.8.9-forge/1.8.9-forge.json
 //
-// The version profile is not invented: it is the version.json the official Forge
-// installer carries, with its id set to the folder name the launcher uses. The
-// client jar and nebula-files.json are added by the client's build and by
-// `nebula-release file-manifest` in the installer's repository, in that order.
+// The version profile is not invented: it is the launch profile the official
+// Forge installer carries — for 1.8.9, install_profile.json's versionInfo — with
+// its id set to the folder name the launcher uses. The client jar and
+// nebula-files.json are added by the client's build and by
+// `nebula-release filemanifest` in the installer's repository, in that order.
 package main
 
 import (

@@ -91,10 +91,24 @@ milliseconds.
 ## The Forge profile
 
 The launcher does **not** carry a hand-written list of Forge libraries. It takes
-the `version.json` that the official Forge installer embeds, rewrites its `id`
-to the folder name it is stored under (`1.8.9-forge`), and launches with
-`--version 1.8.9-forge`. FML looks the profile up by that name, so the three
-readers of that one document — the launcher, launchwrapper and FML — agree.
+the launch profile from the official Forge installer — for 1.8.9 that is
+`install_profile.json` → `versionInfo`; the newer `version.json` layout does not
+exist in that installer, so both are read — rewrites its `id` to the folder name
+it is stored under (`1.8.9-forge`), and launches with `--version 1.8.9-forge`.
+FML looks the profile up by that name, so the three readers of that one document —
+the launcher, launchwrapper and FML — agree.
+
+Three details of that generation of profile need handling, and each is the
+profile's own answer rather than a guess:
+
+* the Forge entry is `net.minecraftforge:forge:<version>` with **no classifier**,
+  while the only artefact published at that coordinate is the universal jar, so
+  the resolver adds `:universal`;
+* only that one entry names Forge's Maven, so the remaining libraries are tried at
+  Mojang's mirror, then Forge's Maven, then Maven Central — a single-URL resolver
+  would 404 on `lzma`, `vecmath` and `trove4j`;
+* libraries are filtered with `clientreq`/`serverreq` and carry their digests in
+  `checksums`, not in `downloads.artifact`, so both are honoured.
 
 The vanilla half comes from Mojang's own metadata. `Merge(child, parent)` folds
 them together: the child wins wherever it says anything, libraries are

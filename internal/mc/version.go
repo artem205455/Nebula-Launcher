@@ -63,6 +63,13 @@ type Library struct {
 	Natives   map[string]string `json:"natives,omitempty"`
 	Extract   *Extract          `json:"extract,omitempty"`
 	Rules     []Rule            `json:"rules,omitempty"`
+	// Checksums are the SHA-1 digests a pre-1.13 Forge profile publishes for its
+	// own libraries, in the order the mirrors should have them.
+	Checksums []string `json:"checksums,omitempty"`
+	// ClientReq and ServerReq are the pre-1.13 filter flags. A client install
+	// skips a library that says clientreq:false, which is how jline is excluded.
+	ClientReq *bool `json:"clientreq,omitempty"`
+	ServerReq *bool `json:"serverreq,omitempty"`
 }
 
 // LibraryDownloads holds the artefacts of one library.
@@ -262,30 +269,85 @@ func (l Library) ArtifactPath() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return m.Path(), nil
+	return forgeUniversal(m).Path(), nil
 }
 
-// ArtifactURL is the absolute URL the library's jar comes from.
+// ArtifactURL is the first place the library's jar comes from. URLs() is what
+// the downloader actually walks.
 func (l Library) ArtifactURL() (string, error) {
-	if l.Downloads != nil && l.Downloads.Artifact != nil && strings.TrimSpace(l.Downloads.Artifact.URL) != "" {
-		return secureURL(l.Downloads.Artifact.URL), nil
-	}
-	p, err := l.ArtifactPath()
+	urls, err := l.URLs()
 	if err != nil {
 		return "", err
 	}
-	base := strings.TrimSpace(l.URL)
-	if base == "" {
-		base = config.MojangLibraries
+	if len(urls) == 0 {
+		return "", fmt.Errorf("library %q has no download URL", l.Name)
 	}
-	return secureURL(strings.TrimSuffix(base, "/") + "/" + p), nil
+	return urls[0], nil
 }
 
-// ArtifactSHA1 is the digest the publisher states, or "" when it states none
-// (the Forge Maven does not).
+// URLs lists every place a library may be fetched from, most authoritative
+// first.
+//
+// A 1.8.9-era Forge profile names its own Maven url on exactly one entry and
+// leaves the rest to the default, so a single-URL resolver 404s on the Forge
+// extras (lzma, vecmath, trove4j). The fallbacks are the two public Maven
+// repositories those artefacts actually live in; a library that states its own
+// URL is fetched from there and nowhere else.
+func (l Library) URLs() ([]string, error) {
+	if l.Downloads != nil && l.Downloads.Artifact != nil && strings.TrimSpace(l.Downloads.Artifact.URL) != "" {
+		return []string{secureURL(l.Downloads.Artifact.URL)}, nil
+	}
+	rel, err := l.ArtifactPath()
+	if err != nil {
+		return nil, err
+	}
+	var bases []string
+	if declared := strings.TrimSpace(l.URL); declared != "" {
+		bases = append(bases, declared)
+	} else {
+		bases = append(bases, config.MojangLibraries, config.ForgeMaven+"/", mavenCentral)
+	}
+	seen := make(map[string]bool, len(bases))
+	out := make([]string, 0, len(bases))
+	for _, base := range bases {
+		url := secureURL(strings.TrimSuffix(strings.TrimSpace(base), "/") + "/" + rel)
+		if seen[url] {
+			continue
+		}
+		seen[url] = true
+		out = append(out, url)
+	}
+	return out, nil
+}
+
+// mavenCentral is the last fallback for artefacts that predate Mojang's mirror.
+const mavenCentral = "https://repo.maven.apache.org/maven2/"
+
+// forgeUniversal makes the 1.8.9 Forge entry resolvable.
+//
+// The profile names net.minecraftforge:forge:1.8.9-11.15.1.2318-1.8.9 with no
+// classifier, but the only artefact published at that coordinate is the
+// universal jar — the plain jar 404s. The Forge installer's own
+// install_profile.json names the same universal jar in install.filePath, so this
+// is the profile's own answer, not a guess.
+func forgeUniversal(m Maven) Maven {
+	if m.Classifier == "" && strings.EqualFold(m.Group, "net.minecraftforge") && strings.EqualFold(m.Artifact, "forge") {
+		m.Classifier = "universal"
+	}
+	return m
+}
+
+// ArtifactSHA1 is the digest the publisher states, or "" when it states none.
 func (l Library) ArtifactSHA1() string {
-	if l.Downloads != nil && l.Downloads.Artifact != nil {
+	if l.Downloads != nil && l.Downloads.Artifact != nil && strings.TrimSpace(l.Downloads.Artifact.SHA1) != "" {
 		return strings.TrimSpace(l.Downloads.Artifact.SHA1)
+	}
+	// Pre-1.13 Forge profiles publish the same digest as a list, one entry per
+	// mirror; the first is the artefact's own.
+	for _, sum := range l.Checksums {
+		if trimmed := strings.TrimSpace(sum); trimmed != "" {
+			return trimmed
+		}
 	}
 	return ""
 }
@@ -359,6 +421,11 @@ func secureURL(raw string) string {
 
 // Allowed evaluates the library's rules for a platform.
 func (l Library) Allowed(osName, osArch string) bool {
+	// The pre-1.13 flags come first: a profile that says clientreq:false means
+	// "the server needs this, the client does not".
+	if l.ClientReq != nil && !*l.ClientReq {
+		return false
+	}
 	if len(l.Rules) == 0 {
 		return true
 	}

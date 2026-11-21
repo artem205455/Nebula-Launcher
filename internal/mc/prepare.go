@@ -271,10 +271,11 @@ func (p *Preparer) downloadVanillaJar(ctx context.Context, version *Version, jar
 
 // ensureForge guarantees versions/1.8.9-forge/1.8.9-forge.json.
 //
-// The profile is not invented here: the official Forge installer jar embeds the
-// version.json Forge itself publishes, so that document is what gets written —
-// with its id set to the folder name the launcher uses, so every reader (the
-// launcher, launchwrapper, FML) agrees on the name.
+// The profile is not invented here: the official Forge installer carries the
+// version.json Forge itself publishes — under install_profile.json's versionInfo
+// for the 1.8.9 generation — so that document is what gets written, with its id
+// set to the folder name the launcher uses, so every reader (the launcher,
+// launchwrapper, FML) agrees on the name.
 func (p *Preparer) ensureForge(ctx context.Context) (*Version, error) {
 	jsonPath := VersionJSONPath(p.InstallDir, config.VersionDir)
 	if version, err := LoadVersion(p.InstallDir, config.VersionDir); err == nil {
@@ -377,14 +378,31 @@ func (p *Preparer) ensureLibraries(ctx context.Context, version *Version, tr *tr
 			firstErr = err
 			break
 		}
-		url, err := lib.ArtifactURL()
+		urls, err := lib.URLs()
 		if err != nil {
 			firstErr = err
 			break
 		}
-		wasFetched, err := p.ensureFile(ctx, url, dst, 0, lib.ArtifactSHA1(), true)
-		if err != nil {
-			firstErr = fmt.Errorf("library %s: %w", lib.Name, err)
+		var (
+			wasFetched bool
+			fetchErr   error
+		)
+		for _, url := range urls {
+			fetchedNow, err := p.ensureFile(ctx, url, dst, 0, lib.ArtifactSHA1(), true)
+			if err == nil {
+				wasFetched, fetchErr = fetchedNow, nil
+				break
+			}
+			fetchErr = err
+			// Only a missing artefact is worth asking another repository about;
+			// a digest mismatch or a network failure is the answer already.
+			if !errors.Is(err, download.ErrNotFound) {
+				break
+			}
+			p.Logger.Printf("prepare: %s is not at %s, trying the next repository", lib.Name, url)
+		}
+		if fetchErr != nil {
+			firstErr = fmt.Errorf("library %s: %w", lib.Name, fetchErr)
 			break
 		}
 		if wasFetched {
@@ -424,13 +442,29 @@ func (p *Preparer) ensureNatives(ctx context.Context, version *Version) error {
 			continue
 		}
 		jar := filepathJoin(os.TempDir(), "nebula-native-"+strings.ReplaceAll(lib.Name, ":", "-")+".jar")
-		if _, err := download.Fetch(ctx, artifact.URL, jar, download.Options{
-			ExpectedSize:  artifact.Size,
-			ExpectedSHA1:  artifact.SHA1,
-			AllowInsecure: p.AllowInsecure,
-			Timeout:       config.DownloadTimeout,
-		}); err != nil {
-			return fmt.Errorf("native library %s: %w", lib.Name, err)
+		nativeURLs := []string{secureURL(artifact.URL)}
+		if len(artifact.Path) > 0 {
+			nativeURLs = append(nativeURLs, secureURL(strings.TrimSuffix(config.ForgeMaven, "/")+"/"+artifact.Path))
+		}
+		var nativeErr error
+		for _, url := range nativeURLs {
+			if _, err := download.Fetch(ctx, url, jar, download.Options{
+				ExpectedSize:  artifact.Size,
+				ExpectedSHA1:  artifact.SHA1,
+				AllowInsecure: p.AllowInsecure,
+				Timeout:       config.DownloadTimeout,
+			}); err != nil {
+				nativeErr = err
+				if !errors.Is(err, download.ErrNotFound) {
+					break
+				}
+				continue
+			}
+			nativeErr = nil
+			break
+		}
+		if nativeErr != nil {
+			return fmt.Errorf("native library %s: %w", lib.Name, nativeErr)
 		}
 		count, err := extractNativeJar(jar, dest, lib.Extract)
 		_ = os.Remove(jar)

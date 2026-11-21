@@ -197,6 +197,85 @@ func TestSecureURLUpgradesOnlyKnownHosts(t *testing.T) {
 	}
 }
 
+func TestForgeEntryResolvesToTheUniversalJar(t *testing.T) {
+	// The 1.8.9 profile names the Forge artifact with no classifier, and the
+	// plain jar at that coordinate 404s; the universal jar is what it means.
+	forge := Library{
+		Name: "net.minecraftforge:forge:1.8.9-11.15.1.2318-1.8.9",
+		URL:  "http://files.minecraftforge.net/maven/",
+	}
+	path, err := forge.ArtifactPath()
+	if err != nil {
+		t.Fatalf("ArtifactPath: %v", err)
+	}
+	if !strings.HasSuffix(path, "forge-1.8.9-11.15.1.2318-1.8.9-universal.jar") {
+		t.Fatalf("unexpected Forge path: %s", path)
+	}
+	urls, err := forge.URLs()
+	if err != nil {
+		t.Fatalf("URLs: %v", err)
+	}
+	if len(urls) != 1 {
+		t.Fatalf("a library that names its repository must have one URL, got %v", urls)
+	}
+	if !strings.HasPrefix(urls[0], "https://files.minecraftforge.net/") {
+		t.Fatalf("unexpected Forge URL: %s", urls[0])
+	}
+
+	// A classifier the profile does state must be left alone.
+	explicit := Library{Name: "net.minecraftforge:forge:1.8.9-11.15.1.2318-1.8.9:installer"}
+	explicitPath, err := explicit.ArtifactPath()
+	if err != nil {
+		t.Fatalf("ArtifactPath: %v", err)
+	}
+	if !strings.HasSuffix(explicitPath, "-installer.jar") {
+		t.Fatalf("an explicit classifier must win, got %s", explicitPath)
+	}
+}
+
+func TestLibrariesFallBackToOtherRepositories(t *testing.T) {
+	// A profile library with no url of its own is looked for at Mojang's mirror
+	// first, then at Forge's Maven and Maven Central, which is where the 1.8.9
+	// extras (lzma, vecmath, trove4j) actually live.
+	plain := Library{Name: "lzma:lzma:0.0.1"}
+	urls, err := plain.URLs()
+	if err != nil {
+		t.Fatalf("URLs: %v", err)
+	}
+	if len(urls) != 3 {
+		t.Fatalf("expected three candidate repositories, got %v", urls)
+	}
+	if !strings.HasPrefix(urls[0], "https://libraries.minecraft.net/") {
+		t.Fatalf("the default repository must come first, got %s", urls[0])
+	}
+	if !strings.HasPrefix(urls[1], "https://maven.minecraftforge.net/") {
+		t.Fatalf("Forge's Maven must be the first fallback, got %s", urls[1])
+	}
+	if !strings.HasPrefix(urls[2], "https://repo.maven.apache.org/") {
+		t.Fatalf("Maven Central must be the last fallback, got %s", urls[2])
+	}
+}
+
+func TestLegacyProfileFlagsAndChecksumsAreHonoured(t *testing.T) {
+	no := false
+	clientOnly := Library{Name: "net.minecraft:launchwrapper:1.12", ClientReq: &no}
+	if clientOnly.Allowed("windows", "x86_64") {
+		t.Fatal("clientreq:false must keep a library out of a client")
+	}
+	yes := true
+	if !(&Library{Name: "x:y:1.0", ClientReq: &yes}).Allowed("windows", "x86_64") {
+		t.Fatal("clientreq:true is allowed")
+	}
+
+	sums := Library{
+		Name:      "net.minecraftforge:forge:1.8.9-11.15.1.2318-1.8.9",
+		Checksums: []string{"  ", "0123456789abcdef0123456789abcdef01234567"},
+	}
+	if got := sums.ArtifactSHA1(); got != "0123456789abcdef0123456789abcdef01234567" {
+		t.Fatalf("the first non-empty checksum must be the digest, got %q", got)
+	}
+}
+
 func TestStringArgumentsIgnoresConditionalObjects(t *testing.T) {
 	raw := []json.RawMessage{
 		json.RawMessage(`"--demo"`),
