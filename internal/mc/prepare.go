@@ -298,7 +298,22 @@ func (p *Preparer) ensureForge(ctx context.Context) (*Version, error) {
 
 	doc, err := readZipEntry(installer, "version.json")
 	if err != nil {
-		return nil, fmt.Errorf("the Forge installer has no version.json: %w", err)
+		// Older installers, 1.8.9 among them, carry the same document under
+		// install_profile.json's versionInfo instead.
+		profile, profileErr := readZipEntry(installer, "install_profile.json")
+		if profileErr != nil {
+			return nil, fmt.Errorf("the Forge installer has neither version.json nor install_profile.json: %w", err)
+		}
+		var wrapper struct {
+			VersionInfo json.RawMessage `json:"versionInfo"`
+		}
+		if unmarshalErr := json.Unmarshal(profile, &wrapper); unmarshalErr != nil {
+			return nil, fmt.Errorf("the Forge install_profile.json is not valid JSON: %w", unmarshalErr)
+		}
+		if len(wrapper.VersionInfo) == 0 {
+			return nil, errors.New("the Forge install_profile.json carries no versionInfo")
+		}
+		doc = wrapper.VersionInfo
 	}
 	version, err := ParseVersion(doc)
 	if err != nil {

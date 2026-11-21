@@ -97,7 +97,23 @@ func writeForgeProfile(target string) error {
 
 	raw, err := zipEntry(installer, "version.json")
 	if err != nil {
-		return err
+		// Older installers (the 1.8.9 one among them) keep the same document
+		// under install_profile.json's versionInfo. Either location is the
+		// Forge profile Forge itself publishes; neither is invented here.
+		profile, profileErr := zipEntry(installer, "install_profile.json")
+		if profileErr != nil {
+			return fmt.Errorf("the Forge installer has neither version.json nor install_profile.json: %v", err)
+		}
+		var wrapper struct {
+			VersionInfo json.RawMessage `json:"versionInfo"`
+		}
+		if unmarshalErr := json.Unmarshal(profile, &wrapper); unmarshalErr != nil {
+			return fmt.Errorf("the Forge install_profile.json is not valid JSON: %w", unmarshalErr)
+		}
+		if len(wrapper.VersionInfo) == 0 {
+			return errors.New("the Forge install_profile.json carries no versionInfo")
+		}
+		raw = wrapper.VersionInfo
 	}
 	var document map[string]any
 	if err := json.Unmarshal(raw, &document); err != nil {
