@@ -1,0 +1,141 @@
+# Architecture
+
+One small desktop application, one dependency direction, and one rule that keeps
+it honest: **the launcher never re-implements a rule the installer or Minecraft
+already publishes.** It reads the installer's record, Mojang's metadata and
+Forge's own version profile, and it acts on what they say.
+
+```
+                 ┌──────────────────────────────────────────────┐
+                 │ frontend/dist  (HTML · CSS · JS, no build)    │
+                 └───────────────────┬──────────────────────────┘
+                        bindings     │     events
+                 ┌───────────────────▼──────────────────────────┐
+                 │ app.go — the UI boundary and the state machine│
+                 │ Start · Cancel · CheckIntegrity · CheckUpdates │
+                 │ StartUpdate · Set* · OpenFolder · Quit         │
+                 └───┬────────┬─────────┬─────────┬────────┬────┘
+                     │        │         │         │        │
+              ┌──────▼──┐ ┌───▼────┐ ┌──▼─────┐ ┌─▼─────┐ ┌▼────────┐
+              │ install │ │  java  │ │   mc   │ │release│ │  launch │
+              └──┬───┬──┘ └───┬────┘ └──┬──┬──┘ └───┬───┘ └────┬────┘
+                 │   │        │         │  │        │          │
+              ┌──▼───▼────────▼─────────▼──▼────────▼──────────▼─────┐
+              │ archive · download · manifest · keys · verify · paths │
+              └──────────────────────────┬────────────────────────────┘
+                                         │
+                              ┌──────────▼──────────┐
+                              │ config · logx ·     │
+                              │ settings · version  │
+                              └─────────────────────┘
+```
+
+Nothing above points back down, and no package except `app.go` knows that Wails
+exists. That is what makes `go test ./internal/...` possible on a machine with no
+GUI and no game.
+
+## Why it is split this way
+
+**`app.go` owns the state machine, and only it.** Exactly one run can be in
+flight (`busy`), and one game can be running (`running`). Every bound method
+either takes that slot or answers a question about it; the long work happens in
+one goroutine that reports through `launcher:progress` and ends with
+`launcher:state`, `launcher:error` or `launcher:exit`.
+
+**`install` reads; the installer writes.** The record, the client jar and the
+checksum manifest are read here. The single exception is an update the launcher
+applied itself, which rewrites the record from the signed manifest it verified —
+same fields, same file, so the installer still recognises the folder.
+
+**`mc` prepares, `launch` runs.** `mc.Preparer` downloads and verifies the runtime
+files and returns a merged profile plus a classpath; `mc.BuildLaunch` turns that
+into an argument list; `launch.Start` starts a process and streams its output. A
+launch never needs the network, and preparation never needs a process.
+
+**`release` is the only thing that trusts a signature.** It fetches the manifest,
+verifies Ed25519 against the embedded keyring, and hands the package to
+`internal/download` with the digest from the signed document. Every other package
+receives bytes that already authenticated.
+
+**`verify` is deliberately thin.** `crypto/sha256`, `crypto/sha1` and
+`crypto/ed25519` — nothing invented, and every check can be reproduced by hand.
+
+## The launch sequence, end to end
+
+```
+Start()
+  ├─ claim the single-flight slot
+  ├─ install.ReadMarker            no record        → error not-installed
+  ├─ install.ModJar                none or two jars → error client-missing
+  ├─ install.VerifyFiles           a mismatch       → error integrity
+  │                                (player may ForceStart, which is remembered
+  │                                 only until a clean pass clears it)
+  ├─ java.Discover                 nothing usable   → java.Download (Windows)
+  ├─ mc.Preparer.Prepare
+  │     ├─ Mojang version manifest → versions/1.8.9/1.8.9.json (+ SHA-1 check)
+  │     ├─ Mojang client jar       → versions/1.8.9/1.8.9.jar  (+ SHA-1 check)
+  │     ├─ Forge installer         → versions/1.8.9-forge/1.8.9-forge.json
+  │     ├─ libraries               → libraries/…               (+ SHA-1 when given)
+  │     ├─ natives                 → versions/1.8.9-forge/natives
+  │     └─ asset index + objects   → assets/…                  (hash is the name)
+  ├─ syncGameDir                   a custom game folder gets the version json
+  │                                and the client jar copied into it
+  ├─ mc.BuildLaunch                the profile's own template, substituted
+  └─ launch.Start                  javaw.exe, log streaming, exit reporting
+```
+
+`prepare` is idempotent: a file that is present and matches its publisher's
+digest is not downloaded again, which is why the second start is measured in
+milliseconds.
+
+## The Forge profile
+
+The launcher does **not** carry a hand-written list of Forge libraries. It takes
+the `version.json` that the official Forge installer embeds, rewrites its `id`
+to the folder name it is stored under (`1.8.9-forge`), and launches with
+`--version 1.8.9-forge`. FML looks the profile up by that name, so the three
+readers of that one document — the launcher, launchwrapper and FML — agree.
+
+The vanilla half comes from Mojang's own metadata. `Merge(child, parent)` folds
+them together: the child wins wherever it says anything, libraries are
+concatenated child-first, and duplicates are dropped by Maven coordinate.
+
+## Arguments, and paths with spaces
+
+`minecraftArguments` is split into tokens **before** substitution, and each token
+is substituted on its own. A game folder called `C:\Users\Some One\game` is
+therefore one argument, not two. The official launcher does the same, and it is
+the only way a path with a space works.
+
+If the profile names a launchwrapper main class and the template carries no
+`--tweakClass`, the launcher appends FML's tweak class. Without it Minecraft
+starts, the client jar sits unused on the classpath, and the user sees vanilla.
+
+## The integrity pass and concurrency
+
+`install.VerifyFiles` hashes the listed files with four workers, checks that each
+path resolves inside the install folder, and reports the first problem per file.
+Progress is a counter, not a guess.
+
+`download.Fetch` writes `<name>.part` and renames it only after the digest
+matches, so an interrupted download can never be picked up as a real file.
+`archive.ExtractZip` validates every entry before writing it, refuses symlinks and
+device files, and enforces entry-count and expansion limits.
+
+## Files that are never touched
+
+The update path replaces only the files the package carries. `config/`, `saves/`,
+`screenshots/`, `options.txt`, `libraries/` and `assets/` are not in a Nebula
+release, so they cannot be lost — not by a failed update either, because nothing
+is deleted before the new file is in place.
+
+## Known limits
+
+* A launch has not been verified on this machine or in CI: CI compiles the
+  launcher, produces the payload and runs the Go tests, but starting Minecraft
+  needs Windows and a GPU. `docs/BUILD.md` lists exactly what to check by hand.
+* The Microsoft account path is not implemented. The offline profile is honest
+  about what it is (`launch.OfflineUUID`), and no credential is stored anywhere.
+* The launcher downloads about 120 MB of libraries and assets on first start and
+  about 40 MB of Java on a machine without a Java 8. That is the price of not
+  shipping a stale copy of both in the release archive.
