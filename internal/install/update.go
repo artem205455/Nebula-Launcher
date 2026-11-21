@@ -111,7 +111,10 @@ func ApplyUpdate(ctx context.Context, installDir, packagePath string, m *manifes
 // same-named files. It never deletes what the package does not mention, and it
 // counts the files it left alone for the result.
 func commitTree(staging, target string) (int, error) {
-	kept := 0
+	// Counted before the commit: once the moves start, the staging tree no
+	// longer holds the entries that were just placed.
+	kept := countForeignFiles(staging, target)
+
 	err := filepath.WalkDir(staging, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -127,15 +130,11 @@ func commitTree(staging, target string) (int, error) {
 		if d.IsDir() {
 			return os.MkdirAll(dst, 0o755)
 		}
-		// A file the package does not carry stays exactly where it is; this
-		// branch only ever sees package files, so "kept" counts the entries of
-		// the destination that the package left alone.
 		return moveFile(p, dst)
 	})
 	if err != nil {
 		return kept, err
 	}
-	kept = countForeignFiles(staging, target)
 	return kept, nil
 }
 
