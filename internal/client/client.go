@@ -53,8 +53,8 @@ type Record struct {
 	LauncherVersion string    `json:"launcherVersion"`
 }
 
-// Status is the state the UI renders.
-type Status struct {
+// State is the client's installed state, as the UI renders it.
+type State struct {
 	Installed   bool      `json:"installed"`
 	Version     string    `json:"version"`
 	Channel     string    `json:"channel"`
@@ -132,15 +132,15 @@ func WriteRecord(gameDir string, record Record) error {
 //
 // The jar hash is the cheap check (a ~200 KB file); the whole package manifest is
 // verified by Verify when the launcher wants the long version.
-func Status(gameDir string) (*Status, error) {
+func Status(gameDir string) (*State, error) {
 	record, err := ReadRecord(gameDir)
 	if err != nil {
-		return &Status{Installed: false, Detail: err.Error()}, err
+		return &State{Installed: false, Detail: err.Error()}, err
 	}
 	if record == nil {
-		return &Status{Installed: false, Detail: "the client is not installed"}, nil
+		return &State{Installed: false, Detail: "the client is not installed"}, nil
 	}
-	status := &Status{
+	status := &State{
 		Installed:   true,
 		Version:     record.Version,
 		Channel:     record.Channel,
@@ -223,7 +223,7 @@ type Options struct {
 // It is idempotent: an installed client whose version and jar digest already
 // match the manifest is left alone, which is what "do not download again what is
 // already verified" means in practice.
-func Install(ctx context.Context, opt Options) (*Status, error) {
+func Install(ctx context.Context, opt Options) (*State, error) {
 	if strings.TrimSpace(opt.GameDir) == "" {
 		return nil, errors.New("client install: no game directory")
 	}
@@ -252,7 +252,7 @@ func Install(ctx context.Context, opt Options) (*Status, error) {
 	current, err := Status(gameDir)
 	if err != nil {
 		opt.Logger.Printf("client: the existing record is unreadable: %v", err)
-		current = &Status{}
+		current = &State{}
 	}
 	wanted := strings.TrimPrefix(strings.TrimSpace(m.Version), "v")
 	if current.Installed && current.Healthy && current.Version == wanted {
@@ -370,7 +370,7 @@ func Install(ctx context.Context, opt Options) (*Status, error) {
 	opt.Progress(InstallProgress{Stage: "client", Percent: 100, Detail: "client " + record.Version + " installed"})
 	opt.Logger.Printf("client: installed %s (%s, sha256 %s)", record.Version, record.Jar, record.JarSHA256)
 
-	return &Status{
+	return &State{
 		Installed:   true,
 		Version:     record.Version,
 		Channel:     record.Channel,

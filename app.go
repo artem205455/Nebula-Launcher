@@ -773,7 +773,7 @@ func (a *App) storeLauncherInfo(info *UpdateInfo) {
 // It prefers the published manifest, but a healthy installed client is enough
 // when the release host cannot be reached: an offline player should be able to
 // play the build they already have.
-func (a *App) ensureClient(ctx context.Context) (*client.Status, error) {
+func (a *App) ensureClient(ctx context.Context) (*client.State, error) {
 	gameDir := a.snapshot().GameDir
 	before, err := client.Status(gameDir)
 	if err != nil {
