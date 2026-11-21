@@ -62,14 +62,16 @@ implementations, which is why one tool signs both.
 
 ## Where the manifests live
 
-They are served by `nebula-server` (in the installer repository) over public HTTPS,
-because the three source repositories are private and a player cannot read them:
+They are served by `nebula-server` (in the installer repository), because the
+three source repositories are private and a player cannot read them. The server
+runs as two instances of one binary; each serves one component and refuses the
+other:
 
 ```
-https://<PUBLIC_BASE_URL>/launcher/stable/launcher-manifest.json
-https://<PUBLIC_BASE_URL>/launcher/stable/nebula-launcher-<version>.zip
-https://<PUBLIC_BASE_URL>/client/stable/client-manifest.json
-https://<PUBLIC_BASE_URL>/client/stable/nebula-client-<version>.zip
+http://151.115.98.31:39080/client/stable/client-manifest.json
+http://151.115.98.31:39080/client/stable/nebula-client-<version>.zip
+http://151.115.98.31:39081/launcher/stable/launcher-manifest.json
+http://151.115.98.31:39081/launcher/stable/nebula-launcher-<version>.zip
 ```
 
 The server holds the only GitHub token in the system, streams the assets out of the
@@ -82,6 +84,20 @@ ambiguous between components. The manifest URLs are baked into the binaries at
 build time from repository variables (`LAUNCHER_MANIFEST_URL`,
 `CLIENT_MANIFEST_URL`), and the `package.url` inside each manifest is signed as
 `${PUBLIC_BASE_URL}/<component>/stable/<file>`.
+
+### Plain http, and how narrow it is
+
+This deployment publishes over plain http, so the launcher has to accept it — and
+it does so only for the hosts its own two manifest URLs name, which are compiled
+into the binary from the variables above. A signed manifest whose `package.url`
+names any other http host is refused even though the signature is genuine: the
+allow list comes from the build's configuration, never from the document being
+checked. A build made with `https://` manifest URLs accepts no plain http at all.
+
+What that costs, and why it is still safe: an attacker on the network can see
+which release is being downloaded, but not change it — a modified manifest fails
+the Ed25519 check, and modified bytes fail the SHA-256 check against the digest
+the manifest carries.
 
 ## The install folder
 

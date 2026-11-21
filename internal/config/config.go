@@ -15,6 +15,8 @@ package config
 
 import (
 	"fmt"
+	"net/url"
+	"strings"
 	"time"
 )
 
@@ -152,4 +154,38 @@ var (
 // UserAgent identifies the launcher to every host it talks to.
 func UserAgent() string {
 	return fmt.Sprintf("%s-Launcher/%s (%s)", ProductShortName, LauncherVersion, Channel)
+}
+
+// PlainHTTPHosts lists the "host:port" values for which a plain http release URL
+// is accepted.
+//
+// It is derived from the two manifest URLs this build carries — never from an
+// environment variable, never from a manifest. A build published over https
+// allows no plain http at all; the deployed build, whose two manifests are at
+// http://151.115.98.31:39080 and :39081, allows those two hosts and no others. A
+// signed manifest that names a third http host is refused even though its
+// signature is valid, which is the whole point of deriving the list here.
+func PlainHTTPHosts() []string {
+	hosts := make([]string, 0, 2)
+	for _, raw := range []string{LauncherManifestURL, ClientManifestURL} {
+		u, err := url.Parse(strings.TrimSpace(raw))
+		if err != nil || !strings.EqualFold(u.Scheme, "http") {
+			continue
+		}
+		host := strings.TrimSpace(u.Host)
+		if host == "" {
+			continue
+		}
+		duplicate := false
+		for _, known := range hosts {
+			if strings.EqualFold(known, host) {
+				duplicate = true
+				break
+			}
+		}
+		if !duplicate {
+			hosts = append(hosts, host)
+		}
+	}
+	return hosts
 }
