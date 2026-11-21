@@ -220,7 +220,22 @@ func VerifyManifest(ctx context.Context, root string, manifest *FileManifest, pr
 }
 
 // VerifyFiles reads <root>/nebula-files.json and verifies it.
+//
+// A folder with no installation record is "not installed" rather than "no
+// manifest": the two are different answers, and the first one is the useful one
+// when a lane points at the wrong folder.
 func VerifyFiles(ctx context.Context, root string, progress func(Progress)) (*Report, error) {
+	marker, err := ReadMarker(root)
+	if err != nil {
+		return &Report{Status: StatusError, Detail: err.Error(), CheckedAt: time.Now().UTC()}, nil
+	}
+	if marker == nil {
+		return &Report{
+			Status:    StatusNotInstalled,
+			Detail:    "no installation record in " + root,
+			CheckedAt: time.Now().UTC(),
+		}, nil
+	}
 	manifest, err := ReadFileManifest(root)
 	if err != nil {
 		return &Report{Status: StatusError, Detail: err.Error(), CheckedAt: time.Now().UTC()}, err
