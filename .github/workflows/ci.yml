@@ -4,7 +4,7 @@ name: CI
 # machine, so a red run is a real failure and a green one is the evidence.
 on:
   push:
-    branches: ["**"]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 

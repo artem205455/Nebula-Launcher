@@ -24,7 +24,6 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/nebula-client/launcher/internal/config"
 	"github.com/nebula-client/launcher/internal/download"

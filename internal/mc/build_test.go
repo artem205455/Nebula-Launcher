@@ -1,6 +1,7 @@
 package mc
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -40,6 +41,9 @@ func TestBuildLaunchAssemblesTheCommandLine(t *testing.T) {
 		t.Fatalf("BuildLaunch: %v", err)
 	}
 	joined := strings.Join(command.Args, " ")
+	// The asset folder is joined with the host separator, so the expectation is
+	// built the same way rather than hard-coded with backslashes.
+	assetsDir := filepath.Join(`C:\Nebula\Client`, "assets")
 
 	for _, want := range []string{
 		"-Xmx3072M",
@@ -48,7 +52,7 @@ func TestBuildLaunchAssemblesTheCommandLine(t *testing.T) {
 		"--username Player",
 		"--version 1.8.9-forge",
 		`--gameDir C:\Users\Some One\game`,
-		`--assetsDir C:\Nebula\Client\assets`,
+		"--assetsDir " + assetsDir,
 		"--assetIndex 1.8",
 		"--userProperties {}",
 		"--tweakClass net.minecraftforge.fml.common.launcher.FMLTweaker",
@@ -108,7 +112,11 @@ func TestBuildLaunchFallsBackToTheDefaultTemplate(t *testing.T) {
 		t.Fatalf("BuildLaunch: %v", err)
 	}
 	joined := strings.Join(command.Args, " ")
-	for _, want := range []string{"--username Alex", "--gameDir /g", "--assetsDir /i/assets"} {
+	for _, want := range []string{
+		"--username Alex",
+		"--gameDir /g",
+		"--assetsDir " + filepath.Join("/i", "assets"),
+	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("the fallback template is missing %q\n%s", want, joined)
 		}
