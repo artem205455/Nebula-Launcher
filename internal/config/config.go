@@ -1,9 +1,16 @@
 // Package config holds the launcher's build-time constants and the few
 // defaults a release build is allowed to override with -ldflags.
 //
-// The values that matter to the other two repositories — the Minecraft and
-// Forge versions, the install record's file names, the payload's layout — are
-// the ones in docs/CONTRACT.md. Changing one here means changing it there too.
+// The architecture this file encodes:
+//
+//	Installer  installs this executable, and nothing else
+//	Launcher   installs, verifies and updates the client mod, prepares Minecraft
+//	Client     the mod itself
+//
+// The launcher therefore knows two release manifests — its own and the client's
+// — and two public keys. The launcher's own updates and the client's updates
+// move independently, and neither can be mistaken for the other: the manifests
+// name their component and both are signed.
 package config
 
 import (
@@ -13,7 +20,7 @@ import (
 
 const (
 	// ProductName is the user visible product name.
-	ProductName = "Nebula Client"
+	ProductName = "Nebula"
 	// ProductShortName is used where the full name is too long.
 	ProductShortName = "Nebula"
 	// Publisher is written next to the product in metadata.
@@ -25,9 +32,13 @@ const (
 	// Channel is the release channel this launcher tracks.
 	Channel = "stable"
 
-	// DefaultEntrypoint is the executable name the installer records and this
+	// LauncherEntrypoint is the executable name the installer records and this
 	// launcher must therefore be built as (wails.json: outputfilename).
-	DefaultEntrypoint = "Nebula.exe"
+	LauncherEntrypoint = "Nebula.exe"
+
+	// The components a manifest may describe.
+	ComponentLauncher = "launcher"
+	ComponentClient   = "client"
 
 	// MinecraftVersion and ForgeFullVersion are the pair the client jar is
 	// compiled against. 1.8.9 Forge has no newer equivalent.
@@ -41,14 +52,28 @@ const (
 	// ForgeTweakClass is what launchwrapper needs to start FML.
 	ForgeTweakClass = "net.minecraftforge.fml.common.launcher.FMLTweaker"
 
-	// MarkerDir and MarkerFile are the installation record the installer owns
-	// and this launcher only reads.
+	// MarkerDir is the launcher's own metadata inside the install folder; the
+	// installer writes install.json there and this launcher only reads it.
 	MarkerDir  = ".nebula"
 	MarkerFile = "install.json"
-	// FileManifest is the integrity manifest the client's build writes.
-	FileManifest = "nebula-files.json"
-	// UpdateDir is where a downloaded update is unpacked before it is applied.
+	// UpdateDir is where a downloaded launcher update is unpacked.
 	UpdateDir = ".nebula-update"
+
+	// ClientMetadataDir is where the launcher records the installed client, in
+	// the game directory. The client reads these two documents at startup.
+	ClientMetadataDir = ".nebula"
+	// ClientRecordFile names the installed client's record (version, jar, digest).
+	ClientRecordFile = "client.json"
+	// ClientFilesFile is the package's own checksum manifest, kept beside the
+	// record so the client can verify the jar it is running from.
+	ClientFilesFile = "client-files.json"
+	// ClientFilesInPackage is the file name the client's build puts the checksum
+	// manifest under inside its package.
+	ClientFilesInPackage = "nebula-files.json"
+	// ClientStagingDir is where a downloaded client package is unpacked.
+	ClientStagingDir = ".nebula-client-staging"
+	// ClientModPrefix is the jar name prefix that marks a Nebula mod in mods/.
+	ClientModPrefix = "NebulaClient-"
 
 	// WindowWidth and WindowHeight are the window's initial size.
 	WindowWidth  = 960
@@ -60,7 +85,7 @@ const (
 	MaxManifestBytes = 1 << 20
 	// MaxVersionJSONBytes caps a Minecraft version json.
 	MaxVersionJSONBytes = 8 << 20
-	// ManifestTimeout bounds the manifest request.
+	// ManifestTimeout bounds a manifest request.
 	ManifestTimeout = 30 * time.Second
 	// MetadataTimeout bounds the Mojang and Adoptium metadata requests.
 	MetadataTimeout = 30 * time.Second
@@ -92,8 +117,8 @@ const (
 	MojangResources = "https://resources.download.minecraft.net/"
 	// ForgeMaven serves the Forge libraries and the Forge installer.
 	ForgeMaven = "https://maven.minecraftforge.net"
-	// ForgeInstallerURL is the official 1.8.9 Forge installer. Its embedded
-	// version.json is the authoritative library list, so the launcher reads it
+	// ForgeInstallerURL is the official 1.8.9 Forge installer. Its install
+	// profile is the authoritative library list, so the launcher reads it
 	// instead of hard-coding one.
 	ForgeInstallerURL = "https://maven.minecraftforge.net/net/minecraftforge/forge/" +
 		ForgeFullVersion + "/forge-" + ForgeFullVersion + "-installer.jar"
@@ -104,12 +129,18 @@ const (
 )
 
 var (
-	// ManifestURL is the signed release manifest this launcher checks for
-	// updates. It points at the newest published release by default and can be
-	// repointed without touching the source:
+	// LauncherManifestURL is the signed manifest for this executable's own
+	// updates. The installer reads the same document.
 	//
-	//	-ldflags "-X github.com/nebula-client/launcher/internal/config.ManifestURL=https://..."
-	ManifestURL = "https://github.com/artem205455/Nebula-Installer/releases/latest/download/manifest.json"
+	//	-ldflags "-X github.com/nebula-client/launcher/internal/config.LauncherManifestURL=https://..."
+	LauncherManifestURL = "https://releases.nebula-client.net/launcher/stable/launcher-manifest.json"
+
+	// ClientManifestURL is the signed manifest for the Minecraft mod. It is a
+	// separate document with its own version and its own key, so the client can
+	// be updated without touching the launcher and the other way round.
+	//
+	//	-ldflags "-X github.com/nebula-client/launcher/internal/config.ClientManifestURL=https://..."
+	ClientManifestURL = "https://releases.nebula-client.net/client/stable/client-manifest.json"
 
 	// DevMode relaxes production guards. It is only ever true in builds that
 	// pass -X ...config.DevMode=true, never in a release build.
@@ -118,5 +149,5 @@ var (
 
 // UserAgent identifies the launcher to every host it talks to.
 func UserAgent() string {
-	return fmt.Sprintf("%s/%s (%s)", ProductShortName, LauncherVersion, Channel)
+	return fmt.Sprintf("%s-Launcher/%s (%s)", ProductShortName, LauncherVersion, Channel)
 }

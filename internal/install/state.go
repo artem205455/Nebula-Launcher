@@ -89,7 +89,7 @@ func Entrypoint(installDir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	name := config.DefaultEntrypoint
+	name := config.LauncherEntrypoint
 	if m != nil && strings.TrimSpace(m.Entrypoint) != "" {
 		name = m.Entrypoint
 	}

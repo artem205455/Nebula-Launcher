@@ -67,6 +67,27 @@ func DataDir() string {
 	return filepath.Join(LocalAppData(), "Nebula")
 }
 
+// DefaultGameDir is the Minecraft game directory: the launcher fills it with
+// libraries, assets, versions and the client mod, and the player's settings,
+// worlds and screenshots live there.
+//
+// It is deliberately not the install folder. The installer owns the install
+// folder and replaces the launcher in it; the game directory belongs to the
+// player and is never part of an installation transaction.
+func DefaultGameDir() string {
+	if roaming := strings.TrimSpace(os.Getenv("APPDATA")); roaming != "" {
+		return filepath.Join(roaming, ".nebula")
+	}
+	if configDir, err := os.UserConfigDir(); err == nil && configDir != "" {
+		return filepath.Join(configDir, ".nebula")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return filepath.Join(os.TempDir(), "nebula-game")
+	}
+	return filepath.Join(home, ".nebula")
+}
+
 // LogDir holds launcher.log.
 func LogDir() string {
 	return filepath.Join(DataDir(), "logs")

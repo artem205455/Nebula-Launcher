@@ -35,6 +35,10 @@ var (
 
 // Options configures a manifest fetch.
 type Options struct {
+	// Component is the only component this fetch accepts: "launcher" for this
+	// executable's own updates, "client" for the mod. A manifest for the other
+	// component is refused, so one release can never be applied as the other.
+	Component string
 	// ManifestURL is the signed manifest's location.
 	ManifestURL string
 	// Client is shared by every request.
@@ -42,17 +46,30 @@ type Options struct {
 	// PublicKey overrides the embedded keyring. Tests use this; production
 	// leaves it nil.
 	PublicKey ed25519.PublicKey
+	// KeyID is the key id this component's manifests must name. An empty value
+	// accepts whatever the manifest names, which only the embedded keyring makes
+	// safe — production always sets it.
+	KeyID string
 	// SkipSignature disables verification. Refused outside a dev build.
 	SkipSignature bool
 	// AllowInsecure permits plain http (tests).
 	AllowInsecure bool
 }
 
-// Fetch downloads, parses and authenticates the release manifest.
+// DefaultURL is where a component's stable manifest lives when the caller does
+// not say otherwise.
+func DefaultURL(component string) string {
+	if strings.EqualFold(strings.TrimSpace(component), config.ComponentClient) {
+		return config.ClientManifestURL
+	}
+	return config.LauncherManifestURL
+}
+
+// Fetch downloads, parses and authenticates a release manifest.
 func Fetch(ctx context.Context, opt Options) (*manifest.Manifest, error) {
 	url := strings.TrimSpace(opt.ManifestURL)
 	if url == "" {
-		url = config.ManifestURL
+		url = DefaultURL(opt.Component)
 	}
 	client := opt.Client
 	if client == nil {
@@ -66,13 +83,19 @@ func Fetch(ctx context.Context, opt Options) (*manifest.Manifest, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrManifest, err)
 	}
+	want := strings.ToLower(strings.TrimSpace(opt.Component))
+	if want != "" && m.NormalizedComponent() != want {
+		return nil, fmt.Errorf("%w: the published manifest describes a %q package, not a %q",
+			ErrManifest, m.NormalizedComponent(), want)
+	}
 	if err := Verify(m, opt); err != nil {
 		return nil, err
 	}
 	return m, nil
 }
 
-// Verify checks the Ed25519 signature over the manifest's canonical payload.
+// Verify checks the Ed25519 signature over the manifest's canonical payload, and
+// that the manifest names the key this component is signed with.
 func Verify(m *manifest.Manifest, opt Options) error {
 	if m == nil {
 		return fmt.Errorf("%w: no manifest", ErrManifest)
@@ -83,13 +106,19 @@ func Verify(m *manifest.Manifest, opt Options) error {
 		}
 		return nil
 	}
+	expected := strings.TrimSpace(opt.KeyID)
+	named := strings.TrimSpace(m.KeyID)
+	if expected != "" && named != "" && !strings.EqualFold(named, expected) {
+		return fmt.Errorf("%w: the manifest is signed with key %q, this component expects %q",
+			ErrSignature, named, expected)
+	}
 	payload, err := m.SigningPayload()
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrSignature, err)
 	}
 	pub := opt.PublicKey
 	if pub == nil {
-		pub, err = keys.Resolve(m.KeyID)
+		pub, err = keys.Resolve(named)
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrNotConfigured, err)
 		}
@@ -100,21 +129,37 @@ func Verify(m *manifest.Manifest, opt Options) error {
 	return nil
 }
 
+// DownloadOptions configures a package download.
+type DownloadOptions struct {
+	// Progress receives download snapshots.
+	Progress func(download.Progress)
+	// AllowInsecure permits plain http (tests).
+	AllowInsecure bool
+	// Client is shared by the request.
+	Client *http.Client
+}
+
 // Download fetches the manifest's package into dst, checking the size and the
 // SHA-256 the signed manifest states.
 func Download(ctx context.Context, m *manifest.Manifest, dst string, progress func(download.Progress)) (*download.Result, error) {
+	return DownloadWith(ctx, m, dst, DownloadOptions{Progress: progress})
+}
+
+// DownloadWith is Download with the options the client installer needs.
+func DownloadWith(ctx context.Context, m *manifest.Manifest, dst string, opt DownloadOptions) (*download.Result, error) {
 	if m == nil {
 		return nil, fmt.Errorf("%w: no manifest", ErrManifest)
 	}
 	if m.Package.Encrypted {
-		return nil, fmt.Errorf("%w: this release is sealed and the launcher cannot open it; "+
-			"install it with Nebula Installer", ErrManifest)
+		return nil, fmt.Errorf("%w: this release is sealed and the launcher cannot open it", ErrManifest)
 	}
 	res, err := download.Fetch(ctx, m.Package.URL, dst, download.Options{
+		Client:         opt.Client,
 		ExpectedSize:   m.Package.Size,
 		ExpectedSHA256: m.Package.NormalizedSHA256(),
+		AllowInsecure:  opt.AllowInsecure,
 		Timeout:        config.DownloadTimeout,
-		Progress:       progress,
+		Progress:       opt.Progress,
 	})
 	if err != nil {
 		if errors.Is(err, download.ErrDigestMismatch) || errors.Is(err, download.ErrSizeMismatch) {

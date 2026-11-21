@@ -1,10 +1,15 @@
-// Package manifest models the signed release manifest this launcher consumes.
+// Package manifest models the signed release manifests this launcher consumes.
 //
-// It is the same document Nebula Installer installs from, byte for byte: the
-// schema, the field order and the canonical signing payload are the installer's
-// internal/manifest, and docs/CONTRACT.md in this repository says so. The two
-// packages have to stay in step, because a launcher update is verified against a
-// signature the installer's release tool produced.
+// There are two of them, one per component, and they share this document but
+// never stand in for each other:
+//
+//	launcher-manifest.json   component "launcher"  this executable's own update
+//	client-manifest.json     component "client"    the mod this launcher installs
+//
+// The `component` field is signed like every other field, so a client package
+// cannot be passed off as a launcher update. The canonical signing payload is
+// byte-identical to the installer's implementation of the same format, which is
+// what lets one release tool sign both documents.
 package manifest
 
 import (
@@ -22,21 +27,29 @@ import (
 	"github.com/nebula-client/launcher/internal/paths"
 )
 
-// SupportedSchema is the manifest schema this launcher understands. A build
-// must refuse anything newer, because it cannot know what changed.
-const SupportedSchema = 1
+// SupportedSchema is the manifest schema this launcher understands.
+const SupportedSchema = 2
+
+// The components a manifest may describe.
+const (
+	// ComponentLauncher is this executable.
+	ComponentLauncher = "launcher"
+	// ComponentClient is the Minecraft mod the launcher installs.
+	ComponentClient = "client"
+)
 
 // ErrSignatureMissing is returned when a manifest carries no signature.
 var ErrSignatureMissing = errors.New("manifest is not signed")
 
-// Manifest describes one published release.
+// Manifest describes one published release of one component.
 type Manifest struct {
 	Schema            int       `json:"schema"`
+	Component         string    `json:"component"`
 	Channel           string    `json:"channel"`
 	Version           string    `json:"version"`
 	ReleasedAt        time.Time `json:"released_at"`
 	Notes             string    `json:"notes,omitempty"`
-	Entrypoint        string    `json:"entrypoint"`
+	Entrypoint        string    `json:"entrypoint,omitempty"`
 	RequiredInstaller string    `json:"required_installer,omitempty"`
 	Package           Package   `json:"package"`
 	Signature         string    `json:"signature"`
@@ -59,11 +72,12 @@ type Package struct {
 // It must match the installer's signedPayload exactly.
 type signedPayload struct {
 	Schema            int       `json:"schema"`
+	Component         string    `json:"component"`
 	Channel           string    `json:"channel"`
 	Version           string    `json:"version"`
 	ReleasedAt        time.Time `json:"released_at"`
 	Notes             string    `json:"notes,omitempty"`
-	Entrypoint        string    `json:"entrypoint"`
+	Entrypoint        string    `json:"entrypoint,omitempty"`
 	RequiredInstaller string    `json:"required_installer,omitempty"`
 	Package           Package   `json:"package"`
 }
@@ -77,6 +91,7 @@ func (m *Manifest) SigningPayload() ([]byte, error) {
 	pkg.SHA256 = pkg.NormalizedSHA256()
 	p := signedPayload{
 		Schema:            m.Schema,
+		Component:         m.NormalizedComponent(),
 		Channel:           m.Channel,
 		Version:           m.Version,
 		ReleasedAt:        m.ReleasedAt.UTC(),
@@ -86,6 +101,14 @@ func (m *Manifest) SigningPayload() ([]byte, error) {
 		Package:           pkg,
 	}
 	return json.Marshal(p)
+}
+
+// NormalizedComponent is the component name in the form both ends compare.
+func (m *Manifest) NormalizedComponent() string {
+	if m == nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(m.Component))
 }
 
 // Parse decodes and validates a manifest document.
@@ -120,6 +143,21 @@ func (m *Manifest) ValidateContent() error {
 	if m.Schema != SupportedSchema {
 		return fmt.Errorf("unsupported manifest schema %d (this launcher understands %d)", m.Schema, SupportedSchema)
 	}
+	switch m.NormalizedComponent() {
+	case ComponentLauncher:
+		if err := validateEntrypoint(m.Entrypoint); err != nil {
+			return err
+		}
+	case ComponentClient:
+		if strings.TrimSpace(m.Entrypoint) != "" {
+			return fmt.Errorf("a %s package must not name an entrypoint", ComponentClient)
+		}
+	case "":
+		return errors.New("manifest has no component")
+	default:
+		return fmt.Errorf("unknown component %q (expected %q or %q)",
+			m.Component, ComponentLauncher, ComponentClient)
+	}
 	if strings.TrimSpace(m.Channel) == "" {
 		return errors.New("manifest has no channel")
 	}
@@ -128,9 +166,6 @@ func (m *Manifest) ValidateContent() error {
 	}
 	if m.ReleasedAt.IsZero() {
 		return errors.New("manifest has no release date")
-	}
-	if err := validateEntrypoint(m.Entrypoint); err != nil {
-		return err
 	}
 	return m.Package.Validate()
 }
@@ -197,12 +232,11 @@ func (p Package) NormalizedSHA256() string {
 	return strings.ToLower(strings.TrimSpace(p.SHA256))
 }
 
-// validateEntrypoint keeps the launcher path a plain file name inside the
-// install folder, so a manifest can never write outside it.
+// validateEntrypoint keeps the launcher path a plain file name.
 func validateEntrypoint(name string) error {
 	n := strings.TrimSpace(name)
 	if n == "" {
-		return errors.New("manifest has no entrypoint")
+		return errors.New("the launcher manifest has no entrypoint")
 	}
 	if n != path.Base(n) || strings.ContainsAny(n, `/\:`) {
 		return fmt.Errorf("entrypoint %q must be a plain file name", name)

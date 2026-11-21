@@ -5,11 +5,12 @@
 | Piece | Built on | Command |
 | --- | --- | --- |
 | The launcher (`Nebula.exe`) | Windows, or Linux/macOS with GTK/WebKit headers | `wails build -platform windows/amd64` |
-| Everything under `internal/` and `cmd/` | anywhere with Go 1.22+ | `go build ./internal/... ./cmd/...` |
+| Everything under `internal/` | anywhere with Go 1.22+ | `go build ./internal/...` |
 | The tests | anywhere, no network | `go test ./internal/...` |
 
-The root package is the Wails application, which is why `go vet ./internal/...`
-is what CI runs on Linux and the Windows job compiles the executable.
+The root package is the Wails application, which is why CI runs
+`go vet ./internal/...` and the tests on Linux and compiles the executable on
+Windows.
 
 ## First build
 
@@ -20,100 +21,100 @@ wails build -platform windows/amd64     # -> build/bin/Nebula.exe
 ```
 
 `go mod tidy` is not optional on a clean clone: the repository ships `go.mod`
-without a `go.sum`, exactly like the installer, and the first tidy writes it.
+without a `go.sum`, and the first tidy writes it.
 
-WebView2 is required at runtime on Windows 10 and older; Windows 11 has it.
+Both release URLs are baked in at build time. Without them the launcher uses the
+defaults in `internal/config`; a release build always passes the real ones:
+
+```bash
+wails build -platform windows/amd64 -ldflags "-s -w \
+  -X github.com/nebula-client/launcher/internal/config.LauncherManifestURL=https://…/launcher-manifest.json \
+  -X github.com/nebula-client/launcher/internal/config.ClientManifestURL=https://…/client-manifest.json"
+```
 
 ## Tests
 
 ```bash
-go test ./internal/...                    # everything
-go test -race ./internal/...              # as CI runs it
-go test ./internal/install -run Verify -v  # one area
+go test ./internal/...                     # everything
+go test -race ./internal/...               # as CI runs it
+go test ./internal/client -run Install -v   # the client installer
 ```
-
-What the tests cover:
 
 | Package | What is proven |
 | --- | --- |
-| `version` | parsing, ordering, prereleases, and that an unparsable version never counts as newer |
-| `manifest` | the canonical signing bytes, that signature fields are excluded, that the digest is lowercased, entrypoint and package validation |
-| `download` | digest checked before the file is kept, size mismatch refused before copying, plain http refused, retries, response caps |
-| `archive` | traversal, absolute and drive paths, symlinks, entry-count and size limits |
-| `install` | a real temporary installation: ok, tampered, missing, escape attempt, two client jars, a corrupt record |
-| `mc` | Maven coordinates, Mojang rules, native classifiers, substitution, token splitting, profile merging, and the full command line |
+| `version` | parsing, ordering, prereleases; an unparsable version is never "newer" |
+| `manifest` | the canonical signing bytes, that the component is signed, that a client manifest cannot carry an entrypoint, entrypoint and package validation |
+| `release` | a manifest for the other component is refused, a manifest signed with the other component's key id is refused, a tampered document fails |
+| `client` | install over a real archive: the jar lands in `mods/`, the record and checksum manifest are written, a second install does not download again, a wrong package digest installs nothing, a tampered jar is reported, other mods and `config/`, `saves/` and `screenshots/` are untouched, a launcher manifest is refused |
+| `install` | a real temporary installation: clean, tampered, missing, escape attempt, two client jars, corrupt record |
+| `mc` | Maven coordinates, Mojang rules, the Forge universal classifier, the repository fallback order, legacy `clientreq`/`checksums`, native classifiers, substitution, token splitting, profile merging and the full command line |
 | `java` | `1.8.0_402` → 8 and `17.0.9` → 17, plus refusals |
 | `launch` | the offline UUID is deterministic, version 3 and correctly shaped |
-| `config` | `wails.json` agrees with the install contract, the frontend files exist, every URL is https |
+| `config` | `wails.json` agrees with the contract, the frontend files exist, the two manifest URLs are separate and https |
 
 What they cannot cover: a real Minecraft launch.
 
 ## The manual launch check
 
-Nothing in CI can start Minecraft. On a Windows machine with an installation
-produced by the installer, the sequence that has to hold is:
+Nothing in CI can start Minecraft. On a Windows machine with the launcher
+installed by the installer, the sequence that has to hold is:
 
-1. The window shows the client version and `файлы совпадают` after `проверить`.
-2. `Играть` moves through `check`, `java` (only on the first run), `libraries`,
-   `assets`, `launch` — and every percentage comes from the backend.
-3. `%LOCALAPPDATA%\Nebula\logs\launcher.log` ends with `launch: pid=…` and then
-   Minecraft's own log lines prefixed `minecraft[out]`.
-4. The game window appears; the main menu is the Nebula one, not vanilla.
-5. `RSHIFT` opens the ClickGUI. That is the proof the client jar loaded.
-6. Closing the game returns the window to `Играть` and logs `game exited:`.
-7. Closing the launcher while the game runs stops the game.
+1. First start with no client: the window shows `Клиент — не установлен` and the
+   progress moves through `client`, `java` (if needed), `libraries`, `assets`,
+   `launch`.
+2. `%APPDATA%\.nebula\mods\NebulaClient-1.0.0.jar`, `%APPDATA%\.nebula\.nebula\client.json`
+   and `…\client-files.json` exist afterwards.
+3. The game window appears and the main menu is the Nebula one.
+4. `RSHIFT` opens the ClickGUI — the proof the client jar loaded.
+5. A second start does not download the client again (the log says "already
+   installed and matches the manifest").
+6. Publishing a newer `client-manifest.json` makes `Обновить клиент` appear; the
+   update replaces only `mods/NebulaClient-*.jar`.
+7. `config/nebula/settings.json`, worlds and screenshots are unchanged by it.
+8. Closing the launcher while the game runs stops the game.
 
-If step 4 shows vanilla Minecraft, the client jar did not load: check the
-`--tweakClass` line in the log and that `mods/NebulaClient-*.jar` is the only
-Nebula jar in the game directory.
+## Releases
 
-## The release payload
+Two independent releases, two workflows, two publications into the public
+releases repository:
 
-`cmd/nebula-payload` assembles the launcher's half:
+| Release | Workflow | Tag | Assets |
+| --- | --- | --- | --- |
+| Launcher | `.github/workflows/release.yml` (this repository) | `launcher-stable` | `nebula-launcher-<v>.zip`, `launcher-manifest.json` |
+| Client | `Nebula-Client/.github/workflows/release.yml` | `client-stable` | `nebula-client-<v>.zip`, `client-manifest.json` |
+| Installer | `Nebula-Installer/.github/workflows/release.yml` | `installer-stable` | `NebulaInstaller.exe`, `.sha256` |
 
-```bash
-go run ./cmd/nebula-payload -exe build/bin/Nebula.exe -out build/payload
-```
-
-It writes `Nebula.exe` under the name the install record and the manifest use, and
-`versions/1.8.9-forge/1.8.9-forge.json` taken from the official Forge installer.
-The client's `mods/NebulaClient-<version>.jar` is added by the client's build, and
-`nebula-files.json` is written **last**, over the whole payload, by
-`nebula-release file-manifest` in the installer repository. That order is the
-point: a manifest written before the launcher's files are in place would describe
-an installation that never existed.
-
-## Release
-
-The launcher is published by the installer's release workflow, not by this
-repository: one release publishes one `manifest.json` and one package, and both
-the installer and the launcher read that same document. This repository's CI
-uploads `nebula-launcher-payload` as an artifact, which the installer's workflow
-downloads with a cross-repository token (`docs/CONTRACT.md`, external
-requirement 3).
-
-Bumping the launcher version is two edits that CI checks agree:
-
-```
-internal/config/config.go   LauncherVersion = "1.1.0"
-wails.json                  "productVersion": "1.1.0"
-```
-
-`internal/config/config_test.go` fails when they disagree, so the executable can
-never claim a version its metadata does not.
-
-## Signing and updates
-
-The launcher verifies release manifests with the Ed25519 key embedded in
-`internal/keys/keys.go`. That keyring is **empty in the repository** and must stay
-that way until the owner generates the pair:
+Cut a launcher release:
 
 ```bash
-go run ./cmd/... # no: the tool lives in the installer repository
-cd ../Nebula-Installer && go run ./cmd/nebula-release keygen -out keys -key-id nebula-release-1
+git tag launcher-v1.0.0
+git push origin launcher-v1.0.0
 ```
 
-Then paste the printed public key into `internal/keys/keys.go`, and keep the
-private key in the GitHub secret `NEBULA_SIGNING_KEY`. Until that is done, the
-launcher's update panel says updates cannot be verified and offers nothing else —
-which is the correct behaviour, not a bug.
+The tag must equal `LauncherVersion` in `internal/config/config.go`; the workflow
+refuses to publish otherwise.
+
+Secrets and variables the owner has to add to the launcher repository:
+
+| Kind | Name | Value |
+| --- | --- | --- |
+| Secret | `LAUNCHER_SIGNING_KEY` | base64 Ed25519 seed, from `nebula-release keygen -key-id launcher-release-1` |
+| Variable | `LAUNCHER_PUBKEY` | the matching public key |
+| Secret | `NEBULA_SOURCE_TOKEN` | PAT that can read `Nebula-Installer` (the signing tool) |
+| Secret | `RELEASES_TOKEN` | PAT with `contents: write` on `RELEASES_REPO` |
+| Variable | `RELEASES_REPO` | the public releases repository |
+| Variable | `LAUNCHER_MANIFEST_URL` | public URL of `launcher-manifest.json` |
+| Variable | `CLIENT_MANIFEST_URL` | public URL of `client-manifest.json` |
+
+The public keys are then embedded in `internal/keys/keys.go` (both) and in the
+installer's `internal/keys/keys.go` (the launcher's, which is what it verifies).
+A component whose key is missing is refused with a clear message rather than
+trusted.
+
+## Why the signing tool is not in this repository
+
+There is one implementation of the manifest format, in
+`Nebula-Installer/cmd/nebula-release`, and the launcher's and client's release
+workflows check it out with `NEBULA_SOURCE_TOKEN`. Two implementations of one
+signed document is how a manifest and its verifier drift apart; the token is
+needed for the public releases repository anyway.

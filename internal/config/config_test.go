@@ -8,11 +8,11 @@ import (
 	"testing"
 )
 
-// TestWailsConfigMatchesTheContract is the integration check between this
+// TestWailsConfigMatchesTheInstallContract is the integration check between this
 // repository and the installer: the installer records an entrypoint name and
 // creates a shortcut to it, so the launcher has to be built under exactly that
 // name. A rename in wails.json would otherwise surface only on a user's machine.
-func TestWailsConfigMatchesTheContract(t *testing.T) {
+func TestWailsConfigMatchesTheInstallContract(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "wails.json"))
 	if err != nil {
 		t.Fatalf("wails.json: %v", err)
@@ -28,9 +28,9 @@ func TestWailsConfigMatchesTheContract(t *testing.T) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		t.Fatalf("wails.json is not valid JSON: %v", err)
 	}
-	if cfg.OutputFilename+".exe" != DefaultEntrypoint {
+	if cfg.OutputFilename+".exe" != LauncherEntrypoint {
 		t.Fatalf("wails.json builds %q but the install layout expects %q",
-			cfg.OutputFilename+".exe", DefaultEntrypoint)
+			cfg.OutputFilename+".exe", LauncherEntrypoint)
 	}
 	if cfg.Info.ProductVersion != LauncherVersion {
 		t.Fatalf("wails.json productVersion is %q, config.LauncherVersion is %q",
@@ -41,8 +41,7 @@ func TestWailsConfigMatchesTheContract(t *testing.T) {
 	}
 }
 
-// TestFrontendIsPresent proves the embed directive has something to embed: a
-// missing frontend fails `wails build` in a way that reads like a toolchain bug.
+// TestFrontendIsPresent proves the embed directive has something to embed.
 func TestFrontendIsPresent(t *testing.T) {
 	dir := filepath.Join("..", "..", "frontend", "dist")
 	for _, name := range []string{"index.html", "app.js", "styles.css", "logo.svg"} {
@@ -65,11 +64,24 @@ func TestFrontendIsPresent(t *testing.T) {
 	}
 }
 
-// TestManifestURLIsHTTPS keeps the update check on a scheme the downloader will
-// accept; a mistyped default would otherwise only fail at runtime.
-func TestManifestURLIsHTTPS(t *testing.T) {
-	if !strings.HasPrefix(ManifestURL, "https://") {
-		t.Fatalf("ManifestURL must be https, got %q", ManifestURL)
+// TestManifestURLsAreSeparateAndHTTPS is the contract's most important property:
+// two components, two manifests, two public HTTPS locations. One URL for both
+// would make it impossible to update the client without the launcher.
+func TestManifestURLsAreSeparateAndHTTPS(t *testing.T) {
+	if !strings.HasPrefix(LauncherManifestURL, "https://") {
+		t.Fatalf("LauncherManifestURL must be https, got %q", LauncherManifestURL)
+	}
+	if !strings.HasPrefix(ClientManifestURL, "https://") {
+		t.Fatalf("ClientManifestURL must be https, got %q", ClientManifestURL)
+	}
+	if LauncherManifestURL == ClientManifestURL {
+		t.Fatal("the launcher and the client must not share one manifest")
+	}
+	if !strings.Contains(LauncherManifestURL, ComponentLauncher) {
+		t.Fatalf("LauncherManifestURL %q does not name the launcher", LauncherManifestURL)
+	}
+	if !strings.Contains(ClientManifestURL, ComponentClient) {
+		t.Fatalf("ClientManifestURL %q does not name the client", ClientManifestURL)
 	}
 	for _, url := range []string{MojangVersionManifest, MojangLibraries, MojangResources, ForgeMaven, ForgeInstallerURL, AdoptiumAPI} {
 		if !strings.HasPrefix(url, "https://") {
@@ -78,9 +90,7 @@ func TestManifestURLIsHTTPS(t *testing.T) {
 	}
 }
 
-// TestVersionNamesAgree pins the naming the Forge profile is stored under: the
-// launcher writes versions/<VersionDir>/<VersionDir>.json and passes the same
-// name as --version, and FML reads it back by that name.
+// TestVersionNamesAgree pins the naming the Forge profile is stored under.
 func TestVersionNamesAgree(t *testing.T) {
 	if VersionDir == "" || strings.ContainsAny(VersionDir, `/\`) {
 		t.Fatalf("VersionDir %q must be a plain folder name", VersionDir)
@@ -91,7 +101,10 @@ func TestVersionNamesAgree(t *testing.T) {
 	if !strings.Contains(ForgeFullVersion, ForgeVersion) {
 		t.Fatalf("ForgeFullVersion %q does not carry Forge %s", ForgeFullVersion, ForgeVersion)
 	}
-	if !strings.HasSuffix(DefaultEntrypoint, ".exe") {
-		t.Fatalf("DefaultEntrypoint %q must be an .exe", DefaultEntrypoint)
+	if !strings.HasSuffix(LauncherEntrypoint, ".exe") {
+		t.Fatalf("LauncherEntrypoint %q must be an .exe", LauncherEntrypoint)
+	}
+	if !strings.HasSuffix(ClientModPrefix, "-") {
+		t.Fatalf("ClientModPrefix %q must end in a dash", ClientModPrefix)
 	}
 }

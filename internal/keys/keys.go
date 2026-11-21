@@ -1,11 +1,16 @@
 // Package keys holds the embedded Ed25519 public keys that release manifests
 // are verified against.
 //
-// The keyring ships empty on purpose, exactly like the installer's: the public
-// key only exists after the project owner generates the pair (see
-// docs/CONTRACT.md and Nebula-Installer/docs/RELEASE.md). A build with an empty
-// keyring still compiles and runs; it refuses to install an update with a clear
-// message instead of trusting an unsigned manifest.
+// Two keys, one per component, because the two releases are signed separately
+// and by separate workflows:
+//
+//	launcher-release-1  this executable's own updates
+//	client-release-1    the Minecraft mod this launcher installs
+//
+// Both entries ship empty on purpose: a public key only exists once the project
+// owner has generated the pair (docs/CONTRACT.md). A build with an empty entry
+// compiles and runs; it refuses the release that key would authenticate instead
+// of trusting an unsigned manifest.
 package keys
 
 import (
@@ -16,8 +21,16 @@ import (
 	"strings"
 )
 
+// The key ids the release workflows sign with.
+const (
+	// LauncherKeyID signs launcher-manifest.json.
+	LauncherKeyID = "launcher-release-1"
+	// ClientKeyID signs client-manifest.json.
+	ClientKeyID = "client-release-1"
+)
+
 // DefaultKeyID is used when a manifest omits key_id.
-const DefaultKeyID = "nebula-release-1"
+const DefaultKeyID = LauncherKeyID
 
 // ErrNotConfigured means no public key is embedded for the requested key id.
 var ErrNotConfigured = errors.New("release signing key is not configured in this build")
@@ -27,7 +40,8 @@ var ErrNotConfigured = errors.New("release signing key is not configured in this
 // Rotation: publish the new key under a new id, ship a launcher that knows both
 // ids, then sign manifests with the new id.
 var Keyring = map[string]string{
-	DefaultKeyID: "",
+	LauncherKeyID: "",
+	ClientKeyID:   "",
 }
 
 // Resolve returns the public key for keyID.
@@ -51,9 +65,22 @@ func Resolve(keyID string) (ed25519.PublicKey, error) {
 	return parse(encoded, id)
 }
 
-// Configured reports whether any key is embedded. The launcher uses it to say
-// "updates are not configured in this build" before it tries the network.
-func Configured() bool {
+// Configured reports whether the key a component needs is embedded. The launcher
+// then says "updates are not configured in this build" instead of trying the
+// network and failing with a signature error.
+func Configured(keyID string) bool {
+	id := strings.TrimSpace(keyID)
+	if id == "" {
+		id = DefaultKeyID
+	}
+	if strings.TrimSpace(overrideKey(id)) != "" {
+		return true
+	}
+	return strings.TrimSpace(Keyring[id]) != ""
+}
+
+// ConfiguredAny reports whether any key is embedded, for diagnostics.
+func ConfiguredAny() bool {
 	for _, v := range Keyring {
 		if strings.TrimSpace(v) != "" {
 			return true

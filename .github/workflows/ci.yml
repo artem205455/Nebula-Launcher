@@ -1,7 +1,10 @@
 name: CI
 
-# The only place this project is compiled. Nothing builds on the author's
-# machine, so a red run is a real failure and a green one is the evidence.
+# Two required checks:
+#   test   — go vet and the unit tests, which include the client installer's
+#            end-to-end path over a real archive
+#   build  — the Windows launcher, compiled by wails build, with assertions that
+#            it is a real binary and that its manifest URLs were baked in
 on:
   push:
     branches: [main]
@@ -28,16 +31,15 @@ jobs:
           cache: true
 
       # The root package is the Wails GUI and needs GTK/WebKit headers to link
-      # on Linux, so this job checks everything the GUI sits on and the Windows
-      # job compiles the whole executable.
+      # on Linux, so this job checks everything the GUI sits on.
       - name: Resolve modules
         run: go mod tidy
 
       - name: Vet
-        run: go vet ./internal/... ./cmd/...
+        run: go vet ./internal/...
 
       - name: Test
-        run: go test -race -count=1 ./internal/... ./cmd/...
+        run: go test -race -count=1 ./internal/...
 
   build:
     name: build
@@ -58,13 +60,23 @@ jobs:
         shell: bash
         run: go mod tidy
 
-      # A build that produces no executable, or a stub, must fail here rather
-      # than be discovered by a user.
+      # The two manifest URLs are baked in at build time: the launcher has to
+      # know where its own updates and the client's releases come from.
       - name: Build the launcher
         shell: bash
+        env:
+          LAUNCHER_MANIFEST_URL: ${{ vars.LAUNCHER_MANIFEST_URL }}
+          CLIENT_MANIFEST_URL: ${{ vars.CLIENT_MANIFEST_URL }}
         run: |
           set -euo pipefail
-          wails build -clean -platform windows/amd64
+          ldflags="-s -w"
+          if [ -n "${LAUNCHER_MANIFEST_URL:-}" ]; then
+            ldflags="$ldflags -X github.com/nebula-client/launcher/internal/config.LauncherManifestURL=${LAUNCHER_MANIFEST_URL}"
+          fi
+          if [ -n "${CLIENT_MANIFEST_URL:-}" ]; then
+            ldflags="$ldflags -X github.com/nebula-client/launcher/internal/config.ClientManifestURL=${CLIENT_MANIFEST_URL}"
+          fi
+          wails build -clean -platform windows/amd64 -ldflags "$ldflags"
           exe="build/bin/Nebula.exe"
           test -f "$exe" || { echo "::error::$exe was not produced"; exit 1; }
           size=$(wc -c < "$exe")
@@ -76,26 +88,19 @@ jobs:
           sha256sum "$exe" > "$exe.sha256"
           cat "$exe.sha256"
 
-      # The launcher half of the install tree: the executable under the name the
-      # install record and the manifest use, plus the Forge profile the game is
-      # launched with. The client jar is added by the client's build.
-      - name: Assemble the payload
-        shell: bash
-        run: go run ./cmd/nebula-payload -exe build/bin/Nebula.exe -out build/payload
-
-      - name: Check the payload
+      # The installer looks for this exact name; the record it writes and the
+      # launcher manifest both name it.
+      - name: Check the executable name
         shell: bash
         run: |
           set -euo pipefail
-          test -f build/payload/Nebula.exe
-          test -f build/payload/versions/1.8.9-forge/1.8.9-forge.json
-          grep -q '"id": "1.8.9-forge"' build/payload/versions/1.8.9-forge/1.8.9-forge.json
-          grep -q '"mainClass": "net.minecraft.launchwrapper.Launch"' build/payload/versions/1.8.9-forge/1.8.9-forge.json
-          ls -la build/payload
+          test -f build/bin/Nebula.exe || { echo "::error::the launcher must be built as Nebula.exe"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:
-          name: nebula-launcher-payload
-          path: build/payload
+          name: nebula-launcher
+          path: |
+            build/bin/Nebula.exe
+            build/bin/Nebula.exe.sha256
           if-no-files-found: error
           retention-days: 14
