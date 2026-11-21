@@ -1,0 +1,191 @@
+name: Release launcher
+
+# Publishes the launcher's own release: nebula-launcher-<version>.zip and the
+# signed launcher-manifest.json. The installer and the launcher read that same
+# manifest, so this workflow — not the installer's — is what makes a launcher
+# update possible.
+#
+# The signing tool is the manifest format's reference implementation and lives in
+# the installer repository; this workflow checks it out with the source token.
+#
+# Required configuration (docs/BUILD.md):
+#   secret  LAUNCHER_SIGNING_KEY    base64 Ed25519 seed for launcher-release-1
+#   var     LAUNCHER_PUBKEY         the matching public key, for re-verification
+#   secret  NEBULA_SOURCE_TOKEN     PAT that can read Nebula-Installer
+#   secret  RELEASES_TOKEN          PAT with contents:write on RELEASES_REPO
+#   var     RELEASES_REPO           the public releases repository
+#   var     LAUNCHER_MANIFEST_URL   public URL the manifest is published to
+#   var     CLIENT_MANIFEST_URL     public URL of the client's manifest
+on:
+  push:
+    tags: ["launcher-v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Launcher version, e.g. 1.0.0 (must match internal/config)"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-launcher
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build, sign and publish the launcher
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+          cache: true
+
+      - name: Install Wails
+        shell: bash
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.9.2
+
+      - name: Resolve modules
+        shell: bash
+        run: go mod tidy
+
+      - name: Tests
+        shell: bash
+        run: go test -count=1 ./internal/...
+
+      - name: Resolve version
+        id: meta
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -n "${INPUT_VERSION:-}" ]; then
+            VERSION="${INPUT_VERSION#launcher-v}"
+            VERSION="${VERSION#v}"
+          else
+            VERSION="${GITHUB_REF_NAME#launcher-v}"
+            VERSION="${VERSION#v}"
+          fi
+          DECLARED="$(sed -n 's/.*LauncherVersion = "\([^"]*\)".*/\1/p' internal/config/config.go | head -n1)"
+          if [ "$VERSION" != "$DECLARED" ]; then
+            echo "::error::the tag says ${VERSION} but internal/config/config.go declares ${DECLARED}"
+            exit 1
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Check the release configuration
+        shell: bash
+        env:
+          SIGNING_KEY: ${{ secrets.LAUNCHER_SIGNING_KEY }}
+          PUBKEY: ${{ vars.LAUNCHER_PUBKEY }}
+          SOURCE_TOKEN: ${{ secrets.NEBULA_SOURCE_TOKEN }}
+          RELEASES_REPO: ${{ vars.RELEASES_REPO }}
+          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          LAUNCHER_MANIFEST_URL: ${{ vars.LAUNCHER_MANIFEST_URL }}
+          CLIENT_MANIFEST_URL: ${{ vars.CLIENT_MANIFEST_URL }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in SIGNING_KEY PUBKEY SOURCE_TOKEN RELEASES_REPO RELEASES_TOKEN LAUNCHER_MANIFEST_URL CLIENT_MANIFEST_URL; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::${name} is not configured (docs/BUILD.md)"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      - name: Build the launcher
+        shell: bash
+        env:
+          LAUNCHER_MANIFEST_URL: ${{ vars.LAUNCHER_MANIFEST_URL }}
+          CLIENT_MANIFEST_URL: ${{ vars.CLIENT_MANIFEST_URL }}
+        run: |
+          set -euo pipefail
+          ldflags="-s -w"
+          ldflags="$ldflags -X github.com/nebula-client/launcher/internal/config.LauncherManifestURL=${LAUNCHER_MANIFEST_URL}"
+          ldflags="$ldflags -X github.com/nebula-client/launcher/internal/config.ClientManifestURL=${CLIENT_MANIFEST_URL}"
+          wails build -clean -platform windows/amd64 -ldflags "$ldflags"
+          exe="build/bin/Nebula.exe"
+          test -f "$exe"
+          size=$(wc -c < "$exe")
+          if [ "$size" -lt 1000000 ]; then
+            echo "::error::Nebula.exe is only $size bytes"
+            exit 1
+          fi
+          mkdir -p payload
+          cp "$exe" payload/Nebula.exe
+          sha256sum payload/Nebula.exe
+
+      - name: Check out the release tool
+        uses: actions/checkout@v4
+        with:
+          repository: artem205455/Nebula-Installer
+          ref: main
+          path: .release-tools
+          token: ${{ secrets.NEBULA_SOURCE_TOKEN }}
+
+      - name: Pack and sign
+        shell: bash
+        env:
+          LAUNCHER_SIGNING_KEY: ${{ secrets.LAUNCHER_SIGNING_KEY }}
+          RELEASES_REPO: ${{ vars.RELEASES_REPO }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd .release-tools
+          go mod tidy
+          BASE_URL="https://github.com/${RELEASES_REPO}/releases/download/launcher-stable"
+          go run ./cmd/nebula-release build \
+            -src ../payload \
+            -out ../dist \
+            -component launcher \
+            -version "${VERSION}" \
+            -channel stable \
+            -entrypoint Nebula.exe \
+            -base-url "${BASE_URL}" \
+            -key-env LAUNCHER_SIGNING_KEY \
+            -key-id launcher-release-1 \
+            -notes "Nebula Launcher ${VERSION}"
+
+      - name: Verify what we produced
+        shell: bash
+        env:
+          LAUNCHER_PUBKEY: ${{ vars.LAUNCHER_PUBKEY }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd .release-tools
+          go run ./cmd/nebula-release verify \
+            -manifest ../dist/launcher-manifest.json \
+            -package "../dist/nebula-launcher-${VERSION}.zip" \
+            -pubkey-env LAUNCHER_PUBKEY
+          grep -q '"component": "launcher"' ../dist/launcher-manifest.json
+          grep -q '"entrypoint": "Nebula.exe"' ../dist/launcher-manifest.json
+
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          RELEASES_REPO: ${{ vars.RELEASES_REPO }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          TAG="launcher-stable"
+          ASSETS=(
+            "dist/nebula-launcher-${VERSION}.zip"
+            "dist/launcher-manifest.json"
+          )
+          if gh release view "${TAG}" --repo "${RELEASES_REPO}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${ASSETS[@]}" --repo "${RELEASES_REPO}" --clobber
+          else
+            gh release create "${TAG}" "${ASSETS[@]}" \
+              --repo "${RELEASES_REPO}" \
+              --title "Nebula Launcher" \
+              --notes "Signed launcher releases. The manifest is what the installer and the launcher read." \
+              --latest
+          fi
+          echo "published https://github.com/${RELEASES_REPO}/releases/download/${TAG}/launcher-manifest.json"

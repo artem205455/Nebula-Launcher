@@ -80,12 +80,16 @@ func Save(s *Settings) error {
 }
 
 // ResolveGameDir returns the game directory to use: the configured one when it
-// is set, otherwise the install folder.
-func ResolveGameDir(s *Settings, installDir string) string {
+// is set, otherwise %APPDATA%\.nebula.
+//
+// The game directory is the player's, not the installer's: it holds libraries,
+// assets, versions, the client mod, worlds, screenshots and the client's
+// settings. The install folder belongs to the installer and holds the launcher.
+func ResolveGameDir(s *Settings, _ string) string {
 	if s != nil && strings.TrimSpace(s.GameDir) != "" {
 		return s.GameDir
 	}
-	return installDir
+	return paths.DefaultGameDir()
 }
 
 // ClampMemory keeps the heap inside a range the JVM accepts.

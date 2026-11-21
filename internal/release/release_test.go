@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nebula-client/launcher/internal/keys"
 	"github.com/nebula-client/launcher/internal/manifest"
 )
 
-// signedManifest builds a manifest signed by a fresh key and returns it with the
-// public key.
-func signedManifest(t *testing.T, version string) (*manifest.Manifest, ed25519.PublicKey) {
+// signedManifest builds a manifest for one component, signed by a fresh key.
+func signedManifest(t *testing.T, component, version string) (*manifest.Manifest, ed25519.PublicKey) {
 	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -26,16 +26,19 @@ func signedManifest(t *testing.T, version string) (*manifest.Manifest, ed25519.P
 	}
 	m := &manifest.Manifest{
 		Schema:     manifest.SupportedSchema,
+		Component:  component,
 		Channel:    "stable",
 		Version:    version,
 		ReleasedAt: time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC),
-		Entrypoint: "Nebula.exe",
 		Package: manifest.Package{
-			URL:    "https://example.invalid/nebula-client-" + version + ".zip",
+			URL:    "https://example.invalid/nebula-" + component + "-" + version + ".zip",
 			Size:   4096,
 			SHA256: strings.Repeat("b", 64),
 			Format: "zip",
 		},
+	}
+	if component == manifest.ComponentLauncher {
+		m.Entrypoint = "Nebula.exe"
 	}
 	payload, err := m.SigningPayload()
 	if err != nil {
@@ -54,8 +57,8 @@ func serve(t *testing.T, body []byte) *httptest.Server {
 	return server
 }
 
-func TestFetchVerifiesTheSignature(t *testing.T) {
-	m, pub := signedManifest(t, "1.1.0")
+func TestFetchAcceptsItsOwnComponent(t *testing.T) {
+	m, pub := signedManifest(t, manifest.ComponentClient, "1.1.0")
 	data, err := json.Marshal(m)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
@@ -63,6 +66,7 @@ func TestFetchVerifiesTheSignature(t *testing.T) {
 	server := serve(t, data)
 
 	got, err := Fetch(context.Background(), Options{
+		Component:     manifest.ComponentClient,
 		ManifestURL:   server.URL,
 		PublicKey:     pub,
 		AllowInsecure: true,
@@ -70,13 +74,36 @@ func TestFetchVerifiesTheSignature(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Fetch: %v", err)
 	}
-	if got.Version != "1.1.0" {
-		t.Fatalf("version = %q, want 1.1.0", got.Version)
+	if got.Version != "1.1.0" || got.NormalizedComponent() != manifest.ComponentClient {
+		t.Fatalf("unexpected manifest: %s/%s", got.Version, got.Component)
+	}
+}
+
+func TestFetchRefusesTheOtherComponent(t *testing.T) {
+	// A correctly signed client manifest must not be usable as a launcher update.
+	m, pub := signedManifest(t, manifest.ComponentClient, "1.1.0")
+	data, err := json.Marshal(m)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	server := serve(t, data)
+
+	_, err = Fetch(context.Background(), Options{
+		Component:     manifest.ComponentLauncher,
+		ManifestURL:   server.URL,
+		PublicKey:     pub,
+		AllowInsecure: true,
+	})
+	if err == nil {
+		t.Fatal("a client manifest must not be accepted as a launcher release")
+	}
+	if !errors.Is(err, ErrManifest) {
+		t.Fatalf("expected ErrManifest, got %v", err)
 	}
 }
 
 func TestFetchRefusesTheWrongKey(t *testing.T) {
-	m, _ := signedManifest(t, "1.1.0")
+	m, _ := signedManifest(t, manifest.ComponentLauncher, "1.1.0")
 	data, err := json.Marshal(m)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
@@ -88,20 +115,18 @@ func TestFetchRefusesTheWrongKey(t *testing.T) {
 	}
 
 	_, err = Fetch(context.Background(), Options{
+		Component:     manifest.ComponentLauncher,
 		ManifestURL:   server.URL,
 		PublicKey:     otherPub,
 		AllowInsecure: true,
 	})
-	if err == nil {
-		t.Fatal("a manifest signed by another key must be refused")
-	}
 	if !errors.Is(err, ErrSignature) {
 		t.Fatalf("expected ErrSignature, got %v", err)
 	}
 }
 
 func TestFetchRefusesATamperedDocument(t *testing.T) {
-	m, pub := signedManifest(t, "1.1.0")
+	m, pub := signedManifest(t, manifest.ComponentLauncher, "1.1.0")
 	m.Version = "9.9.9"
 	data, err := json.Marshal(m)
 	if err != nil {
@@ -110,6 +135,7 @@ func TestFetchRefusesATamperedDocument(t *testing.T) {
 	server := serve(t, data)
 
 	_, err = Fetch(context.Background(), Options{
+		Component:     manifest.ComponentLauncher,
 		ManifestURL:   server.URL,
 		PublicKey:     pub,
 		AllowInsecure: true,
@@ -120,17 +146,27 @@ func TestFetchRefusesATamperedDocument(t *testing.T) {
 }
 
 func TestSignatureCannotBeSkippedInAReleaseBuild(t *testing.T) {
-	m, _ := signedManifest(t, "1.1.0")
-	// DevMode is false in a test build, so this is the release rule.
+	m, _ := signedManifest(t, manifest.ComponentLauncher, "1.1.0")
 	if err := Verify(m, Options{SkipSignature: true}); err == nil {
 		t.Fatal("SkipSignature must be refused outside a dev build")
 	}
 }
 
+func TestVerifyRefusesTheOtherComponentsKey(t *testing.T) {
+	m, pub := signedManifest(t, manifest.ComponentLauncher, "1.1.0")
+	m.KeyID = keys.ClientKeyID
+	// Re-sign is not needed: the key id check fires before the signature check,
+	// which is the point — a launcher manifest must never claim the client key.
+	err := Verify(m, Options{Component: manifest.ComponentLauncher, KeyID: keys.LauncherKeyID, PublicKey: pub})
+	if !errors.Is(err, ErrSignature) {
+		t.Fatalf("expected ErrSignature for a mismatched key id, got %v", err)
+	}
+}
+
 func TestVerifyWithAnEmptyKeyringIsAClearError(t *testing.T) {
-	m, _ := signedManifest(t, "1.1.0")
-	m.KeyID = "nebula-release-1"
-	err := Verify(m, Options{})
+	m, _ := signedManifest(t, manifest.ComponentClient, "1.1.0")
+	m.KeyID = keys.ClientKeyID
+	err := Verify(m, Options{Component: manifest.ComponentClient, KeyID: keys.ClientKeyID})
 	if err == nil {
 		t.Fatal("an unconfigured keyring must refuse the manifest")
 	}

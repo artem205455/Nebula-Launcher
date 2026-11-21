@@ -31,14 +31,26 @@
             <img class="logo logo-lg" src="logo.svg" alt="" draggable="false" />
             <div class="hero-text">
               <h1 class="wordmark">NEBULA</h1>
-              <p class="tagline" id="client-line">Minecraft 1.8.9 · Forge</p>
+              <p class="tagline">Minecraft 1.8.9 · Forge 11.15.1.2318</p>
             </div>
           </div>
 
           <dl class="status">
             <div class="row">
-              <dt data-i18n="installation">Установка</dt>
-              <dd><span id="client-version" class="value">—</span><span class="sub" id="client-sub"></span></dd>
+              <dt data-i18n="launcher">Лаунчер</dt>
+              <dd>
+                <span id="launcher-value" class="value">—</span>
+                <span class="sub" id="launcher-sub"></span>
+                <button id="launcher-update" class="link-inline" type="button" hidden>обновить</button>
+              </dd>
+            </div>
+            <div class="row">
+              <dt data-i18n="client">Клиент</dt>
+              <dd>
+                <span id="client-value" class="value">—</span>
+                <span class="sub" id="client-sub"></span>
+                <button id="client-action" class="link-inline" type="button" hidden>установить клиент</button>
+              </dd>
             </div>
             <div class="row">
               <dt data-i18n="integrity">Целостность</dt>
@@ -69,7 +81,6 @@
           </div>
 
           <footer class="actions">
-            <button id="update" class="btn ghost" type="button" hidden data-i18n="update">Обновить</button>
             <button id="play" class="btn primary" type="button" data-i18n="play">Играть</button>
           </footer>
         </section>
@@ -106,7 +117,7 @@
           <div class="grow"></div>
 
           <div class="side-actions">
-            <button id="open-install" class="btn ghost" type="button" data-i18n="openInstall">Папка установки</button>
+            <button id="open-install" class="btn ghost" type="button" data-i18n="openInstall">Папка лаунчера</button>
             <button id="open-game" class="btn ghost" type="button" data-i18n="openGame">Папка игры</button>
             <button id="open-logs" class="btn ghost" type="button" data-i18n="logs">Логи</button>
           </div>

@@ -1,45 +1,50 @@
 /* Nebula Launcher UI.
  *
- * One screen, two columns: what is installed and whether it is intact on the
- * left, what the launcher may change on the right. Everything the window shows
- * comes from the Go side (window.go.main.App.*) and from its events:
+ * One screen, two columns: what is installed on the left, what the launcher may
+ * change on the right. Everything the window shows comes from the Go side
+ * (window.go.main.App.*) and from its events:
  *
  *   launcher:state     the whole State object, after anything changed
  *   launcher:progress  one progress snapshot
  *   launcher:error     a run failed, with a code the UI can explain
  *   launcher:exit      Minecraft exited
- *   launcher:update    an update was applied
+ *   launcher:update    a launcher update was applied
  *
- * The progress bar only ever shows what the backend reported. There is no timer
- * animating it: a launch that has not moved really has not moved.
+ * The launcher installs and updates the client itself, so the client has its own
+ * status, its own update button and its own version — the launcher's version is
+ * a different thing and is shown as such.
  */
 (() => {
   "use strict";
-
-  /* ---------- strings ---------- */
 
   const I18N = {
     ru: {
       play: "Играть",
       stop: "Остановить",
       cancelling: "Отмена…",
-      update: "Обновить",
+      installClient: "Установить клиент",
+      updateClient: "Обновить клиент",
       recheck: "проверить",
       browse: "Обзор",
       dismiss: "скрыть",
       startAnyway: "всё равно запустить",
-      installation: "Установка",
+      launcher: "Лаунчер",
+      client: "Клиент",
       integrity: "Целостность",
       java: "Java",
       gameDir: "Игровая папка",
       settings: "Настройки",
       username: "Имя игрока",
       memory: "Память",
-      openInstall: "Папка установки",
+      openInstall: "Папка лаунчера",
       openGame: "Папка игры",
       logs: "Логи",
-      notInstalled: "не установлено",
-      integrity: {
+      clientStatus: {
+        ready: "установлен",
+        missing: "не установлен",
+        broken: "повреждён",
+      },
+      integrityStatus: {
         ok: "файлы совпадают",
         mismatch: "файлы отличаются",
         unchecked: "не проверялось",
@@ -48,43 +53,48 @@
         error: "проверка не удалась",
       },
       errors: {
-        "not-installed": "Nebula Client не установлен в этой папке. Запустите установщик Nebula.",
-        "client-missing": "В установке нет NebulaClient jar. Запустите установщик Nebula для восстановления.",
-        integrity: "Файлы клиента изменились. Установщик восстановит их, либо запустите игру всё равно.",
+        client: "Не удалось установить клиент. Проверьте интернет и повторите.",
+        "not-installed": "Клиент не установлен в этой игровой папке.",
+        integrity: "Файлы клиента изменились. Нажмите «Обновить клиент» или запустите игру всё равно.",
         java: "Не удалось подготовить Java 8. Проверьте подключение к интернету.",
         prepare: "Не удалось подготовить файлы Minecraft. Проверьте подключение и свободное место.",
         launch: "Minecraft не запустился.",
-        update: "Обновление не удалось.",
+        "launcher-update": "Не удалось обновить лаунчер.",
+        "game-dir": "Игровая папка недоступна для записи.",
         cancelled: "Запуск отменён.",
-        install: "Запись об установке повреждена. Запустите установщик Nebula.",
       },
-      running: "Minecraft запущен",
       exited: "Minecraft закрыт",
       upToDate: "Обновлений нет",
-      customDir: "Игровая папка отличается от папки установки: клиент будет скопирован в mods/.",
-      defaultDir: "По умолчанию используется папка установки.",
+      customDir: "Используется своя игровая папка.",
+      defaultDir: "По умолчанию: %APPDATA%\\.nebula",
     },
     en: {
       play: "Play",
       stop: "Stop",
       cancelling: "Cancelling…",
-      update: "Update",
+      installClient: "Install client",
+      updateClient: "Update client",
       recheck: "check",
       browse: "Browse",
       dismiss: "dismiss",
       startAnyway: "start anyway",
-      installation: "Installation",
+      launcher: "Launcher",
+      client: "Client",
       integrity: "Integrity",
       java: "Java",
       gameDir: "Game folder",
       settings: "Settings",
       username: "Player name",
       memory: "Memory",
-      openInstall: "Install folder",
+      openInstall: "Launcher folder",
       openGame: "Game folder",
       logs: "Logs",
-      notInstalled: "not installed",
-      integrity: {
+      clientStatus: {
+        ready: "installed",
+        missing: "not installed",
+        broken: "damaged",
+      },
+      integrityStatus: {
         ok: "files match",
         mismatch: "files differ",
         unchecked: "not checked",
@@ -93,21 +103,20 @@
         error: "the check failed",
       },
       errors: {
-        "not-installed": "Nebula Client is not installed in this folder. Run the Nebula installer.",
-        "client-missing": "The installation has no NebulaClient jar. Run the Nebula installer to repair it.",
-        integrity: "The client files changed. The installer can repair them, or start the game anyway.",
+        client: "The client could not be installed. Check the connection and try again.",
+        "not-installed": "The client is not installed in this game folder.",
+        integrity: "The client files changed. Press Update client, or start anyway.",
         java: "A Java 8 runtime could not be prepared. Check the connection.",
         prepare: "Minecraft files could not be prepared. Check the connection and free space.",
         launch: "Minecraft did not start.",
-        update: "The update failed.",
+        "launcher-update": "The launcher could not be updated.",
+        "game-dir": "The game folder is not writable.",
         cancelled: "The launch was cancelled.",
-        install: "The installation record is damaged. Run the Nebula installer.",
       },
-      running: "Minecraft is running",
       exited: "Minecraft closed",
       upToDate: "No updates",
-      customDir: "The game folder differs from the install folder: the client will be copied into mods/.",
-      defaultDir: "The install folder is used by default.",
+      customDir: "Using a custom game folder.",
+      defaultDir: "Default: %APPDATA%\\.nebula",
     },
   };
 
@@ -148,9 +157,12 @@
   const el = {
     body: document.body,
     launcherVersion: $("#launcher-version"),
-    clientLine: $("#client-line"),
-    clientVersion: $("#client-version"),
+    launcherValue: $("#launcher-value"),
+    launcherSub: $("#launcher-sub"),
+    launcherUpdate: $("#launcher-update"),
+    clientValue: $("#client-value"),
     clientSub: $("#client-sub"),
+    clientAction: $("#client-action"),
     integrity: $("#integrity"),
     integrityDetail: $("#integrity-detail"),
     recheck: $("#recheck"),
@@ -162,7 +174,6 @@
     username: $("#username"),
     memory: $("#memory"),
     browse: $("#browse"),
-    update: $("#update"),
     play: $("#play"),
     progress: $("#progress"),
     bar: $("#bar"),
@@ -202,28 +213,35 @@
     if (!view) return;
     state.view = view;
 
-    el.launcherVersion.textContent = view.launcherVersion || "";
-    el.clientLine.textContent =
-      "Minecraft 1.8.9 · Forge 11.15.1.2318 · " + (view.launcherVersion ? "Nebula " + view.launcherVersion : "");
+    el.launcherVersion.textContent = "v" + (view.launcherVersion || "");
+    el.launcherValue.textContent = (view.launcherLatest || view.launcherVersion || "—");
+    const launcherBits = [];
+    if (view.installedAt) launcherBits.push("установлен " + view.installedAt.slice(0, 10));
+    if (view.launcherUpdate && view.launcherUpdate.available) launcherBits.push("доступно " + view.launcherUpdate.latest);
+    setSub(el.launcherSub, launcherBits.join(" · "), view.launcherUpdate && view.launcherUpdate.available ? "ok" : "");
+    el.launcherUpdate.hidden = !(view.launcherUpdate && view.launcherUpdate.available);
 
-    // Installation
-    if (view.installed) {
-      el.clientVersion.textContent = "Nebula Client " + (view.clientVersion || "?");
-      const parts = [view.channel || "", view.installedAt ? "установлено " + view.installedAt : ""];
-      setSub(el.clientSub, parts.filter(Boolean).join(" · "), "ok");
-    } else {
-      el.clientVersion.textContent = T.notInstalled;
-      setSub(el.clientSub, view.installDir || "", "warn");
-    }
-    el.clientSub.title = view.installDir || "";
+    // Client
+    const status = view.clientStatus || "missing";
+    const version = view.clientVersion ? "Nebula Client " + view.clientVersion : T.clientStatus[status] || status;
+    el.clientValue.textContent = version;
+    setSub(
+      el.clientSub,
+      view.clientDetail || "",
+      status === "ready" ? "ok" : status === "missing" ? "warn" : "warn"
+    );
+    const canInstall = status !== "ready" || (view.clientUpdate && view.clientUpdate.available);
+    el.clientAction.hidden = !canInstall;
+    el.clientAction.textContent = status === "ready" ? T.updateClient : T.installClient;
+    el.clientAction.disabled = !!view.busy || !!view.running;
 
     // Integrity
-    const status = view.integrity || "unchecked";
-    el.integrity.textContent = T.integrity[status] || status;
+    const integrity = view.integrity || "unchecked";
+    el.integrity.textContent = T.integrityStatus[integrity] || integrity;
     setSub(
       el.integrityDetail,
       view.integrityDetail || "",
-      status === "ok" ? "ok" : status === "mismatch" || status === "error" ? "warn" : ""
+      integrity === "ok" ? "ok" : integrity === "mismatch" || integrity === "error" ? "warn" : ""
     );
 
     // Java
@@ -254,33 +272,28 @@
       }
     }
 
-    // Update
-    const update = view.update;
-    if (update) {
-      el.update.hidden = !update.available;
-      el.updateNote.textContent = update.message || "";
-      el.updateNote.classList.toggle("warn", !!update.error && !update.available);
-    } else {
-      el.update.hidden = true;
-    }
+    el.updateNote.textContent =
+      (view.clientUpdate && view.clientUpdate.message) || (view.launcherUpdate && view.launcherUpdate.message) || "";
+    el.updateNote.classList.toggle(
+      "warn",
+      !!((view.clientUpdate && view.clientUpdate.configured === false) ||
+         (view.launcherUpdate && view.launcherUpdate.configured === false))
+    );
 
     // Action button
     if (view.running) {
       el.play.textContent = T.stop;
-      el.play.disabled = false;
     } else if (view.busy) {
       el.play.textContent = T.cancelling;
-      el.play.disabled = false;
     } else {
       el.play.textContent = T.play;
-      el.play.disabled = false;
     }
+    el.play.disabled = false;
 
-    // Progress
     const showProgress = !!view.busy || (view.running && view.percent > 0 && view.percent < 100);
     el.progress.hidden = !showProgress;
     renderProgress({ percent: view.percent || 0 });
-    el.stage.textContent = view.detail || view.stage || (view.running ? T.running : "");
+    el.stage.textContent = view.detail || view.stage || (view.running ? "Minecraft" : "");
 
     el.body.dataset.state = view.running ? "running" : view.busy ? "busy" : "idle";
   }
@@ -324,11 +337,13 @@
     el.progress.hidden = true;
     state.percent = 0;
     el.bar.style.width = "0%";
-    if (code === 0) {
-      showBanner(T.exited, "", false);
-    } else {
-      showBanner(T.exited + " (" + code + ")" + (payload && payload.message ? ": " + payload.message : ""), "", false);
-    }
+    showBanner(
+      code === 0
+        ? T.exited
+        : T.exited + " (" + code + ")" + (payload && payload.message ? ": " + payload.message : ""),
+      "",
+      false
+    );
   }
 
   /* ---------- actions ---------- */
@@ -351,6 +366,35 @@
     } catch (err) {
       el.play.disabled = false;
       showError({ code: "launch", message: String(err) });
+    }
+  }
+
+  async function installClient() {
+    showBanner("", "", false);
+    state.percent = 0;
+    el.bar.style.width = "0%";
+    el.progress.hidden = false;
+    el.clientAction.disabled = true;
+    try {
+      const next = await call("InstallClient");
+      if (next) render(next);
+    } catch (err) {
+      showError({ code: "client", message: String(err) });
+    } finally {
+      el.clientAction.disabled = false;
+    }
+  }
+
+  async function updateLauncher() {
+    showBanner("", "", false);
+    el.launcherUpdate.disabled = true;
+    try {
+      const next = await call("UpdateLauncher");
+      if (next) render(next);
+    } catch (err) {
+      showError({ code: "launcher-update", message: String(err) });
+    } finally {
+      el.launcherUpdate.disabled = false;
     }
   }
 
@@ -380,6 +424,8 @@
   function wire() {
     el.play.addEventListener("click", togglePlay);
     el.recheck.addEventListener("click", recheck);
+    el.clientAction.addEventListener("click", installClient);
+    el.launcherUpdate.addEventListener("click", updateLauncher);
     el.browse.addEventListener("click", async () => {
       try {
         const dir = await call("PickGameDir");
@@ -397,21 +443,6 @@
     el.memory.addEventListener("change", async () => {
       const next = await call("SetMemory", Number(el.memory.value)).catch(() => null);
       if (next) render(next);
-    });
-    el.update.addEventListener("click", async () => {
-      el.update.disabled = true;
-      showBanner("", "", false);
-      state.percent = 0;
-      el.bar.style.width = "0%";
-      el.progress.hidden = false;
-      try {
-        const next = await call("StartUpdate");
-        if (next) render(next);
-      } catch (err) {
-        showError({ code: "update", message: String(err) });
-      } finally {
-        el.update.disabled = false;
-      }
     });
     el.openInstall.addEventListener("click", () => call("OpenFolder", "install").catch(() => {}));
     el.openGame.addEventListener("click", () => call("OpenFolder", "game").catch(() => {}));
@@ -447,9 +478,7 @@
     eventsApi.EventsOn("launcher:update", (payload) => {
       if (!payload) return;
       showBanner(
-        lang === "en"
-          ? "Updated to " + payload.version
-          : "Обновлено до " + payload.version,
+        lang === "en" ? "Launcher updated to " + payload.version + " — restart it" : "Лаунчер обновлён до " + payload.version + " — перезапустите",
         "",
         false
       );
@@ -461,28 +490,33 @@
   const mock = {
     view: {
       launcherVersion: "1.0.0",
+      launcherLatest: "1.0.0",
+      launcherUpdate: { component: "launcher", configured: true, available: false, current: "1.0.0", latest: "1.0.0", message: "up to date" },
       clientVersion: "1.0.0",
+      clientStatus: "ready",
+      clientDetail: "client 1.0.0 installed",
+      clientLatest: "1.0.0",
+      clientUpdate: { component: "client", configured: true, available: false, current: "1.0.0", latest: "1.0.0", message: "up to date" },
       channel: "stable",
       installDir: "C:\\Users\\you\\AppData\\Local\\Nebula\\Client",
-      gameDir: "C:\\Users\\you\\AppData\\Local\\Nebula\\Client",
+      gameDir: "C:\\Users\\you\\AppData\\Roaming\\.nebula",
       customGameDir: false,
       username: "Player",
       memoryMB: 2048,
       installed: true,
       installedAt: "2026-11-21T12:00:00Z",
-      modJar: "mods/NebulaClient-1.0.0.jar",
+      modJar: "C:\\Users\\you\\AppData\\Roaming\\.nebula\\mods\\NebulaClient-1.0.0.jar",
       java: "C:\\Users\\you\\AppData\\Local\\Nebula\\runtime\\jdk8u402-b06-jre\\bin\\java.exe",
       javaVersion: "1.8.0_402",
       javaProblem: "",
       integrity: "ok",
-      integrityDetail: "all 3 files match",
+      integrityDetail: "all 1 files match",
       prepared: false,
       busy: false,
       running: false,
       stage: "idle",
       percent: 0,
       detail: "",
-      update: { configured: true, available: false, current: "1.0.0", latest: "1.0.0", message: "up to date" },
       skipIntegrity: false,
     },
     timer: null,
@@ -510,7 +544,6 @@
         return Promise.resolve(mock.view.gameDir);
       case "CheckIntegrity":
         mock.view.integrity = "ok";
-        mock.view.integrityDetail = "all 3 files match";
         emitMock("launcher:state", mock.view);
         return Promise.resolve(null);
       case "OpenFolder":
@@ -524,16 +557,18 @@
         mock.view.running = false;
         emitMock("launcher:state", mock.view);
         return Promise.resolve(null);
+      case "InstallClient":
+        mock.view.clientVersion = "1.0.1";
+        mock.view.clientDetail = "client 1.0.1 installed";
+        mock.view.clientUpdate = null;
+        emitMock("launcher:state", mock.view);
+        return Promise.resolve(mock.view);
+      case "UpdateLauncher":
+        emitMock("launcher:error", { code: "launcher-update", message: "the design mock has no release" });
+        return Promise.resolve(mock.view);
       case "Start":
-        return mockLaunch();
       case "ForceStart":
         return mockLaunch();
-      case "StartUpdate":
-        emitMock("launcher:error", {
-          code: "update",
-          message: "the design mock has no release to download",
-        });
-        return Promise.resolve(mock.view);
       default:
         return Promise.resolve(null);
     }
@@ -547,9 +582,9 @@
     mock.timer = setInterval(() => {
       percent = Math.min(100, percent + Math.random() * 9 + 3);
       emitMock("launcher:progress", {
-        stage: "prepare",
+        stage: percent < 20 ? "client" : percent < 60 ? "prepare" : "launch",
         percent,
-        detail: percent < 55 ? "libraries" : percent < 90 ? "assets" : "starting Minecraft",
+        detail: percent < 20 ? "checking the client" : percent < 60 ? "libraries" : "starting Minecraft",
         bytesDone: Math.round((percent / 100) * 268435456),
         bytesTotal: 268435456,
       });

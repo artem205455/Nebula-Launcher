@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nebula-client/launcher/internal/client"
 	"github.com/nebula-client/launcher/internal/config"
 	"github.com/nebula-client/launcher/internal/download"
 	"github.com/nebula-client/launcher/internal/install"
@@ -26,7 +26,6 @@ import (
 	"github.com/nebula-client/launcher/internal/release"
 	"github.com/nebula-client/launcher/internal/settings"
 	"github.com/nebula-client/launcher/internal/shell"
-	"github.com/nebula-client/launcher/internal/verify"
 	"github.com/nebula-client/launcher/internal/version"
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -44,35 +43,46 @@ const (
 // whole window from a single call.
 type State struct {
 	LauncherVersion string `json:"launcherVersion"`
-	ClientVersion   string `json:"clientVersion"`
-	Channel         string `json:"channel"`
-	InstallDir      string `json:"installDir"`
-	GameDir         string `json:"gameDir"`
-	CustomGameDir   bool   `json:"customGameDir"`
-	Username        string `json:"username"`
-	MemoryMB        int    `json:"memoryMB"`
-	Installed       bool   `json:"installed"`
-	InstalledAt     string `json:"installedAt"`
-	ModJar          string `json:"modJar"`
-	Java            string `json:"java"`
-	JavaVersion     string `json:"javaVersion"`
-	JavaProblem     string `json:"javaProblem"`
+	LauncherLatest  string `json:"launcherLatest"`
+	LauncherUpdate  *UpdateInfo `json:"launcherUpdate"`
+
+	ClientVersion string `json:"clientVersion"`
+	ClientStatus  string `json:"clientStatus"`
+	ClientDetail  string `json:"clientDetail"`
+	ClientLatest  string `json:"clientLatest"`
+	ClientUpdate  *UpdateInfo `json:"clientUpdate"`
+
+	Channel       string `json:"channel"`
+	InstallDir    string `json:"installDir"`
+	GameDir       string `json:"gameDir"`
+	CustomGameDir bool   `json:"customGameDir"`
+	Username      string `json:"username"`
+	MemoryMB      int    `json:"memoryMB"`
+	Installed     bool   `json:"installed"`
+	InstalledAt   string `json:"installedAt"`
+	ModJar        string `json:"modJar"`
+
+	Java        string `json:"java"`
+	JavaVersion string `json:"javaVersion"`
+	JavaProblem string `json:"javaProblem"`
+
 	Integrity       string `json:"integrity"`
 	IntegrityDetail string `json:"integrityDetail"`
-	Prepared        bool   `json:"prepared"`
-	Busy            bool   `json:"busy"`
-	Running         bool   `json:"running"`
-	Stage           string `json:"stage"`
-	Percent         float64 `json:"percent"`
-	Detail          string `json:"detail"`
-	Update          *UpdateInfo `json:"update"`
-	LogFile         string `json:"logFile"`
-	Platform        string `json:"platform"`
-	SkipIntegrity   bool   `json:"skipIntegrity"`
+
+	Prepared      bool    `json:"prepared"`
+	Busy          bool    `json:"busy"`
+	Running       bool    `json:"running"`
+	Stage         string  `json:"stage"`
+	Percent       float64 `json:"percent"`
+	Detail        string  `json:"detail"`
+	LogFile       string  `json:"logFile"`
+	Platform      string  `json:"platform"`
+	SkipIntegrity bool    `json:"skipIntegrity"`
 }
 
-// UpdateInfo is what the UI shows about the published release.
+// UpdateInfo is what the UI shows about one component's published release.
 type UpdateInfo struct {
+	Component  string `json:"component"`
 	Configured bool   `json:"configured"`
 	Available  bool   `json:"available"`
 	Current    string `json:"current"`
@@ -84,7 +94,7 @@ type UpdateInfo struct {
 	Message    string `json:"message"`
 }
 
-// ErrorPayload is emitted when a launch or an update fails.
+// ErrorPayload is emitted when a run fails.
 type ErrorPayload struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
@@ -112,17 +122,18 @@ type App struct {
 	ctx    context.Context
 	logger *logx.Logger
 
-	mu       sync.Mutex
-	state    State
-	settings *settings.Settings
-	marker   *install.Marker
-	prepared *mc.Prepared
-	latest   *manifest.Manifest
-	process  *launch.Process
-	cancel   context.CancelFunc
-	busy     bool
-	running  bool
-	closing  bool
+	mu            sync.Mutex
+	state         State
+	settings      *settings.Settings
+	marker        *install.Marker
+	clientManifest *manifest.Manifest
+	launcherManifest *manifest.Manifest
+	prepared      *mc.Prepared
+	process       *launch.Process
+	cancel        context.CancelFunc
+	busy          bool
+	running       bool
+	closing       bool
 }
 
 // NewApp constructs the application object.
@@ -137,6 +148,7 @@ func NewApp() *App {
 			Username:        "Player",
 			Platform:        runtime.GOOS + "/" + runtime.GOARCH,
 			Integrity:       string(install.StatusNotInstalled),
+			ClientStatus:    "missing",
 		},
 	}
 }
@@ -153,7 +165,6 @@ func (a *App) startup(ctx context.Context) {
 		a.logger.Printf("startup: cannot resolve the install folder: %v", err)
 		installDir = "."
 	}
-
 	loaded, err := settings.Load()
 	if err != nil {
 		a.logger.Printf("startup: settings could not be read: %v", err)
@@ -169,15 +180,17 @@ func (a *App) startup(ctx context.Context) {
 	a.state.MemoryMB = a.settings.MemoryMB
 	a.state.SkipIntegrity = a.settings.SkipIntegrity
 	a.state.GameDir = settings.ResolveGameDir(a.settings, installDir)
-	a.state.CustomGameDir = filepath.Clean(a.state.GameDir) != filepath.Clean(installDir)
+	a.state.CustomGameDir = strings.TrimSpace(a.settings.GameDir) != ""
 	a.mu.Unlock()
 
-	a.logger.Printf("startup: launcher=%s install=%s platform=%s/%s java8=%t channels=%s",
-		config.LauncherVersion, installDir, runtime.GOOS, runtime.GOARCH,
-		keys.Configured(), config.Channel)
+	a.logger.Printf("startup: launcher=%s install=%s game=%s platform=%s/%s keys=%v channel=%s",
+		config.LauncherVersion, installDir, a.state.GameDir, runtime.GOOS, runtime.GOARCH, keys.IDs(), config.Channel)
 
 	if retired := install.SweepRetired(installDir); retired > 0 {
 		a.logger.Printf("startup: removed %d file(s) retired by a previous update", retired)
+	}
+	if err := paths.EnsureDir(a.state.GameDir); err != nil {
+		a.logger.Printf("startup: cannot create the game directory: %v", err)
 	}
 
 	a.refresh()
@@ -217,13 +230,12 @@ func (a *App) Refresh() State {
 
 // SetGameDir validates and remembers a game directory.
 func (a *App) SetGameDir(dir string) (State, error) {
-	trimmed := strings.TrimSpace(dir)
 	candidate := *a.prefs()
-	candidate.GameDir = trimmed
-	if trimmed == "" {
-		candidate.GameDir = ""
-	} else if err := candidate.Validate(); err != nil {
-		return a.snapshot(), err
+	candidate.GameDir = strings.TrimSpace(dir)
+	if candidate.GameDir != "" {
+		if err := candidate.Validate(); err != nil {
+			return a.snapshot(), err
+		}
 	}
 	if err := settings.Save(&candidate); err != nil {
 		return a.snapshot(), err
@@ -231,18 +243,21 @@ func (a *App) SetGameDir(dir string) (State, error) {
 	a.mu.Lock()
 	*a.settings = candidate
 	a.state.GameDir = settings.ResolveGameDir(&candidate, a.state.InstallDir)
-	a.state.CustomGameDir = filepath.Clean(a.state.GameDir) != filepath.Clean(a.state.InstallDir)
+	a.state.CustomGameDir = strings.TrimSpace(candidate.GameDir) != ""
 	a.mu.Unlock()
-	a.logger.Printf("settings: game directory is now %s", a.state.GameDir)
-	return a.emitState(), nil
+	if err := paths.EnsureDir(a.snapshot().GameDir); err != nil {
+		return a.snapshot(), err
+	}
+	a.logger.Printf("settings: game directory is now %s", a.snapshot().GameDir)
+	a.refresh()
+	return a.snapshot(), nil
 }
 
 // PickGameDir opens the native folder picker for the game directory.
 func (a *App) PickGameDir() (string, error) {
-	current := a.snapshot().GameDir
 	dir, err := wruntime.OpenDirectoryDialog(a.ctx, wruntime.OpenDialogOptions{
 		Title:                "Select the Minecraft game directory",
-		DefaultDirectory:     current,
+		DefaultDirectory:     a.snapshot().GameDir,
 		CanCreateDirectories: true,
 	})
 	if err != nil {
@@ -302,14 +317,14 @@ func (a *App) ForceStart() (State, error) {
 	return a.Start()
 }
 
-// CheckIntegrity hashes the installed files against nebula-files.json.
+// CheckIntegrity hashes the installed client against its checksum manifest.
 func (a *App) CheckIntegrity() (*install.Report, error) {
-	dir := a.snapshot().InstallDir
+	gameDir := a.snapshot().GameDir
 	ctx, cancel := context.WithTimeout(a.ctx, 5*time.Minute)
 	defer cancel()
 
-	a.setProgress("check", 1, "checking installed files", 0, 0)
-	report, err := install.VerifyFiles(ctx, dir, func(p install.Progress) {
+	a.setProgress("check", 1, "checking the client", 0, 0)
+	report, err := client.Verify(ctx, gameDir, func(p install.Progress) {
 		percent := 1.0
 		if p.Total > 0 {
 			percent = float64(p.Done) / float64(p.Total) * 100
@@ -325,8 +340,6 @@ func (a *App) CheckIntegrity() (*install.Report, error) {
 		a.state.Integrity = string(report.Status)
 		a.state.IntegrityDetail = report.Detail
 		a.mu.Unlock()
-		// A clean pass means the reason for "start anyway" is gone, so the next
-		// launch checks the files again instead of trusting them forever.
 		if report.Status == install.StatusOK && a.prefs().SkipIntegrity {
 			candidate := *a.prefs()
 			candidate.SkipIntegrity = false
@@ -335,7 +348,7 @@ func (a *App) CheckIntegrity() (*install.Report, error) {
 				*a.settings = candidate
 				a.state.SkipIntegrity = false
 				a.mu.Unlock()
-				a.logger.Printf("integrity: files are clean again, the 'start anyway' override was cleared")
+				a.logger.Printf("integrity: the client is clean again, the 'start anyway' override was cleared")
 			}
 		}
 		a.emitState()
@@ -344,57 +357,51 @@ func (a *App) CheckIntegrity() (*install.Report, error) {
 	return report, err
 }
 
-// CheckUpdates asks the release host for the newest published version.
-func (a *App) CheckUpdates() (*UpdateInfo, error) {
-	info, err := a.checkUpdates()
-	if err != nil {
-		a.logger.Printf("update check failed: %v", err)
-		return info, err
-	}
-	return info, nil
+// CheckClientUpdates asks the client's release host for the newest version.
+func (a *App) CheckClientUpdates() (*UpdateInfo, error) {
+	info, err := a.checkClientUpdates()
+	return info, err
 }
 
-// StartUpdate downloads and applies the published release.
-func (a *App) StartUpdate() (State, error) {
+// CheckLauncherUpdates asks the launcher's own release host.
+func (a *App) CheckLauncherUpdates() (*UpdateInfo, error) {
+	return a.checkLauncherUpdates()
+}
+
+// InstallClient downloads and installs the published client.
+func (a *App) InstallClient() (State, error) {
 	if !a.claim() {
 		return a.snapshot(), errors.New("the launcher is busy")
 	}
 	ctx, cancel := context.WithCancel(a.ctx)
-	a.mu.Lock()
-	a.cancel = cancel
-	a.busy = true
-	a.state.Busy = true
-	a.state.Stage = "update"
-	a.state.Percent = 1
-	a.state.Detail = "checking for updates"
-	a.mu.Unlock()
-	a.emitState()
-
-	go a.runUpdate(ctx, cancel)
+	a.begin(ctx, cancel, "client", "checking the client release")
+	go a.runClientInstall(ctx, cancel)
 	return a.snapshot(), nil
 }
 
-// Start checks the installation, prepares the runtime and starts Minecraft.
+// UpdateLauncher downloads and applies the published launcher release.
+func (a *App) UpdateLauncher() (State, error) {
+	if !a.claim() {
+		return a.snapshot(), errors.New("the launcher is busy")
+	}
+	ctx, cancel := context.WithCancel(a.ctx)
+	a.begin(ctx, cancel, "launcher", "checking the launcher release")
+	go a.runLauncherUpdate(ctx, cancel)
+	return a.snapshot(), nil
+}
+
+// Start installs the client if needed, prepares the runtime and starts Minecraft.
 func (a *App) Start() (State, error) {
 	if !a.claim() {
 		return a.snapshot(), errors.New("the launcher is busy")
 	}
 	ctx, cancel := context.WithCancel(a.ctx)
-	a.mu.Lock()
-	a.cancel = cancel
-	a.busy = true
-	a.state.Busy = true
-	a.state.Stage = "check"
-	a.state.Percent = 1
-	a.state.Detail = "starting"
-	a.mu.Unlock()
-	a.emitState()
-
+	a.begin(ctx, cancel, "check", "starting")
 	go a.runGame(ctx, cancel)
 	return a.snapshot(), nil
 }
 
-// Cancel stops whatever is running: the preparation, the update or the game.
+// Cancel stops whatever is running: a preparation, an update or the game.
 func (a *App) Cancel() {
 	a.mu.Lock()
 	cancel := a.cancel
@@ -477,6 +484,20 @@ func (a *App) claim() bool {
 	return true
 }
 
+// begin claims the slot's follow-up state for a background run.
+func (a *App) begin(ctx context.Context, cancel context.CancelFunc, stage, detail string) {
+	_ = ctx
+	a.mu.Lock()
+	a.cancel = cancel
+	a.busy = true
+	a.state.Busy = true
+	a.state.Stage = stage
+	a.state.Percent = 1
+	a.state.Detail = detail
+	a.mu.Unlock()
+	a.emitState()
+}
+
 func (a *App) release(busy, running bool) {
 	a.mu.Lock()
 	a.busy = busy
@@ -523,57 +544,70 @@ func (a *App) fail(code string, err error) {
 	a.emitState()
 }
 
-// refresh re-reads the installation record and the client jar.
+// emit sends an event unless the application is shutting down.
+func (a *App) emit(name string, payload any) {
+	if a.ctx == nil {
+		return
+	}
+	a.mu.Lock()
+	closing := a.closing
+	a.mu.Unlock()
+	if closing {
+		return
+	}
+	wruntime.EventsEmit(a.ctx, name, payload)
+}
+
+// refresh re-reads the launcher's install record and the installed client.
 func (a *App) refresh() {
 	state := a.snapshot()
-	dir := state.InstallDir
-
-	marker, err := install.ReadMarker(dir)
+	marker, err := install.ReadMarker(state.InstallDir)
 	if err != nil {
 		a.logger.Printf("install record: %v", err)
 		marker = nil
 	}
-	modJar, modErr := install.ModJar(dir)
-	if modErr != nil {
-		a.logger.Printf("client jar: %v", modErr)
+	status, statusErr := client.Status(state.GameDir)
+	if statusErr != nil {
+		a.logger.Printf("client status: %v", statusErr)
 	}
 
 	a.mu.Lock()
 	a.marker = marker
 	a.state.Installed = marker != nil
 	a.state.InstalledAt = ""
-	if marker != nil {
-		a.state.ClientVersion = marker.Version
-		a.state.Channel = marker.Channel
-		if !marker.InstalledAt.IsZero() {
-			a.state.InstalledAt = marker.InstalledAt.UTC().Format(time.RFC3339)
-		}
-		if strings.TrimSpace(a.state.Channel) == "" {
-			a.state.Channel = config.Channel
-		}
+	if marker != nil && !marker.InstalledAt.IsZero() {
+		a.state.InstalledAt = marker.InstalledAt.UTC().Format(time.RFC3339)
 	}
-	a.state.ModJar = modJar
-	if marker == nil {
-		a.state.Integrity = string(install.StatusNotInstalled)
-		a.state.IntegrityDetail = "no installation record"
-	} else if modJar == "" {
-		a.state.Integrity = string(install.StatusMismatch)
-		a.state.IntegrityDetail = "the NebulaClient jar is missing"
-	} else if a.state.Integrity == "" || a.state.Integrity == string(install.StatusNotInstalled) {
-		// Installed files have not been hashed yet in this session; saying "ok"
-		// before the check would be a claim, not a result.
-		a.state.Integrity = string(install.StatusUnchecked)
-		a.state.IntegrityDetail = "not checked yet"
+	if status != nil {
+		a.state.ClientVersion = status.Version
+		a.state.ModJar = status.Jar
+		a.state.ClientDetail = status.Detail
+		switch {
+		case !status.Installed:
+			a.state.ClientStatus = "missing"
+		case !status.Healthy:
+			a.state.ClientStatus = "broken"
+			a.state.Integrity = string(install.StatusMismatch)
+			a.state.IntegrityDetail = status.Detail
+		default:
+			a.state.ClientStatus = "ready"
+			if a.state.Integrity == "" || a.state.Integrity == string(install.StatusNotInstalled) {
+				a.state.Integrity = string(install.StatusUnchecked)
+				a.state.IntegrityDetail = "not checked yet"
+			}
+		}
+	} else {
+		a.state.ClientStatus = "missing"
+		a.state.ClientVersion = ""
+		a.state.ModJar = ""
 	}
 	a.mu.Unlock()
 	a.emitState()
 }
 
-// discoverJava finds a Java 8 runtime without the network and reports what it
-// found, including "what you have is not usable".
+// discoverJava finds a Java 8 runtime without the network.
 func (a *App) discoverJava() {
-	preferred := a.prefs().JavaPath
-	rt, err := java.Discover(preferred)
+	rt, err := java.Discover(a.prefs().JavaPath)
 	a.mu.Lock()
 	if err != nil {
 		a.state.Java = ""
@@ -593,42 +627,372 @@ func (a *App) discoverJava() {
 	a.emitState()
 }
 
+// fetchClientManifest verifies and returns the published client manifest.
+func (a *App) fetchClientManifest(ctx context.Context) (*manifest.Manifest, error) {
+	if !keys.Configured(keys.ClientKeyID) {
+		return nil, fmt.Errorf("%w: the client release key is not embedded in this build", release.ErrNotConfigured)
+	}
+	m, err := release.Fetch(ctx, release.Options{
+		Component:   config.ComponentClient,
+		ManifestURL: config.ClientManifestURL,
+		KeyID:       keys.ClientKeyID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !strings.EqualFold(strings.TrimSpace(m.Channel), config.Channel) {
+		return nil, fmt.Errorf("the client release is on channel %q, this launcher tracks %q", m.Channel, config.Channel)
+	}
+	a.mu.Lock()
+	a.clientManifest = m
+	a.state.ClientLatest = m.Version
+	a.mu.Unlock()
+	return m, nil
+}
+
+// fetchLauncherManifest verifies and returns this executable's own manifest.
+func (a *App) fetchLauncherManifest(ctx context.Context) (*manifest.Manifest, error) {
+	if !keys.Configured(keys.LauncherKeyID) {
+		return nil, fmt.Errorf("%w: the launcher release key is not embedded in this build", release.ErrNotConfigured)
+	}
+	m, err := release.Fetch(ctx, release.Options{
+		Component:   config.ComponentLauncher,
+		ManifestURL: config.LauncherManifestURL,
+		KeyID:       keys.LauncherKeyID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !strings.EqualFold(strings.TrimSpace(m.Channel), config.Channel) {
+		return nil, fmt.Errorf("the launcher release is on channel %q, this launcher tracks %q", m.Channel, config.Channel)
+	}
+	a.mu.Lock()
+	a.launcherManifest = m
+	a.state.LauncherLatest = m.Version
+	a.mu.Unlock()
+	return m, nil
+}
+
+func (a *App) checkClientUpdates() (*UpdateInfo, error) {
+	current := a.snapshot().ClientVersion
+	info := &UpdateInfo{
+		Component:  config.ComponentClient,
+		Configured: keys.Configured(keys.ClientKeyID),
+		Current:    current,
+		Channel:    config.Channel,
+	}
+	if !info.Configured {
+		info.Message = "this build has no client release key, so client releases cannot be verified — " +
+			"embed the public key to enable client updates"
+		a.storeClientInfo(info)
+		return info, nil
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, config.ManifestTimeout)
+	defer cancel()
+	m, err := a.fetchClientManifest(ctx)
+	if err != nil {
+		info.Message = err.Error()
+		a.storeClientInfo(info)
+		return info, err
+	}
+	fill(info, m, current)
+	a.storeClientInfo(info)
+	a.logger.Printf("client update: current=%s latest=%s available=%t", current, m.Version, info.Available)
+	return info, nil
+}
+
+func (a *App) checkLauncherUpdates() (*UpdateInfo, error) {
+	current := config.LauncherVersion
+	info := &UpdateInfo{
+		Component:  config.ComponentLauncher,
+		Configured: keys.Configured(keys.LauncherKeyID),
+		Current:    current,
+		Channel:    config.Channel,
+	}
+	if !info.Configured {
+		info.Message = "this build has no launcher release key, so launcher releases cannot be verified"
+		a.storeLauncherInfo(info)
+		return info, nil
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, config.ManifestTimeout)
+	defer cancel()
+	m, err := a.fetchLauncherManifest(ctx)
+	if err != nil {
+		info.Message = err.Error()
+		a.storeLauncherInfo(info)
+		return info, err
+	}
+	fill(info, m, current)
+	a.storeLauncherInfo(info)
+	return info, nil
+}
+
+// fill copies a manifest's release facts into the UI's view of it.
+func fill(info *UpdateInfo, m *manifest.Manifest, current string) {
+	info.Latest = m.Version
+	info.Channel = m.Channel
+	info.Notes = m.Notes
+	info.Size = m.Package.Size
+	if !m.ReleasedAt.IsZero() {
+		info.ReleasedAt = m.ReleasedAt.UTC().Format(time.RFC3339)
+	}
+	info.Available = version.Newer(m.Version, current)
+	switch {
+	case current == "":
+		info.Message = "no version installed yet; " + m.Version + " will be installed"
+		info.Available = true
+	case !info.Available:
+		info.Message = "up to date"
+	default:
+		info.Message = "version " + m.Version + " is available"
+	}
+}
+
+func (a *App) storeClientInfo(info *UpdateInfo) {
+	a.mu.Lock()
+	a.state.ClientUpdate = info
+	if info.Latest != "" {
+		a.state.ClientLatest = info.Latest
+	}
+	a.mu.Unlock()
+	a.emitState()
+}
+
+func (a *App) storeLauncherInfo(info *UpdateInfo) {
+	a.mu.Lock()
+	a.state.LauncherUpdate = info
+	if info.Latest != "" {
+		a.state.LauncherLatest = info.Latest
+	}
+	a.mu.Unlock()
+	a.emitState()
+}
+
+// ensureClient installs or repairs the client so the game can start.
+//
+// It prefers the published manifest, but a healthy installed client is enough
+// when the release host cannot be reached: an offline player should be able to
+// play the build they already have.
+func (a *App) ensureClient(ctx context.Context) (*client.Status, error) {
+	gameDir := a.snapshot().GameDir
+	before, err := client.Status(gameDir)
+	if err != nil {
+		a.logger.Printf("client: %v", err)
+		before = &client.Status{}
+	}
+
+	a.setProgress("client", 4, "checking the client", 0, 0)
+	var target *manifest.Manifest
+	if keys.Configured(keys.ClientKeyID) {
+		fetchCtx, cancel := context.WithTimeout(ctx, config.ManifestTimeout)
+		manifest, fetchErr := a.fetchClientManifest(fetchCtx)
+		cancel()
+		if fetchErr != nil {
+			if before.Installed && before.Healthy {
+				a.logger.Printf("client: could not check for updates (%v); using the installed %s", fetchErr, before.Version)
+				a.mu.Lock()
+				a.state.ClientDetail = "installed " + before.Version + "; the release host could not be reached"
+				a.mu.Unlock()
+				return before, nil
+			}
+			return nil, fmt.Errorf("the client is not installed and the release host could not be read: %w", fetchErr)
+		}
+		target = manifest
+		if before.Installed && before.Healthy && before.Version == strings.TrimPrefix(target.Version, "v") {
+			a.logger.Printf("client: %s is installed and up to date", before.Version)
+			a.setProgress("client", 20, "client "+before.Version+" is up to date", 0, 0)
+			return before, nil
+		}
+	} else if !(before.Installed && before.Healthy) {
+		return nil, fmt.Errorf("%w: the client is not installed and this build cannot verify a client release "+
+			"(embed the client public key, docs/CONTRACT.md)", release.ErrNotConfigured)
+	}
+
+	if target == nil {
+		return before, nil
+	}
+
+	a.logger.Printf("client: installing %s (was %q, healthy=%t)", target.Version, before.Version, before.Healthy)
+	status, err := client.Install(ctx, client.Options{
+		GameDir:         gameDir,
+		Manifest:        target,
+		LauncherVersion: config.LauncherVersion,
+		AllowInsecure:   config.DevMode,
+		Logger:          a.logger,
+		Progress: func(p client.InstallProgress) {
+			percent := 4 + p.Percent*0.16
+			a.setProgress("client", percent, p.Detail, p.BytesDone, p.BytesTotal)
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	a.state.ClientVersion = status.Version
+	a.state.ClientStatus = "ready"
+	a.state.ClientDetail = status.Detail
+	a.state.ClientUpdate = nil
+	a.mu.Unlock()
+	a.emitState()
+	return status, nil
+}
+
+// runClientInstall is the goroutine behind InstallClient.
+func (a *App) runClientInstall(ctx context.Context, cancel context.CancelFunc) {
+	defer cancel()
+
+	needsFetch := keys.Configured(keys.ClientKeyID)
+	var target *manifest.Manifest
+	if needsFetch {
+		a.setProgress("client", 2, "checking the client release", 0, 0)
+		fetchCtx, cancelFetch := context.WithTimeout(ctx, config.ManifestTimeout)
+		m, err := a.fetchClientManifest(fetchCtx)
+		cancelFetch()
+		if err != nil {
+			a.fail("client", err)
+			return
+		}
+		if m == nil {
+			a.fail("client", errors.New("no client release was published"))
+			return
+		}
+		target = m
+	} else {
+		a.fail("client", fmt.Errorf("%w: this build cannot verify a client release", release.ErrNotConfigured))
+		return
+	}
+
+	status, err := client.Install(ctx, client.Options{
+		GameDir:         a.snapshot().GameDir,
+		Manifest:        target,
+		LauncherVersion: config.LauncherVersion,
+		AllowInsecure:   config.DevMode,
+		Logger:          a.logger,
+		Progress: func(p client.InstallProgress) {
+			a.setProgress("client", p.Percent, p.Detail, p.BytesDone, p.BytesTotal)
+		},
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			a.fail("cancelled", ctx.Err())
+			return
+		}
+		a.fail("client", err)
+		return
+	}
+	a.release(false, false)
+	a.refresh()
+	a.mu.Lock()
+	a.state.Stage = "idle"
+	a.state.Percent = 0
+	a.state.Detail = "client " + status.Version + " installed"
+	a.mu.Unlock()
+	a.emitState()
+}
+
+// runLauncherUpdate is the goroutine behind UpdateLauncher.
+func (a *App) runLauncherUpdate(ctx context.Context, cancel context.CancelFunc) {
+	defer cancel()
+
+	a.setProgress("launcher", 2, "checking the launcher release", 0, 0)
+	info, err := a.checkLauncherUpdates()
+	if err != nil {
+		a.fail("launcher-update", err)
+		return
+	}
+	if !info.Configured {
+		a.fail("launcher-update", errors.New(info.Message))
+		return
+	}
+	if !info.Available {
+		a.release(false, false)
+		a.mu.Lock()
+		a.state.Stage = "idle"
+		a.state.Percent = 0
+		a.state.Detail = "the launcher is up to date"
+		a.mu.Unlock()
+		a.emitState()
+		return
+	}
+	a.mu.Lock()
+	m := a.launcherManifest
+	installDir := a.state.InstallDir
+	a.mu.Unlock()
+	if m == nil {
+		a.fail("launcher-update", errors.New("the launcher manifest disappeared between calls"))
+		return
+	}
+
+	tempDir, err := os.MkdirTemp("", "nebula-launcher-update-")
+	if err != nil {
+		a.fail("launcher-update", err)
+		return
+	}
+	defer func() { _ = os.RemoveAll(tempDir) }()
+	packagePath := filepath.Join(tempDir, "nebula-launcher-"+m.Version+".zip")
+
+	a.setProgress("launcher", 5, "downloading launcher "+m.Version, 0, 0)
+	if _, err := release.Download(ctx, m, packagePath, func(p download.Progress) {
+		a.setProgress("launcher", 5+p.Percent*0.6, "downloading launcher "+m.Version, p.BytesDone, p.BytesTotal)
+	}); err != nil {
+		a.fail("launcher-update", err)
+		return
+	}
+
+	a.setProgress("launcher", 70, "applying the launcher update", 0, 0)
+	result, err := install.ApplyUpdate(ctx, installDir, packagePath, m, func(p install.UpdateProgress) {
+		a.setProgress("launcher", 70+p.Percent*0.25, p.Detail, 0, 0)
+	})
+	if err != nil {
+		a.fail("launcher-update", err)
+		return
+	}
+	install.SweepRetired(installDir)
+	a.release(false, false)
+	a.mu.Lock()
+	a.launcherManifest = nil
+	a.state.Stage = "idle"
+	a.state.Percent = 0
+	a.state.Detail = "the launcher was updated to " + result.Version + "; restart it"
+	a.mu.Unlock()
+	a.emit(eventUpdate, result)
+	a.emitState()
+}
+
 // runGame is the goroutine behind Start.
 func (a *App) runGame(ctx context.Context, cancel context.CancelFunc) {
 	state := a.snapshot()
-	dir := state.InstallDir
 	gameDir := state.GameDir
+	installDir := state.InstallDir
 
-	a.setProgress("check", 2, "checking the installation", 0, 0)
+	a.setProgress("check", 1, "checking the installation", 0, 0)
 	if err := ctx.Err(); err != nil {
 		a.fail("cancelled", err)
 		return
 	}
-
-	marker, err := install.ReadMarker(dir)
-	if err != nil {
-		a.fail("install", err)
-		return
-	}
-	if marker == nil {
-		a.fail("not-installed", fmt.Errorf("%s is not installed in %s — run Nebula Installer first",
-			config.ProductName, dir))
-		return
-	}
-	modJar, err := install.ModJar(dir)
-	if err != nil {
-		a.fail("client-missing", err)
+	if err := paths.EnsureDir(gameDir); err != nil {
+		a.fail("game-dir", err)
 		return
 	}
 
-	// --- integrity ----------------------------------------------------------
-	skipIntegrity := a.prefs().SkipIntegrity
-	if !skipIntegrity {
-		a.setProgress("check", 4, "verifying installed files", 0, 0)
-		report, verifyErr := install.VerifyFiles(ctx, dir, func(p install.Progress) {
-			percent := 4.0
+	// --- 1. the client ------------------------------------------------------
+	status, err := a.ensureClient(ctx)
+	if err != nil {
+		if ctx.Err() != nil {
+			a.fail("cancelled", ctx.Err())
+			return
+		}
+		a.fail("client", err)
+		return
+	}
+
+	// --- 2. the client's own files ------------------------------------------
+	if !a.prefs().SkipIntegrity {
+		a.setProgress("check", 22, "verifying the client", 0, 0)
+		report, verifyErr := client.Verify(ctx, gameDir, func(p install.Progress) {
+			percent := 22.0
 			if p.Total > 0 {
-				percent = 4 + float64(p.Done)/float64(p.Total)*20
+				percent = 22 + float64(p.Done)/float64(p.Total)*6
 			}
 			a.setProgress("check", percent, p.File, 0, 0)
 		})
@@ -649,22 +1013,25 @@ func (a *App) runGame(ctx context.Context, cancel context.CancelFunc) {
 		a.logger.Printf("integrity: skipped by the player's setting")
 	}
 
-	// --- java ---------------------------------------------------------------
-	runtimeObj, err := a.ensureJava(ctx)
+	// --- 3. java ------------------------------------------------------------
+	if err := ctx.Err(); err != nil {
+		a.fail("cancelled", err)
+		return
+	}
+	javaRuntime, err := a.ensureJava(ctx)
 	if err != nil {
 		a.fail("java", err)
 		return
 	}
 
-	// --- minecraft ----------------------------------------------------------
-	a.setProgress("prepare", 24, "preparing Minecraft "+config.MinecraftVersion, 0, 0)
+	// --- 4. Minecraft -------------------------------------------------------
+	a.setProgress("prepare", 30, "preparing Minecraft "+config.MinecraftVersion, 0, 0)
 	preparer := &mc.Preparer{
-		InstallDir:    dir,
+		InstallDir:    gameDir,
 		Logger:        a.logger,
 		AllowInsecure: config.DevMode,
 		Progress: func(p mc.Progress) {
-			percent := 24 + p.Percent*0.6
-			a.setProgress("prepare", percent, p.Detail, p.BytesDone, p.BytesTotal)
+			a.setProgress("prepare", 30+p.Percent*0.6, p.Detail, p.BytesDone, p.BytesTotal)
 		},
 	}
 	prepared, err := preparer.Prepare(ctx)
@@ -681,25 +1048,18 @@ func (a *App) runGame(ctx context.Context, cancel context.CancelFunc) {
 	a.state.Prepared = true
 	a.mu.Unlock()
 
-	// --- the game directory the client runs in -------------------------------
-	a.setProgress("prepare", 86, "staging the client in the game directory", 0, 0)
-	if err := syncGameDir(dir, gameDir, modJar, a.logger); err != nil {
-		a.fail("prepare", err)
-		return
-	}
-
-	// --- launch -------------------------------------------------------------
+	// --- 5. launch ----------------------------------------------------------
 	player := a.prefs()
 	command, err := mc.BuildLaunch(prepared, mc.LaunchOptions{
-		JavaPath:         runtimeObj.WindowedExecutable(),
-		GameDir:          gameDir,
-		InstallDir:       dir,
-		Username:         player.Username,
-		UUID:             launch.OfflineUUID(player.Username),
-		AccessToken:      "0",
-		UserType:         "legacy",
-		MemoryMB:         player.MemoryMB,
-		VersionName:      config.VersionDir,
+		JavaPath:    javaRuntime.WindowedExecutable(),
+		GameDir:     gameDir,
+		InstallDir:  gameDir,
+		Username:    player.Username,
+		UUID:        launch.OfflineUUID(player.Username),
+		AccessToken: "0",
+		UserType:    "legacy",
+		MemoryMB:    player.MemoryMB,
+		VersionName: config.VersionDir,
 	})
 	if err != nil {
 		a.fail("launch", err)
@@ -728,6 +1088,7 @@ func (a *App) runGame(ctx context.Context, cancel context.CancelFunc) {
 	a.state.Detail = "Minecraft is running"
 	a.mu.Unlock()
 	a.emitState()
+	a.logger.Printf("launch: started with client %s in %s (install folder %s)", status.Version, gameDir, installDir)
 
 	go a.watchProcess(process, cancel)
 }
@@ -779,10 +1140,9 @@ func (a *App) ensureJava(ctx context.Context) (*java.Runtime, error) {
 	if runtime.GOOS != "windows" {
 		return nil, fmt.Errorf("%w (and the launcher only downloads a runtime on Windows)", err)
 	}
-	a.setProgress("java", 3, "downloading a Java 8 runtime", 0, 0)
+	a.setProgress("java", 30, "downloading a Java 8 runtime", 0, 0)
 	downloaded, downloadErr := java.Download(ctx, func(p java.InstallProgress) {
-		percent := p.Percent * 0.2
-		a.setProgress("java", percent, p.Detail, p.BytesDone, p.BytesTotal)
+		a.setProgress("java", 30+p.Percent*0.04, p.Detail, p.BytesDone, p.BytesTotal)
 	})
 	if downloadErr != nil {
 		a.setJavaState(nil, downloadErr)
@@ -808,278 +1168,4 @@ func (a *App) setJavaState(rt *java.Runtime, problem error) {
 	}
 	a.mu.Unlock()
 	a.emitState()
-}
-
-// checkUpdates fetches and verifies the published manifest.
-func (a *App) checkUpdates() (*UpdateInfo, error) {
-	current := a.snapshot().ClientVersion
-	info := &UpdateInfo{
-		Configured: keys.Configured(),
-		Current:    current,
-		Channel:    config.Channel,
-	}
-	if !keys.Configured() {
-		info.Message = "this build has no release key, so updates cannot be verified — " +
-			"install releases with Nebula Installer, or embed the key (docs/CONTRACT.md)"
-		a.mu.Lock()
-		a.state.Update = info
-		a.mu.Unlock()
-		a.emitState()
-		return info, nil
-	}
-
-	ctx, cancel := context.WithTimeout(a.ctx, config.ManifestTimeout)
-	defer cancel()
-	m, err := release.Fetch(ctx, release.Options{ManifestURL: config.ManifestURL})
-	if err != nil {
-		info.Message = err.Error()
-		a.mu.Lock()
-		a.state.Update = info
-		a.mu.Unlock()
-		a.emitState()
-		return info, err
-	}
-	if !strings.EqualFold(strings.TrimSpace(m.Channel), config.Channel) {
-		info.Message = fmt.Sprintf("the published release is on channel %q, this launcher tracks %q",
-			m.Channel, config.Channel)
-		a.mu.Lock()
-		a.state.Update = info
-		a.mu.Unlock()
-		a.emitState()
-		return info, nil
-	}
-
-	info.Latest = m.Version
-	info.Channel = m.Channel
-	info.Notes = m.Notes
-	info.Size = m.Package.Size
-	if !m.ReleasedAt.IsZero() {
-		info.ReleasedAt = m.ReleasedAt.UTC().Format(time.RFC3339)
-	}
-	info.Available = current != "" && version.Newer(m.Version, current)
-	if current == "" {
-		info.Message = "no installation record, so there is nothing to compare with"
-	} else if !info.Available {
-		info.Message = "up to date"
-	} else {
-		info.Message = "version " + m.Version + " is available"
-	}
-
-	a.mu.Lock()
-	a.latest = m
-	a.state.Update = info
-	a.mu.Unlock()
-	a.emitState()
-	a.logger.Printf("update: current=%s latest=%s available=%t", current, m.Version, info.Available)
-	return info, nil
-}
-
-// runUpdate is the goroutine behind StartUpdate.
-func (a *App) runUpdate(ctx context.Context, cancel context.CancelFunc) {
-	defer cancel()
-
-	state := a.snapshot()
-	if !state.Installed {
-		a.fail("not-installed", fmt.Errorf("%s is not installed in %s — run Nebula Installer first",
-			config.ProductName, state.InstallDir))
-		return
-	}
-
-	a.setProgress("update", 2, "checking for updates", 0, 0)
-	info, err := a.checkUpdates()
-	if err != nil {
-		a.fail("update", err)
-		return
-	}
-	if !info.Configured {
-		a.fail("update", errors.New(info.Message))
-		return
-	}
-	if !info.Available {
-		a.logger.Printf("update: nothing to do (%s)", info.Message)
-		a.release(false, false)
-		a.mu.Lock()
-		a.state.Stage = "idle"
-		a.state.Percent = 0
-		a.state.Detail = "up to date"
-		a.mu.Unlock()
-		a.emitState()
-		return
-	}
-
-	a.mu.Lock()
-	m := a.latest
-	a.mu.Unlock()
-	if m == nil {
-		a.fail("update", errors.New("the release manifest disappeared between calls"))
-		return
-	}
-
-	tempDir, err := os.MkdirTemp("", "nebula-update-")
-	if err != nil {
-		a.fail("update", err)
-		return
-	}
-	defer func() { _ = os.RemoveAll(tempDir) }()
-	packagePath := filepath.Join(tempDir, "nebula-"+m.Version+".zip")
-
-	a.setProgress("update", 5, "downloading "+m.Version, 0, 0)
-	if _, err := release.Download(ctx, m, packagePath, func(p download.Progress) {
-		percent := 5 + p.Percent*0.55
-		a.setProgress("update", percent, "downloading "+m.Version, p.BytesDone, p.BytesTotal)
-	}); err != nil {
-		a.fail("update", err)
-		return
-	}
-
-	a.setProgress("update", 65, "applying the update", 0, 0)
-	result, err := install.ApplyUpdate(ctx, state.InstallDir, packagePath, m, func(p install.UpdateProgress) {
-		percent := 65 + p.Percent*0.3
-		a.setProgress("update", percent, p.Detail, 0, 0)
-	})
-	if err != nil {
-		a.fail("update", err)
-		return
-	}
-	install.SweepRetired(state.InstallDir)
-	a.mu.Lock()
-	a.latest = nil
-	a.prepared = nil
-	a.state.Prepared = false
-	a.mu.Unlock()
-
-	a.release(false, false)
-	a.refresh()
-	a.mu.Lock()
-	a.state.Stage = "idle"
-	a.state.Percent = 0
-	a.state.Detail = "updated to " + result.Version
-	a.mu.Unlock()
-	a.emit(eventUpdate, result)
-	a.emitState()
-
-	// The new files are the ones that were just signed and verified, so the
-	// integrity pass is expected to pass; running it is what proves it.
-	if _, err := a.CheckIntegrity(); err != nil {
-		a.logger.Printf("update: the post-update integrity check reported %v", err)
-	}
-}
-
-// emit sends an event unless the application is shutting down.
-func (a *App) emit(name string, payload any) {
-	if a.ctx == nil {
-		return
-	}
-	a.mu.Lock()
-	closing := a.closing
-	a.mu.Unlock()
-	if closing {
-		return
-	}
-	wruntime.EventsEmit(a.ctx, name, payload)
-}
-
-// syncGameDir puts the client jar and the Forge profile where the game will look
-// for them when the game directory is not the install folder.
-//
-// Forge reads mods/ and versions/ from the game directory, while libraries and
-// assets are passed by absolute path. Copying the two small things that must be
-// local — the version json and the client jar — is what makes a custom game
-// directory actually work instead of silently starting vanilla.
-func syncGameDir(installDir, gameDir, modJar string, logger *logx.Logger) error {
-	if filepath.Clean(installDir) == filepath.Clean(gameDir) {
-		return nil
-	}
-	if logger == nil {
-		logger = logx.Discard()
-	}
-	versionSrc := mc.VersionJSONPath(installDir, config.VersionDir)
-	versionDst := mc.VersionJSONPath(gameDir, config.VersionDir)
-	if err := copyFileInto(versionSrc, versionDst); err != nil {
-		return fmt.Errorf("cannot place the Forge profile in %s: %w", gameDir, err)
-	}
-	modsDir := filepath.Join(gameDir, "mods")
-	if err := paths.EnsureDir(modsDir); err != nil {
-		return err
-	}
-	entries, err := os.ReadDir(modsDir)
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		name := strings.ToLower(entry.Name())
-		if entry.IsDir() || !strings.HasPrefix(name, "nebulaclient-") || !strings.HasSuffix(name, ".jar") {
-			continue
-		}
-		if strings.EqualFold(entry.Name(), filepath.Base(modJar)) {
-			continue
-		}
-		// A second Nebula jar in the game directory is a half-finished update in
-		// the making; the installation's jar is the one that runs.
-		full := filepath.Join(modsDir, entry.Name())
-		if err := os.Remove(full); err != nil {
-			logger.Printf("game dir: cannot remove the stale %s: %v", full, err)
-		} else {
-			logger.Printf("game dir: removed the stale %s", full)
-		}
-	}
-	target := filepath.Join(modsDir, filepath.Base(modJar))
-	if err := copyFileInto(modJar, target); err != nil {
-		return fmt.Errorf("cannot place the client jar in %s: %w", modsDir, err)
-	}
-	logger.Printf("game dir: staged %s and %s", filepath.Base(modJar), filepath.Base(versionDst))
-	return nil
-}
-
-// copyFileInto copies src onto dst atomically, skipping the copy when the file
-// is already identical.
-func copyFileInto(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	st, err := in.Stat()
-	if err != nil {
-		return err
-	}
-	if dstInfo, statErr := os.Stat(dst); statErr == nil {
-		if dstInfo.Size() == st.Size() {
-			srcSum, srcErr := verify.SHA256Reader(in)
-			dstSum, dstErr := verify.SHA256File(dst)
-			if srcErr == nil && dstErr == nil && verify.EqualHex(srcSum, dstSum) {
-				return nil
-			}
-		}
-	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
-	}
-	if _, err := in.Seek(0, io.SeekStart); err != nil {
-		return err
-	}
-	tmp := dst + ".tmp"
-	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := out.Sync(); err != nil {
-		_ = out.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := out.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, dst); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
 }
