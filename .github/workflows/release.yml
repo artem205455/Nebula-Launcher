@@ -138,6 +138,10 @@ jobs:
           cd .release-tools
           go mod tidy
           BASE_URL="${PUBLIC_BASE_URL%/}/launcher/stable"
+          # A plain http distribution server is signed only when the base URL is
+          # http, and then only for that host (docs/DEPLOY: server/DEPLOY-DEBIAN.md).
+          ALLOW_HTTP=""
+          case "${BASE_URL}" in http://*) ALLOW_HTTP="-allow-plain-http" ;; esac
           go run ./cmd/nebula-release build \
             -src ../payload \
             -out ../dist \
@@ -148,20 +152,25 @@ jobs:
             -base-url "${BASE_URL}" \
             -key-env LAUNCHER_SIGNING_KEY \
             -key-id launcher-release-1 \
-            -notes "Nebula Launcher ${VERSION}"
+            -notes "Nebula Launcher ${VERSION}" \
+            ${ALLOW_HTTP}
 
       - name: Verify what we produced
         shell: bash
         env:
           LAUNCHER_PUBKEY: ${{ vars.LAUNCHER_PUBKEY }}
           VERSION: ${{ steps.meta.outputs.version }}
+          PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
         run: |
           set -euo pipefail
           cd .release-tools
+          ALLOW_HTTP=""
+          case "${PUBLIC_BASE_URL}" in http://*) ALLOW_HTTP="-allow-plain-http" ;; esac
           go run ./cmd/nebula-release verify \
             -manifest ../dist/launcher-manifest.json \
             -package "../dist/nebula-launcher-${VERSION}.zip" \
-            -pubkey-env LAUNCHER_PUBKEY
+            -pubkey-env LAUNCHER_PUBKEY \
+            ${ALLOW_HTTP}
           grep -q '"component": "launcher"' ../dist/launcher-manifest.json
           grep -q '"entrypoint": "Nebula.exe"' ../dist/launcher-manifest.json
 
