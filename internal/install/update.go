@@ -50,7 +50,7 @@ func ApplyUpdate(ctx context.Context, installDir, packagePath string, m *manifes
 	}
 	entry := strings.TrimSpace(m.Entrypoint)
 	if entry == "" {
-		entry = config.DefaultEntrypoint
+		entry = config.LauncherEntrypoint
 	}
 	if ok, err := archive.Contains(packagePath, entry); err != nil {
 		return nil, fmt.Errorf("update: %w", err)
@@ -96,7 +96,7 @@ func ApplyUpdate(ctx context.Context, installDir, packagePath string, m *manifes
 		Entrypoint:       entry,
 		InstalledAt:      time.Now().UTC(),
 		InstallerVersion: "",
-		ManifestURL:      config.ManifestURL,
+		ManifestURL:      config.LauncherManifestURL,
 		Files:            summary.Files,
 		Bytes:            summary.Bytes,
 	}); err != nil {
