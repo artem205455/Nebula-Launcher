@@ -644,7 +644,16 @@ func readZipEntry(zipPath, name string) ([]byte, error) {
 		defer rc.Close()
 		return io.ReadAll(io.LimitReader(rc, 8<<20))
 	}
-	return nil, fmt.Errorf("%s is not in the archive", name)
+	// Naming a few entries makes a wrong expectation about the archive
+	// self-evident in the log instead of a mystery.
+	var seen []string
+	for _, f := range reader.File {
+		if len(seen) >= 12 {
+			break
+		}
+		seen = append(seen, f.Name)
+	}
+	return nil, fmt.Errorf("%s is not in the archive (it holds: %s)", name, strings.Join(seen, ", "))
 }
 
 // extractNativeJar unpacks a native library jar, honouring its exclude list.

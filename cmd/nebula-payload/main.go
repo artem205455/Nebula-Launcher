@@ -163,7 +163,17 @@ func zipEntry(archivePath, name string) ([]byte, error) {
 		defer rc.Close()
 		return io.ReadAll(io.LimitReader(rc, 32<<20))
 	}
-	return nil, fmt.Errorf("%s is not in %s", name, archivePath)
+	// Naming a few entries makes a wrong guess about the archive self-evident in
+	// the log instead of a mystery.
+	var seen []string
+	for _, f := range reader.File {
+		if len(seen) >= 12 {
+			seen = append(seen, "…")
+			break
+		}
+		seen = append(seen, f.Name)
+	}
+	return nil, fmt.Errorf("%s is not in %s (it holds: %s)", name, archivePath, strings.Join(seen, ", "))
 }
 
 func copyFile(src, dst string) error {
