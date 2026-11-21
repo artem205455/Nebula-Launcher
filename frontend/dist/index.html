@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Nebula</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body data-state="idle">
+    <div class="app">
+      <header class="titlebar">
+        <div class="brand">
+          <img class="logo logo-sm" src="logo.svg" alt="Nebula" draggable="false" />
+          <span class="brand-name">Nebula</span>
+          <span class="chip" id="launcher-version">1.0.0</span>
+        </div>
+        <div class="window-buttons">
+          <button id="btn-min" class="win-btn" type="button" aria-label="Свернуть">
+            <svg viewBox="0 0 10 10"><path d="M2 5h6" /></svg>
+          </button>
+          <button id="btn-close" class="win-btn" type="button" aria-label="Закрыть">
+            <svg viewBox="0 0 10 10"><path d="M2.5 2.5l5 5M7.5 2.5l-5 5" /></svg>
+          </button>
+        </div>
+      </header>
+
+      <main class="stage">
+        <section class="column primary">
+          <div class="hero">
+            <img class="logo logo-lg" src="logo.svg" alt="" draggable="false" />
+            <div class="hero-text">
+              <h1 class="wordmark">NEBULA</h1>
+              <p class="tagline" id="client-line">Minecraft 1.8.9 · Forge</p>
+            </div>
+          </div>
+
+          <dl class="status">
+            <div class="row">
+              <dt data-i18n="installation">Установка</dt>
+              <dd><span id="client-version" class="value">—</span><span class="sub" id="client-sub"></span></dd>
+            </div>
+            <div class="row">
+              <dt data-i18n="integrity">Целостность</dt>
+              <dd>
+                <span id="integrity" class="value">—</span>
+                <span class="sub" id="integrity-detail"></span>
+                <button id="recheck" class="link-inline" type="button" data-i18n="recheck">проверить</button>
+              </dd>
+            </div>
+            <div class="row">
+              <dt data-i18n="java">Java</dt>
+              <dd><span id="java" class="value">—</span><span class="sub" id="java-sub"></span></dd>
+            </div>
+            <div class="row">
+              <dt data-i18n="gameDir">Игровая папка</dt>
+              <dd><span id="game-dir" class="value path">—</span></dd>
+            </div>
+          </dl>
+
+          <div class="grow"></div>
+
+          <div class="progress" id="progress" hidden>
+            <div class="bar"><div class="bar-fill" id="bar"></div></div>
+            <div class="progress-line">
+              <span id="stage">—</span>
+              <span id="percent">0%</span>
+            </div>
+          </div>
+
+          <footer class="actions">
+            <button id="update" class="btn ghost" type="button" hidden data-i18n="update">Обновить</button>
+            <button id="play" class="btn primary" type="button" data-i18n="play">Играть</button>
+          </footer>
+        </section>
+
+        <aside class="column side">
+          <h2 class="panel-title" data-i18n="settings">Настройки</h2>
+
+          <label class="field">
+            <span class="label" data-i18n="username">Имя игрока</span>
+            <input id="username" class="input" type="text" maxlength="16" spellcheck="false" autocomplete="off" />
+          </label>
+
+          <label class="field">
+            <span class="label" data-i18n="memory">Память</span>
+            <select id="memory" class="input">
+              <option value="1024">1 GB</option>
+              <option value="2048">2 GB</option>
+              <option value="3072">3 GB</option>
+              <option value="4096">4 GB</option>
+              <option value="6144">6 GB</option>
+              <option value="8192">8 GB</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span class="label" data-i18n="gameDir">Игровая папка</span>
+            <div class="path-row">
+              <input id="game-dir-input" class="input" type="text" spellcheck="false" autocomplete="off" />
+              <button id="browse" class="btn ghost compact" type="button" data-i18n="browse">Обзор</button>
+            </div>
+            <p class="hint" id="game-hint"></p>
+          </label>
+
+          <div class="grow"></div>
+
+          <div class="side-actions">
+            <button id="open-install" class="btn ghost" type="button" data-i18n="openInstall">Папка установки</button>
+            <button id="open-game" class="btn ghost" type="button" data-i18n="openGame">Папка игры</button>
+            <button id="open-logs" class="btn ghost" type="button" data-i18n="logs">Логи</button>
+          </div>
+
+          <p class="footer-note" id="update-note"></p>
+        </aside>
+      </main>
+
+      <div class="banner" id="banner" hidden>
+        <span id="banner-text"></span>
+        <button id="banner-action" class="link-inline" type="button" hidden data-i18n="startAnyway">всё равно запустить</button>
+        <button id="banner-close" class="link-inline" type="button" data-i18n="dismiss">скрыть</button>
+      </div>
+    </div>
+
+    <script src="app.js"></script>
+  </body>
+</html>

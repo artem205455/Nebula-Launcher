@@ -1,0 +1,101 @@
+name: CI
+
+# The only place this project is compiled. Nothing builds on the author's
+# machine, so a red run is a real failure and a green one is the evidence.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+          cache: true
+
+      # The root package is the Wails GUI and needs GTK/WebKit headers to link
+      # on Linux, so this job checks everything the GUI sits on and the Windows
+      # job compiles the whole executable.
+      - name: Resolve modules
+        run: go mod tidy
+
+      - name: Vet
+        run: go vet ./internal/... ./cmd/...
+
+      - name: Test
+        run: go test -race -count=1 ./internal/... ./cmd/...
+
+  build:
+    name: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+          cache: true
+
+      - name: Install Wails
+        shell: bash
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.9.2
+
+      - name: Resolve modules
+        shell: bash
+        run: go mod tidy
+
+      # A build that produces no executable, or a stub, must fail here rather
+      # than be discovered by a user.
+      - name: Build the launcher
+        shell: bash
+        run: |
+          set -euo pipefail
+          wails build -clean -platform windows/amd64
+          exe="build/bin/Nebula.exe"
+          test -f "$exe" || { echo "::error::$exe was not produced"; exit 1; }
+          size=$(wc -c < "$exe")
+          echo "Nebula.exe is $size bytes"
+          if [ "$size" -lt 1000000 ]; then
+            echo "::error::Nebula.exe is only $size bytes; that is not the launcher"
+            exit 1
+          fi
+          sha256sum "$exe" > "$exe.sha256"
+          cat "$exe.sha256"
+
+      # The launcher half of the install tree: the executable under the name the
+      # install record and the manifest use, plus the Forge profile the game is
+      # launched with. The client jar is added by the client's build.
+      - name: Assemble the payload
+        shell: bash
+        run: go run ./cmd/nebula-payload -exe build/bin/Nebula.exe -out build/payload
+
+      - name: Check the payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f build/payload/Nebula.exe
+          test -f build/payload/versions/1.8.9-forge/1.8.9-forge.json
+          grep -q '"id": "1.8.9-forge"' build/payload/versions/1.8.9-forge/1.8.9-forge.json
+          grep -q '"mainClass": "net.minecraft.launchwrapper.Launch"' build/payload/versions/1.8.9-forge/1.8.9-forge.json
+          ls -la build/payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nebula-launcher-payload
+          path: build/payload
+          if-no-files-found: error
+          retention-days: 14
