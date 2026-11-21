@@ -130,14 +130,16 @@ const (
 
 var (
 	// LauncherManifestURL is the signed manifest for this executable's own
-	// updates. The installer reads the same document.
+	// updates, served by the Nebula distribution server (cmd/nebula-server in the
+	// installer repository). The installer reads the same document.
 	//
 	//	-ldflags "-X github.com/nebula-client/launcher/internal/config.LauncherManifestURL=https://..."
 	LauncherManifestURL = "https://releases.nebula-client.net/launcher/stable/launcher-manifest.json"
 
-	// ClientManifestURL is the signed manifest for the Minecraft mod. It is a
-	// separate document with its own version and its own key, so the client can
-	// be updated without touching the launcher and the other way round.
+	// ClientManifestURL is the signed manifest for the Minecraft mod, on the same
+	// server under the client's own route. It is a separate document with its own
+	// version and its own key, so the client can be updated without touching the
+	// launcher and the other way round.
 	//
 	//	-ldflags "-X github.com/nebula-client/launcher/internal/config.ClientManifestURL=https://..."
 	ClientManifestURL = "https://releases.nebula-client.net/client/stable/client-manifest.json"

@@ -62,17 +62,26 @@ implementations, which is why one tool signs both.
 
 ## Where the manifests live
 
-They are served from a **public** HTTPS host, because the three source
-repositories are private and a player cannot read them:
+They are served by `nebula-server` (in the installer repository) over public HTTPS,
+because the three source repositories are private and a player cannot read them:
 
 ```
-https://github.com/<releases-repo>/releases/download/launcher-stable/launcher-manifest.json
-https://github.com/<releases-repo>/releases/download/client-stable/client-manifest.json
+https://<PUBLIC_BASE_URL>/launcher/stable/launcher-manifest.json
+https://<PUBLIC_BASE_URL>/launcher/stable/nebula-launcher-<version>.zip
+https://<PUBLIC_BASE_URL>/client/stable/client-manifest.json
+https://<PUBLIC_BASE_URL>/client/stable/nebula-client-<version>.zip
 ```
+
+The server holds the only GitHub token in the system, streams the assets out of the
+private releases (with Range support) and stores nothing. It never re-signs: the
+manifest bytes are exactly what CI signed, so each component's own key is still the
+only thing that authenticates them.
 
 Two stable tags, two manifests, two packages — so "the latest release" is never
-ambiguous between components. Both URLs are baked into the binaries at build
-time from repository variables (`LAUNCHER_MANIFEST_URL`, `CLIENT_MANIFEST_URL`).
+ambiguous between components. The manifest URLs are baked into the binaries at
+build time from repository variables (`LAUNCHER_MANIFEST_URL`,
+`CLIENT_MANIFEST_URL`), and the `package.url` inside each manifest is signed as
+`${PUBLIC_BASE_URL}/<component>/stable/<file>`.
 
 ## The install folder
 
