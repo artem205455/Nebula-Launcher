@@ -59,8 +59,13 @@ type Options struct {
 	ExpectedSHA256 string
 	// ExpectedSHA1 is the lowercase hex digest Mojang publishes, or "".
 	ExpectedSHA1 string
-	// AllowInsecure permits plain http (tests and local mirrors only).
+	// AllowInsecure permits plain http to any host (tests and local mirrors only).
 	AllowInsecure bool
+	// AllowHTTPHosts lists the "host" or "host:port" values for which plain http
+	// is accepted while AllowInsecure is false. It is filled from the build's own
+	// distribution address, so a URL that a manifest supplies cannot decide for
+	// itself that it may be read without TLS.
+	AllowHTTPHosts []string
 	// Retries is how many extra attempts a transient failure gets.
 	Retries int
 	// RetryDelay is doubled after every failed attempt.
@@ -102,7 +107,7 @@ func DefaultClient() *http.Client {
 // Fetch downloads rawURL into dst.
 func Fetch(ctx context.Context, rawURL, dst string, opt Options) (*Result, error) {
 	opt.applyDefaults()
-	if err := checkURL(rawURL, opt.AllowInsecure); err != nil {
+	if err := checkURL(rawURL, opt.AllowInsecure, opt.AllowHTTPHosts); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(dst) == "" {
@@ -280,7 +285,12 @@ func snapshot(done, total int64, start time.Time) Progress {
 // Bytes fetches a small document into memory: a manifest, a version json. The
 // response is capped so a hostile or broken host cannot exhaust memory.
 func Bytes(ctx context.Context, rawURL string, max int64, client *http.Client, allowInsecure bool) ([]byte, error) {
-	if err := checkURL(rawURL, allowInsecure); err != nil {
+	return BytesWithPolicy(ctx, rawURL, max, client, allowInsecure, nil)
+}
+
+// BytesWithPolicy is Bytes with the plain-http host allow list of the caller.
+func BytesWithPolicy(ctx context.Context, rawURL string, max int64, client *http.Client, allowInsecure bool, allowHTTPHosts []string) ([]byte, error) {
+	if err := checkURL(rawURL, allowInsecure, allowHTTPHosts); err != nil {
 		return nil, err
 	}
 	if client == nil {
@@ -317,7 +327,7 @@ func Bytes(ctx context.Context, rawURL string, max int64, client *http.Client, a
 	return body, nil
 }
 
-func checkURL(rawURL string, allowInsecure bool) error {
+func checkURL(rawURL string, allowInsecure bool, allowHTTPHosts []string) error {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil {
 		return fmt.Errorf("invalid url: %w", err)
@@ -329,10 +339,25 @@ func checkURL(rawURL string, allowInsecure bool) error {
 	if scheme == "https" {
 		return nil
 	}
-	if scheme == "http" && allowInsecure {
+	if scheme == "http" && (allowInsecure || allowedHost(u.Host, allowHTTPHosts)) {
 		return nil
 	}
 	return fmt.Errorf("%w: %q", ErrInsecure, u.Scheme)
+}
+
+// allowedHost reports whether plain http to host is one of the few this build
+// accepts without TLS.
+func allowedHost(host string, allowed []string) bool {
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return false
+	}
+	for _, candidate := range allowed {
+		if strings.EqualFold(strings.TrimSpace(candidate), host) {
+			return true
+		}
+	}
+	return false
 }
 
 func (o *Options) applyDefaults() {

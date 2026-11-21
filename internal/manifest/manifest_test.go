@@ -222,3 +222,35 @@ func TestSchemaMustMatch(t *testing.T) {
 		}
 	}
 }
+
+// TestPlainHTTPPackageURLNeedsTheConfiguredHost is the rule that keeps a signed
+// manifest from choosing its own transport: plain http is accepted only for a
+// host this build already knows, and an exact host:port at that.
+func TestPlainHTTPPackageURLNeedsTheConfiguredHost(t *testing.T) {
+	m := launcherManifest()
+	m.Package.URL = "http://151.115.98.31:39081/launcher/stable/nebula-launcher-1.0.0.zip"
+
+	if err := m.ValidateContent(); err == nil {
+		t.Fatal("a plain http package URL must be refused without a policy")
+	}
+	policy := Policy{AllowHTTPHosts: []string{"151.115.98.31:39081"}}
+	if err := m.ValidateContentWithPolicy(policy); err != nil {
+		t.Fatalf("the build's own distribution host must be accepted: %v", err)
+	}
+	for _, host := range []string{"151.115.98.31:39080", "elsewhere.test", "151.115.98.31"} {
+		if err := m.ValidateContentWithPolicy(Policy{AllowHTTPHosts: []string{host}}); err == nil {
+			t.Fatalf("a policy allowing %q must not accept %q", host, m.Package.URL)
+		}
+	}
+
+	// AllowAnyHTTP is the dev and test escape hatch; it must be the only way to
+	// accept an arbitrary http host.
+	if err := m.ValidateContentWithPolicy(Policy{AllowAnyHTTP: true}); err != nil {
+		t.Fatalf("AllowAnyHTTP must accept a plain http URL: %v", err)
+	}
+
+	m.Package.URL = "https://example.invalid/nebula-launcher-1.0.0.zip"
+	if err := m.ValidateContentWithPolicy(Policy{}); err != nil {
+		t.Fatalf("https must always be accepted: %v", err)
+	}
+}

@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -165,5 +167,36 @@ func TestBytesRespectsTheLimit(t *testing.T) {
 	}
 	if string(body) != "0123456789" {
 		t.Fatalf("unexpected body %q", body)
+	}
+}
+
+// TestPlainHTTPIsAllowedOnlyForTheConfiguredHost pins the allow list: a build
+// that was given an http distribution host can fetch from that host and from
+// nowhere else.
+func TestPlainHTTPIsAllowedOnlyForTheConfiguredHost(t *testing.T) {
+	server := serverFor(t, []byte("manifest"), http.StatusOK)
+	host := strings.TrimPrefix(server.URL, "http://")
+	if host == server.URL {
+		t.Fatalf("unexpected test server URL %q", server.URL)
+	}
+	client := DefaultClient()
+
+	if _, err := BytesWithPolicy(context.Background(), server.URL+"/file", 64, client, false, []string{host}); err != nil {
+		t.Fatalf("the configured host must be accepted: %v", err)
+	}
+	if _, err := BytesWithPolicy(context.Background(), server.URL+"/file", 64, client, false, []string{"151.115.98.31:39080"}); !errors.Is(err, ErrInsecure) {
+		t.Fatalf("got %v, want ErrInsecure", err)
+	}
+	if _, err := Fetch(context.Background(), server.URL+"/file", filepath.Join(t.TempDir(), "f"), Options{
+		AllowHTTPHosts: []string{"151.115.98.31:39081"},
+		Retries:        0,
+	}); !errors.Is(err, ErrInsecure) {
+		t.Fatalf("got %v, want ErrInsecure", err)
+	}
+	if _, err := Fetch(context.Background(), server.URL+"/file", filepath.Join(t.TempDir(), "f"), Options{
+		AllowHTTPHosts: []string{host},
+		Retries:        0,
+	}); err != nil {
+		t.Fatalf("the configured host must be accepted: %v", err)
 	}
 }

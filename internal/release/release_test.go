@@ -174,3 +174,86 @@ func TestVerifyWithAnEmptyKeyringIsAClearError(t *testing.T) {
 		t.Fatalf("expected ErrNotConfigured, got %v", err)
 	}
 }
+
+// TestFetchRefusesAPlainHTTPPackageFromAnotherHost is the launcher's half of the
+// plain http rule: a signed manifest may name a host this build was pointed at,
+// never a third one.
+func TestFetchRefusesAPlainHTTPPackageFromAnotherHost(t *testing.T) {
+	// A manifest for a client release whose package URL is exactly packageURL,
+	// signed with a fresh key so that only the scheme can be the reason for a
+	// refusal.
+	document := func(t *testing.T, packageURL string) ([]byte, ed25519.PublicKey) {
+		t.Helper()
+		pub, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatalf("keygen: %v", err)
+		}
+		m := &manifest.Manifest{
+			Schema:     manifest.SupportedSchema,
+			Component:  manifest.ComponentClient,
+			Channel:    "stable",
+			Version:    "1.2.0",
+			ReleasedAt: time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC),
+			Package: manifest.Package{
+				URL:    packageURL,
+				Size:   4096,
+				SHA256: strings.Repeat("b", 64),
+				Format: "zip",
+			},
+		}
+		payload, err := m.SigningPayload()
+		if err != nil {
+			t.Fatalf("SigningPayload: %v", err)
+		}
+		m.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, payload))
+		data, err := json.Marshal(m)
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		return data, pub
+	}
+
+	// The build's own distribution host: the manifest is read and accepted.
+	var body []byte
+	own := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(own.Close)
+	ownHost := strings.TrimPrefix(own.URL, "http://")
+	ownDoc, ownPub := document(t, "http://"+ownHost+"/nebula-client-1.2.0.zip")
+	body = ownDoc
+
+	got, err := Fetch(context.Background(), Options{
+		Component:      manifest.ComponentClient,
+		ManifestURL:    own.URL,
+		PublicKey:      ownPub,
+		AllowHTTPHosts: []string{ownHost},
+	})
+	if err != nil {
+		t.Fatalf("a package URL on the build's own host must be accepted: %v", err)
+	}
+	if got.Package.URL != "http://"+ownHost+"/nebula-client-1.2.0.zip" {
+		t.Fatalf("unexpected package URL %q", got.Package.URL)
+	}
+
+	// A plain http URL on any other host: refused, even though it is signed.
+	foreignDoc, foreignPub := document(t, "http://elsewhere.test/nebula-client-1.2.0.zip")
+	foreign := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(foreignDoc)
+	}))
+	t.Cleanup(foreign.Close)
+	foreignHost := strings.TrimPrefix(foreign.URL, "http://")
+
+	_, err = Fetch(context.Background(), Options{
+		Component:      manifest.ComponentClient,
+		ManifestURL:    foreign.URL,
+		PublicKey:      foreignPub,
+		AllowHTTPHosts: []string{foreignHost},
+	})
+	if err == nil {
+		t.Fatal("a plain http package URL on another host must be refused")
+	}
+	if !strings.Contains(err.Error(), "must use https") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}

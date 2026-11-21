@@ -68,11 +68,15 @@ func TestFrontendIsPresent(t *testing.T) {
 // two components, two manifests, two public HTTPS locations. One URL for both
 // would make it impossible to update the client without the launcher.
 func TestManifestURLsAreSeparateAndHTTPS(t *testing.T) {
+	// These are the values in the source. A release build overrides them with
+	// -ldflags and may name a plain http distribution server
+	// (docs/CONTRACT.md); what this test pins is that the default is https, so a
+	// build that was given no URLs talks to a TLS host.
 	if !strings.HasPrefix(LauncherManifestURL, "https://") {
-		t.Fatalf("LauncherManifestURL must be https, got %q", LauncherManifestURL)
+		t.Fatalf("the default LauncherManifestURL must be https, got %q", LauncherManifestURL)
 	}
 	if !strings.HasPrefix(ClientManifestURL, "https://") {
-		t.Fatalf("ClientManifestURL must be https, got %q", ClientManifestURL)
+		t.Fatalf("the default ClientManifestURL must be https, got %q", ClientManifestURL)
 	}
 	if LauncherManifestURL == ClientManifestURL {
 		t.Fatal("the launcher and the client must not share one manifest")
@@ -87,6 +91,35 @@ func TestManifestURLsAreSeparateAndHTTPS(t *testing.T) {
 		if !strings.HasPrefix(url, "https://") {
 			t.Fatalf("%q must be https", url)
 		}
+	}
+}
+
+// TestPlainHTTPHostsFollowsTheBuildURLs pins the one place a build may accept a
+// plain http release URL: the hosts its own manifest URLs name. A build with
+// https URLs allows nothing, so a manifest cannot talk it into plain http.
+func TestPlainHTTPHostsFollowsTheBuildURLs(t *testing.T) {
+	originalLauncher, originalClient := LauncherManifestURL, ClientManifestURL
+	t.Cleanup(func() {
+		LauncherManifestURL, ClientManifestURL = originalLauncher, originalClient
+	})
+
+	LauncherManifestURL = "https://releases.example.test/launcher/stable/launcher-manifest.json"
+	ClientManifestURL = "https://releases.example.test/client/stable/client-manifest.json"
+	if got := PlainHTTPHosts(); len(got) != 0 {
+		t.Fatalf("an https build must allow no plain http, got %v", got)
+	}
+
+	LauncherManifestURL = "http://151.115.98.31:39081/launcher/stable/launcher-manifest.json"
+	ClientManifestURL = "http://151.115.98.31:39080/client/stable/client-manifest.json"
+	got := PlainHTTPHosts()
+	if len(got) != 2 || got[0] != "151.115.98.31:39081" || got[1] != "151.115.98.31:39080" {
+		t.Fatalf("PlainHTTPHosts() = %v, want both distribution hosts", got)
+	}
+
+	// The same host twice is listed once.
+	ClientManifestURL = "http://151.115.98.31:39081/client/stable/client-manifest.json"
+	if got := PlainHTTPHosts(); len(got) != 1 {
+		t.Fatalf("PlainHTTPHosts() = %v, want one entry", got)
 	}
 }
 

@@ -52,8 +52,12 @@ type Options struct {
 	KeyID string
 	// SkipSignature disables verification. Refused outside a dev build.
 	SkipSignature bool
-	// AllowInsecure permits plain http (tests).
+	// AllowInsecure permits plain http to any host (tests).
 	AllowInsecure bool
+	// AllowHTTPHosts lists the "host:port" values for which plain http is
+	// accepted. Empty means config.PlainHTTPHosts(), the hosts of the manifest
+	// URLs this build was given; nothing a manifest names can extend that.
+	AllowHTTPHosts []string
 }
 
 // DefaultURL is where a component's stable manifest lives when the caller does
@@ -71,15 +75,22 @@ func Fetch(ctx context.Context, opt Options) (*manifest.Manifest, error) {
 	if url == "" {
 		url = DefaultURL(opt.Component)
 	}
+	hosts := plainHTTPHosts(opt.AllowHTTPHosts)
 	client := opt.Client
 	if client == nil {
 		client = download.DefaultClient()
 	}
-	body, err := download.Bytes(ctx, url, config.MaxManifestBytes, client, opt.AllowInsecure)
+	body, err := download.BytesWithPolicy(ctx, url, config.MaxManifestBytes, client, opt.AllowInsecure, hosts)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrNetwork, err)
 	}
-	m, err := manifest.Parse(body)
+	m, err := manifest.ParseWithPolicy(body, manifest.Policy{
+		AllowHTTPHosts: hosts,
+		// AllowInsecure already permits any plain http download for tests and
+		// local mirrors, so the manifest's scheme check follows it. A release
+		// build never sets it.
+		AllowAnyHTTP: opt.AllowInsecure,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrManifest, err)
 	}
@@ -133,10 +144,22 @@ func Verify(m *manifest.Manifest, opt Options) error {
 type DownloadOptions struct {
 	// Progress receives download snapshots.
 	Progress func(download.Progress)
-	// AllowInsecure permits plain http (tests).
+	// AllowInsecure permits plain http to any host (tests).
 	AllowInsecure bool
+	// AllowHTTPHosts lists the "host:port" values for which plain http is
+	// accepted. Empty means config.PlainHTTPHosts().
+	AllowHTTPHosts []string
 	// Client is shared by the request.
 	Client *http.Client
+}
+
+// plainHTTPHosts resolves the allow list for a call: the caller's own list when
+// it has one, otherwise the hosts this build's manifest URLs name.
+func plainHTTPHosts(requested []string) []string {
+	if requested != nil {
+		return requested
+	}
+	return config.PlainHTTPHosts()
 }
 
 // Download fetches the manifest's package into dst, checking the size and the
@@ -158,6 +181,7 @@ func DownloadWith(ctx context.Context, m *manifest.Manifest, dst string, opt Dow
 		ExpectedSize:   m.Package.Size,
 		ExpectedSHA256: m.Package.NormalizedSHA256(),
 		AllowInsecure:  opt.AllowInsecure,
+		AllowHTTPHosts: plainHTTPHosts(opt.AllowHTTPHosts),
 		Timeout:        config.DownloadTimeout,
 		Progress:       opt.Progress,
 	})
