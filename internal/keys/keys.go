@@ -40,8 +40,8 @@ var ErrNotConfigured = errors.New("release signing key is not configured in this
 // Rotation: publish the new key under a new id, ship a launcher that knows both
 // ids, then sign manifests with the new id.
 var Keyring = map[string]string{
-	LauncherKeyID: "",
-	ClientKeyID:   "",
+	LauncherKeyID: "vsrlW7yitFY3hf9pEyWdN56CBgJJl0FS/27V1KF1Ns0=",
+	ClientKeyID:   "cQ0qM0yWEsYtqe0SAOOmg/fnytd7Sx+2oUX5MMUdQv4=",
 }
 
 // Resolve returns the public key for keyID.
