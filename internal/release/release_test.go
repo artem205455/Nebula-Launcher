@@ -164,6 +164,20 @@ func TestVerifyRefusesTheOtherComponentsKey(t *testing.T) {
 }
 
 func TestVerifyWithAnEmptyKeyringIsAClearError(t *testing.T) {
+	// A build that has no key for a component must refuse its manifests with a
+	// message about configuration, not about a bad signature. The shipped keyring
+	// carries the real key, so the client entry is emptied here and restored
+	// afterwards; what is under test is the refusal, not whether a key is embedded.
+	previous, existed := keys.Keyring[keys.ClientKeyID]
+	keys.Keyring[keys.ClientKeyID] = ""
+	t.Cleanup(func() {
+		if existed {
+			keys.Keyring[keys.ClientKeyID] = previous
+			return
+		}
+		delete(keys.Keyring, keys.ClientKeyID)
+	})
+
 	m, _ := signedManifest(t, manifest.ComponentClient, "1.1.0")
 	m.KeyID = keys.ClientKeyID
 	err := Verify(m, Options{Component: manifest.ComponentClient, KeyID: keys.ClientKeyID})
