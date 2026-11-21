@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -267,7 +268,7 @@ func (l Library) ArtifactPath() (string, error) {
 // ArtifactURL is the absolute URL the library's jar comes from.
 func (l Library) ArtifactURL() (string, error) {
 	if l.Downloads != nil && l.Downloads.Artifact != nil && strings.TrimSpace(l.Downloads.Artifact.URL) != "" {
-		return strings.TrimSpace(l.Downloads.Artifact.URL), nil
+		return secureURL(l.Downloads.Artifact.URL), nil
 	}
 	p, err := l.ArtifactPath()
 	if err != nil {
@@ -277,7 +278,7 @@ func (l Library) ArtifactURL() (string, error) {
 	if base == "" {
 		base = config.MojangLibraries
 	}
-	return strings.TrimSuffix(base, "/") + "/" + p, nil
+	return secureURL(strings.TrimSuffix(base, "/") + "/" + p), nil
 }
 
 // ArtifactSHA1 is the digest the publisher states, or "" when it states none
@@ -323,7 +324,37 @@ func (l Library) NativeArtifact(osName string) (*Artifact, error) {
 	if base == "" {
 		base = config.MojangLibraries
 	}
-	return &Artifact{Path: m.Path(), URL: strings.TrimSuffix(base, "/") + "/" + m.Path()}, nil
+	return &Artifact{Path: m.Path(), URL: secureURL(strings.TrimSuffix(base, "/") + "/" + m.Path())}, nil
+}
+
+// httpsHosts are repositories that serve the same path over https. The 1.8.9-era
+// Forge profiles still name their Maven as http://files.minecraftforge.net/maven/,
+// and the launcher only downloads over https.
+var httpsHosts = map[string]bool{
+	"files.minecraftforge.net": true,
+	"maven.minecraftforge.net": true,
+	"libraries.minecraft.net":  true,
+	"repo.maven.apache.org":    true,
+	"repo1.maven.org":          true,
+}
+
+// secureURL upgrades an http URL to https for a host known to serve both, and
+// leaves anything else exactly as it is: the downloader refuses plain http, so a
+// silent rewrite of an unknown host would be worse than a visible refusal.
+func secureURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return trimmed
+	}
+	if !strings.EqualFold(u.Scheme, "http") {
+		return trimmed
+	}
+	if !httpsHosts[strings.ToLower(u.Host)] {
+		return trimmed
+	}
+	u.Scheme = "https"
+	return u.String()
 }
 
 // Allowed evaluates the library's rules for a platform.

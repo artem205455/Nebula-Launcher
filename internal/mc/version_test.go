@@ -169,6 +169,34 @@ func TestAssetObjectsMustLookLikeHashes(t *testing.T) {
 	}
 }
 
+func TestSecureURLUpgradesOnlyKnownHosts(t *testing.T) {
+	cases := map[string]string{
+		"http://files.minecraftforge.net/maven/net/minecraftforge/forge/forge.jar": "https://files.minecraftforge.net/maven/net/minecraftforge/forge/forge.jar",
+		"http://maven.minecraftforge.net/a/b.jar":                                  "https://maven.minecraftforge.net/a/b.jar",
+		"http://libraries.minecraft.net/a/b.jar":                                   "https://libraries.minecraft.net/a/b.jar",
+		"https://libraries.minecraft.net/a/b.jar":                                  "https://libraries.minecraft.net/a/b.jar",
+		"http://example.invalid/a/b.jar":                                           "http://example.invalid/a/b.jar",
+	}
+	for in, want := range cases {
+		if got := secureURL(in); got != want {
+			t.Fatalf("secureURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+	// A library that names its repository as plain http must still resolve to a
+	// URL the downloader accepts.
+	lib := Library{
+		Name: "net.minecraftforge:forge:1.8.9-11.15.1.2318-1.8.9:universal",
+		URL:  "http://files.minecraftforge.net/maven/",
+	}
+	url, err := lib.ArtifactURL()
+	if err != nil {
+		t.Fatalf("ArtifactURL: %v", err)
+	}
+	if !strings.HasPrefix(url, "https://") {
+		t.Fatalf("a Forge library must resolve over https, got %q", url)
+	}
+}
+
 func TestStringArgumentsIgnoresConditionalObjects(t *testing.T) {
 	raw := []json.RawMessage{
 		json.RawMessage(`"--demo"`),
