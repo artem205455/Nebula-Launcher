@@ -78,8 +78,7 @@ Start()
   │     ├─ libraries               → libraries/…               (+ SHA-1 when given)
   │     ├─ natives                 → versions/1.8.9-forge/natives
   │     └─ asset index + objects   → assets/…                  (hash is the name)
-  ├─ syncGameDir                   a custom game folder gets the version json
-  │                                and the client jar copied into it
+  ├─ client.Install                the signed client package into <gamedir>/mods
   ├─ mc.BuildLaunch                the profile's own template, substituted
   └─ launch.Start                  javaw.exe, log streaming, exit reporting
 ```
@@ -146,8 +145,8 @@ is deleted before the new file is in place.
 ## Known limits
 
 * A launch has not been verified on this machine or in CI: CI compiles the
-  launcher, produces the payload and runs the Go tests, but starting Minecraft
-  needs Windows and a GPU. `docs/BUILD.md` lists exactly what to check by hand.
+  launcher and runs the Go tests, but starting Minecraft needs Windows and a GPU.
+  `docs/BUILD.md` lists exactly what to check by hand.
 * The Microsoft account path is not implemented. The offline profile is honest
   about what it is (`launch.OfflineUUID`), and no credential is stored anywhere.
 * The launcher downloads about 120 MB of libraries and assets on first start and
