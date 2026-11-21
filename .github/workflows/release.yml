@@ -26,7 +26,7 @@ on:
         required: true
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: release-launcher
@@ -83,14 +83,13 @@ jobs:
           SIGNING_KEY: ${{ secrets.LAUNCHER_SIGNING_KEY }}
           PUBKEY: ${{ vars.LAUNCHER_PUBKEY }}
           SOURCE_TOKEN: ${{ secrets.NEBULA_SOURCE_TOKEN }}
-          RELEASES_REPO: ${{ vars.RELEASES_REPO }}
-          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
           LAUNCHER_MANIFEST_URL: ${{ vars.LAUNCHER_MANIFEST_URL }}
           CLIENT_MANIFEST_URL: ${{ vars.CLIENT_MANIFEST_URL }}
         run: |
           set -euo pipefail
           missing=0
-          for name in SIGNING_KEY PUBKEY SOURCE_TOKEN RELEASES_REPO RELEASES_TOKEN LAUNCHER_MANIFEST_URL CLIENT_MANIFEST_URL; do
+          for name in SIGNING_KEY PUBKEY SOURCE_TOKEN PUBLIC_BASE_URL LAUNCHER_MANIFEST_URL CLIENT_MANIFEST_URL; do
             if [ -z "${!name:-}" ]; then
               echo "::error::${name} is not configured (docs/BUILD.md)"
               missing=1
@@ -132,13 +131,13 @@ jobs:
         shell: bash
         env:
           LAUNCHER_SIGNING_KEY: ${{ secrets.LAUNCHER_SIGNING_KEY }}
-          RELEASES_REPO: ${{ vars.RELEASES_REPO }}
+          PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
           set -euo pipefail
           cd .release-tools
           go mod tidy
-          BASE_URL="https://github.com/${RELEASES_REPO}/releases/download/launcher-stable"
+          BASE_URL="${PUBLIC_BASE_URL%/}/launcher/stable"
           go run ./cmd/nebula-release build \
             -src ../payload \
             -out ../dist \
@@ -166,11 +165,14 @@ jobs:
           grep -q '"component": "launcher"' ../dist/launcher-manifest.json
           grep -q '"entrypoint": "Nebula.exe"' ../dist/launcher-manifest.json
 
+      # The release lives in this private repository: nebula-server reads it with
+      # its own token and streams the assets to players. No public repository is
+      # involved.
       - name: Publish
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
-          RELEASES_REPO: ${{ vars.RELEASES_REPO }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
           set -euo pipefail
@@ -179,13 +181,13 @@ jobs:
             "dist/nebula-launcher-${VERSION}.zip"
             "dist/launcher-manifest.json"
           )
-          if gh release view "${TAG}" --repo "${RELEASES_REPO}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" "${ASSETS[@]}" --repo "${RELEASES_REPO}" --clobber
+          if gh release view "${TAG}" --repo "${REPO}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${ASSETS[@]}" --repo "${REPO}" --clobber
           else
             gh release create "${TAG}" "${ASSETS[@]}" \
-              --repo "${RELEASES_REPO}" \
+              --repo "${REPO}" \
               --title "Nebula Launcher" \
-              --notes "Signed launcher releases. The manifest is what the installer and the launcher read." \
+              --notes "Signed launcher releases. nebula-server serves these; the manifest is what the installer and the launcher read." \
               --latest
           fi
-          echo "published https://github.com/${RELEASES_REPO}/releases/download/${TAG}/launcher-manifest.json"
+          echo "published ${REPO}@${TAG}; nebula-server will serve it"
