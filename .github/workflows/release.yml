@@ -131,7 +131,7 @@ jobs:
         shell: bash
         env:
           LAUNCHER_SIGNING_KEY: ${{ secrets.LAUNCHER_SIGNING_KEY }}
-          PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
+          PUBLIC_BASE_URL: http://151.115.98.31:39081
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
           set -euo pipefail
@@ -160,7 +160,7 @@ jobs:
         env:
           LAUNCHER_PUBKEY: ${{ vars.LAUNCHER_PUBKEY }}
           VERSION: ${{ steps.meta.outputs.version }}
-          PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
+          PUBLIC_BASE_URL: http://151.115.98.31:39081
         run: |
           set -euo pipefail
           cd .release-tools
