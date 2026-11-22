@@ -75,6 +75,10 @@ func Fetch(ctx context.Context, opt Options) (*manifest.Manifest, error) {
 	if url == "" {
 		url = DefaultURL(opt.Component)
 	}
+	// The address is baked in from a repository variable, so it can carry a
+	// zero-width character that is invisible everywhere and would turn every
+	// request into a 404. Remove only the characters that cannot be part of a URL.
+	url, _ = config.CleanURL(url)
 	hosts := plainHTTPHosts(opt.AllowHTTPHosts)
 	client := opt.Client
 	if client == nil {
