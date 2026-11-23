@@ -134,10 +134,11 @@ const (
 var (
 	// LauncherManifestURL is the signed manifest for this executable's own
 	// updates, served by the Nebula distribution server (cmd/nebula-server in the
-	// installer repository). The installer reads the same document.
+	// installer repository) at installer.nebula.xyz.ci. The installer reads the
+	// same document.
 	//
 	//	-ldflags "-X github.com/nebula-client/launcher/internal/config.LauncherManifestURL=https://..."
-	LauncherManifestURL = "https://releases.nebula-client.net/launcher/stable/launcher-manifest.json"
+	LauncherManifestURL = "https://installer.nebula.xyz.ci/launcher/stable/launcher-manifest.json"
 
 	// ClientManifestURL is the signed manifest for the Minecraft mod, on the same
 	// server under the client's own route. It is a separate document with its own
@@ -145,7 +146,7 @@ var (
 	// launcher and the other way round.
 	//
 	//	-ldflags "-X github.com/nebula-client/launcher/internal/config.ClientManifestURL=https://..."
-	ClientManifestURL = "https://releases.nebula-client.net/client/stable/client-manifest.json"
+	ClientManifestURL = "https://installer.nebula.xyz.ci/client/stable/client-manifest.json"
 
 	// DevMode relaxes production guards. It is only ever true in builds that
 	// pass -X ...config.DevMode=true, never in a release build.
