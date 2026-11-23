@@ -137,7 +137,7 @@ var (
 	// installer repository). The installer reads the same document.
 	//
 	//	-ldflags "-X github.com/nebula-client/launcher/internal/config.LauncherManifestURL=https://..."
-	LauncherManifestURL = "https://releases.nebula-client.net/launcher/stable/launcher-manifest.json"
+	LauncherManifestURL = "https://installer.nebula.xyz.ci/launcher/stable/launcher-manifest.json"
 
 	// ClientManifestURL is the signed manifest for the Minecraft mod, on the same
 	// server under the client's own route. It is a separate document with its own
@@ -145,7 +145,7 @@ var (
 	// launcher and the other way round.
 	//
 	//	-ldflags "-X github.com/nebula-client/launcher/internal/config.ClientManifestURL=https://..."
-	ClientManifestURL = "https://releases.nebula-client.net/client/stable/client-manifest.json"
+	ClientManifestURL = "https://installer.nebula.xyz.ci/client/stable/client-manifest.json"
 
 	// DevMode relaxes production guards. It is only ever true in builds that
 	// pass -X ...config.DevMode=true, never in a release build.
@@ -200,7 +200,7 @@ func invisibleRune(r rune) bool {
 // It is derived from the two manifest URLs this build carries — never from an
 // environment variable, never from a manifest. A build published over https
 // allows no plain http at all; the deployed build, whose two manifests are at
-// http://151.115.98.31:39080 and :39081, allows those two hosts and no others. A
+// https://installer.nebula.xyz.ci, allows those two hosts and no others. A
 // signed manifest that names a third http host is refused even though its
 // signature is valid, which is the whole point of deriving the list here.
 func PlainHTTPHosts() []string {

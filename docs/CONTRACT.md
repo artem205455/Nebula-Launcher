@@ -68,10 +68,10 @@ runs as two instances of one binary; each serves one component and refuses the
 other:
 
 ```
-http://151.115.98.31:39080/client/stable/client-manifest.json
-http://151.115.98.31:39080/client/stable/nebula-client-<version>.zip
-http://151.115.98.31:39081/launcher/stable/launcher-manifest.json
-http://151.115.98.31:39081/launcher/stable/nebula-launcher-<version>.zip
+https://installer.nebula.xyz.ci/client/stable/client-manifest.json
+https://installer.nebula.xyz.ci/client/stable/nebula-client-<version>.zip
+https://installer.nebula.xyz.ci/launcher/stable/launcher-manifest.json
+https://installer.nebula.xyz.ci/launcher/stable/nebula-launcher-<version>.zip
 ```
 
 The server holds the only GitHub token in the system, streams the assets out of the
