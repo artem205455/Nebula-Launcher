@@ -64,15 +64,22 @@ implementations, which is why one tool signs both.
 
 They are served by `nebula-server` (in the installer repository), because the
 three source repositories are private and a player cannot read them. The server
-runs as two instances of one binary; each serves one component and refuses the
-other:
+answers every download on one public name, and the website on another:
 
 ```
-http://151.115.98.31:39080/client/stable/client-manifest.json
-http://151.115.98.31:39080/client/stable/nebula-client-<version>.zip
-http://151.115.98.31:39081/launcher/stable/launcher-manifest.json
-http://151.115.98.31:39081/launcher/stable/nebula-launcher-<version>.zip
+https://installer.nebula.xyz.ci/launcher/stable/launcher-manifest.json
+https://installer.nebula.xyz.ci/launcher/stable/nebula-launcher-<version>.zip
+https://installer.nebula.xyz.ci/client/stable/client-manifest.json
+https://installer.nebula.xyz.ci/client/stable/nebula-client-<version>.zip
+https://installer.nebula.xyz.ci/installer/stable/NebulaInstaller.exe
+https://nebula.xyz.ci/                      the website
 ```
+
+The same binary can also be split into one instance per component
+(`SERVE_COMPONENT=client|launcher|installer`), in which case each instance refuses
+the others with `404 component_not_served`; a reverse proxy then maps the path
+prefixes. Either way the public address is the domain above — an internal port
+never appears in a signed URL.
 
 The server holds the only GitHub token in the system, streams the assets out of the
 private releases (with Range support) and stores nothing. It never re-signs: the
@@ -87,12 +94,14 @@ build time from repository variables (`LAUNCHER_MANIFEST_URL`,
 
 ### Plain http, and how narrow it is
 
-This deployment publishes over plain http, so the launcher has to accept it — and
-it does so only for the hosts its own two manifest URLs name, which are compiled
-into the binary from the variables above. A signed manifest whose `package.url`
-names any other http host is refused even though the signature is genuine: the
-allow list comes from the build's configuration, never from the document being
-checked. A build made with `https://` manifest URLs accepts no plain http at all.
+The deployment uses https, so no plain http is accepted by a release build: a
+manifest whose `package.url` names an `http://` host is refused. The allowance
+still exists for an http deployment — an earlier one ran on `IP:port` — and it is
+deliberately narrow: the launcher accepts plain http only for the hosts its own
+two manifest URLs name, which are compiled into the binary. A signed manifest
+naming any other http host is refused even though its signature is genuine,
+because the allow list comes from the build's configuration, never from the
+document being checked.
 
 What that costs, and why it is still safe: an attacker on the network can see
 which release is being downloaded, but not change it — a modified manifest fails
