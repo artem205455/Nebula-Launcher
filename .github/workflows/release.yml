@@ -83,9 +83,9 @@ jobs:
           SIGNING_KEY: ${{ secrets.LAUNCHER_SIGNING_KEY }}
           PUBKEY: ${{ vars.LAUNCHER_PUBKEY }}
           SOURCE_TOKEN: ${{ secrets.NEBULA_SOURCE_TOKEN }}
-          PUBLIC_BASE_URL: http://151.115.98.31:39081
-          LAUNCHER_MANIFEST_URL: http://151.115.98.31:39081/launcher/stable/launcher-manifest.json
-          CLIENT_MANIFEST_URL: http://151.115.98.31:39080/client/stable/client-manifest.json
+          PUBLIC_BASE_URL: https://installer.nebula.xyz.ci
+          LAUNCHER_MANIFEST_URL: https://installer.nebula.xyz.ci/launcher/stable/launcher-manifest.json
+          CLIENT_MANIFEST_URL: https://installer.nebula.xyz.ci/client/stable/client-manifest.json
         run: |
           set -euo pipefail
           missing=0
@@ -100,8 +100,8 @@ jobs:
       - name: Build the launcher
         shell: bash
         env:
-          LAUNCHER_MANIFEST_URL: http://151.115.98.31:39081/launcher/stable/launcher-manifest.json
-          CLIENT_MANIFEST_URL: http://151.115.98.31:39080/client/stable/client-manifest.json
+          LAUNCHER_MANIFEST_URL: https://installer.nebula.xyz.ci/launcher/stable/launcher-manifest.json
+          CLIENT_MANIFEST_URL: https://installer.nebula.xyz.ci/client/stable/client-manifest.json
         run: |
           set -euo pipefail
           ldflags="-s -w"
@@ -131,7 +131,7 @@ jobs:
         shell: bash
         env:
           LAUNCHER_SIGNING_KEY: ${{ secrets.LAUNCHER_SIGNING_KEY }}
-          PUBLIC_BASE_URL: http://151.115.98.31:39081
+          PUBLIC_BASE_URL: https://installer.nebula.xyz.ci
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
           set -euo pipefail
@@ -160,7 +160,7 @@ jobs:
         env:
           LAUNCHER_PUBKEY: ${{ vars.LAUNCHER_PUBKEY }}
           VERSION: ${{ steps.meta.outputs.version }}
-          PUBLIC_BASE_URL: http://151.115.98.31:39081
+          PUBLIC_BASE_URL: https://installer.nebula.xyz.ci
         run: |
           set -euo pipefail
           cd .release-tools
