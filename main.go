@@ -34,7 +34,8 @@ func main() {
 		MinWidth:         config.MinWidth,
 		MinHeight:        config.MinHeight,
 		Frameless:        true,
-		BackgroundColour: &options.RGBA{R: 10, G: 11, B: 15, A: 255},
+		// #0A0E16 — the same background as the installer and the site.
+		BackgroundColour: &options.RGBA{R: 10, G: 14, B: 22, A: 255},
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},
