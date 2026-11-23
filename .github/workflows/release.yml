@@ -12,8 +12,8 @@ name: Release launcher
 #   secret  LAUNCHER_SIGNING_KEY    base64 Ed25519 seed for launcher-release-1
 #   var     LAUNCHER_PUBKEY         the matching public key, for re-verification
 #   secret  NEBULA_SOURCE_TOKEN     PAT that can read Nebula-Installer
-#   secret  RELEASES_TOKEN          PAT with contents:write on RELEASES_REPO
-#   var     RELEASES_REPO           the public releases repository
+#   (the build publishes into this repository's own launcher-stable release, and
+#    the distribution addresses below are the production ones)
 #   var     LAUNCHER_MANIFEST_URL   public URL the manifest is published to
 #   var     CLIENT_MANIFEST_URL     public URL of the client's manifest
 on:
