@@ -23,6 +23,7 @@ import (
 	"github.com/nebula-client/launcher/internal/manifest"
 	"github.com/nebula-client/launcher/internal/mc"
 	"github.com/nebula-client/launcher/internal/paths"
+	"github.com/nebula-client/launcher/internal/play"
 	"github.com/nebula-client/launcher/internal/release"
 	"github.com/nebula-client/launcher/internal/settings"
 	"github.com/nebula-client/launcher/internal/shell"
@@ -75,6 +76,8 @@ type State struct {
 	Stage         string  `json:"stage"`
 	Percent       float64 `json:"percent"`
 	Detail        string  `json:"detail"`
+	SpeedBPS      float64 `json:"speedBps"`
+	ETASeconds    int     `json:"etaSeconds"`
 	LogFile       string  `json:"logFile"`
 	Platform      string  `json:"platform"`
 	SkipIntegrity bool    `json:"skipIntegrity"`
@@ -114,6 +117,8 @@ type ProgressPayload struct {
 	Detail     string  `json:"detail"`
 	BytesDone  int64   `json:"bytesDone"`
 	BytesTotal int64   `json:"bytesTotal"`
+	SpeedBPS   float64 `json:"speedBps"`
+	ETASeconds int     `json:"etaSeconds"`
 }
 
 // App is the Wails bound object. Every exported method is callable from
@@ -537,6 +542,26 @@ func (a *App) setProgress(stage string, percent float64, detail string, done, to
 	})
 }
 
+// setPlayProgress publishes one snapshot of the one-click play: the step that is
+// running, the one bar, and — while a download is in flight — its speed and the
+// time the bytes still to come will take.
+func (a *App) setPlayProgress(p play.Progress) {
+	a.mu.Lock()
+	a.state.Stage = p.Stage
+	if p.Percent > a.state.Percent {
+		a.state.Percent = p.Percent
+	}
+	a.state.Detail = p.Detail
+	a.state.SpeedBPS = p.SpeedBPS
+	a.state.ETASeconds = p.ETASeconds
+	a.mu.Unlock()
+	a.emit(eventProgress, ProgressPayload{
+		Stage: p.Stage, Percent: p.Percent, Detail: p.Detail,
+		BytesDone: p.BytesDone, BytesTotal: p.BytesTotal,
+		SpeedBPS: p.SpeedBPS, ETASeconds: p.ETASeconds,
+	})
+}
+
 func (a *App) emitState() State {
 	state := a.snapshot()
 	a.emit(eventState, state)
@@ -553,6 +578,8 @@ func (a *App) fail(code string, err error) {
 	a.mu.Lock()
 	a.state.Stage = "error"
 	a.state.Detail = message
+	a.state.SpeedBPS = 0
+	a.state.ETASeconds = 0
 	a.mu.Unlock()
 	a.emit(eventError, ErrorPayload{Code: code, Message: message})
 	a.emitState()
@@ -786,8 +813,10 @@ func (a *App) storeLauncherInfo(info *UpdateInfo) {
 //
 // It prefers the published manifest, but a healthy installed client is enough
 // when the release host cannot be reached: an offline player should be able to
-// play the build they already have.
-func (a *App) ensureClient(ctx context.Context) (*client.State, error) {
+// play the build they already have. It is idempotent — an installed client
+// that already matches the manifest is not downloaded again — which is what
+// makes the second press of Play cheap.
+func (a *App) ensureClient(ctx context.Context, report func(play.Step)) (*client.State, error) {
 	gameDir := a.snapshot().GameDir
 	before, err := client.Status(gameDir)
 	if err != nil {
@@ -795,7 +824,7 @@ func (a *App) ensureClient(ctx context.Context) (*client.State, error) {
 		before = &client.State{}
 	}
 
-	a.setProgress("client", 4, "checking the client", 0, 0)
+	report(play.Step{Percent: 2, Detail: "checking the client"})
 	var target *manifest.Manifest
 	if keys.Configured(keys.ClientKeyID) {
 		fetchCtx, cancel := context.WithTimeout(ctx, config.ManifestTimeout)
@@ -807,6 +836,7 @@ func (a *App) ensureClient(ctx context.Context) (*client.State, error) {
 				a.mu.Lock()
 				a.state.ClientDetail = "installed " + before.Version + "; the release host could not be reached"
 				a.mu.Unlock()
+				report(play.Step{Percent: 100, Detail: "client " + before.Version + " is installed"})
 				return before, nil
 			}
 			return nil, fmt.Errorf("the client is not installed and the release host could not be read: %w", fetchErr)
@@ -814,7 +844,7 @@ func (a *App) ensureClient(ctx context.Context) (*client.State, error) {
 		target = published
 		if before.Installed && before.Healthy && before.Version == strings.TrimPrefix(target.Version, "v") {
 			a.logger.Printf("client: %s is installed and up to date", before.Version)
-			a.setProgress("client", 20, "client "+before.Version+" is up to date", 0, 0)
+			report(play.Step{Percent: 100, Detail: "client " + before.Version + " is up to date"})
 			return before, nil
 		}
 	} else if !(before.Installed && before.Healthy) {
@@ -823,6 +853,7 @@ func (a *App) ensureClient(ctx context.Context) (*client.State, error) {
 	}
 
 	if target == nil {
+		report(play.Step{Percent: 100, Detail: "client " + before.Version + " is installed"})
 		return before, nil
 	}
 
@@ -834,8 +865,12 @@ func (a *App) ensureClient(ctx context.Context) (*client.State, error) {
 		AllowInsecure:   config.DevMode,
 		Logger:          a.logger,
 		Progress: func(p client.InstallProgress) {
-			percent := 4 + p.Percent*0.16
-			a.setProgress("client", percent, p.Detail, p.BytesDone, p.BytesTotal)
+			report(play.Step{
+				Percent:    p.Percent,
+				Detail:     p.Detail,
+				BytesDone:  p.BytesDone,
+				BytesTotal: p.BytesTotal,
+			})
 		},
 	})
 	if err != nil {
@@ -848,6 +883,7 @@ func (a *App) ensureClient(ctx context.Context) (*client.State, error) {
 	a.state.ClientUpdate = nil
 	a.mu.Unlock()
 	a.emitState()
+	report(play.Step{Percent: 100, Detail: status.Detail})
 	return status, nil
 }
 
@@ -973,97 +1009,134 @@ func (a *App) runLauncherUpdate(ctx context.Context, cancel context.CancelFunc) 
 	a.emitState()
 }
 
-// runGame is the goroutine behind Start.
+// runGame is the goroutine behind Start: the whole one-click play.
+//
+// One press of Play takes the machine all the way to a running game:
+//
+//	1. Java 8                internal/java, downloaded when the machine has none
+//	2. the client            internal/client, installed or updated
+//	3. the client's files    hashed against the package's checksum manifest
+//	4. Minecraft and Forge   internal/mc, with every library, native and asset
+//	5. the game              internal/mc's arguments, then internal/launch
+//
+// The order, the single progress bar, its download speed and the rule that a
+// cancelled run stops between steps are internal/play's; the steps are the
+// components' own, so nothing is re-implemented here. A second press runs the
+// same five steps, and each of them skips what is already on disk and
+// verified: no file is downloaded twice.
 func (a *App) runGame(ctx context.Context, cancel context.CancelFunc) {
 	state := a.snapshot()
 	gameDir := state.GameDir
 	installDir := state.InstallDir
 
-	a.setProgress("check", 1, "checking the installation", 0, 0)
-	if err := ctx.Err(); err != nil {
-		a.fail("cancelled", err)
-		return
-	}
+	a.setPlayProgress(play.Progress{Stage: play.StageJava, Percent: 1, Detail: "checking the installation"})
 	if err := paths.EnsureDir(gameDir); err != nil {
 		a.fail("game-dir", err)
 		return
 	}
 
-	// --- 1. the client ------------------------------------------------------
-	status, err := a.ensureClient(ctx)
-	if err != nil {
-		if ctx.Err() != nil {
-			a.fail("cancelled", ctx.Err())
-			return
-		}
-		a.fail("client", err)
-		return
-	}
-
-	// --- 2. the client's own files ------------------------------------------
-	if !a.prefs().SkipIntegrity {
-		a.setProgress("check", 22, "verifying the client", 0, 0)
-		report, verifyErr := client.Verify(ctx, gameDir, func(p install.Progress) {
-			percent := 22.0
-			if p.Total > 0 {
-				percent = 22 + float64(p.Done)/float64(p.Total)*6
-			}
-			a.setProgress("check", percent, p.File, 0, 0)
-		})
-		if verifyErr != nil {
-			a.fail("integrity", verifyErr)
-			return
-		}
-		a.logger.Printf("integrity: %s (%s)", report.Status, report.Detail)
-		a.mu.Lock()
-		a.state.Integrity = string(report.Status)
-		a.state.IntegrityDetail = report.Detail
-		a.mu.Unlock()
-		if report.Status == install.StatusMismatch {
-			a.fail("integrity", fmt.Errorf("%s — press Start again to launch anyway", report.Detail))
-			return
-		}
-	} else {
-		a.logger.Printf("integrity: skipped by the player's setting")
-	}
-
-	// --- 3. java ------------------------------------------------------------
-	if err := ctx.Err(); err != nil {
-		a.fail("cancelled", err)
-		return
-	}
-	javaRuntime, err := a.ensureJava(ctx)
-	if err != nil {
-		a.fail("java", err)
-		return
-	}
-
-	// --- 4. Minecraft -------------------------------------------------------
-	a.setProgress("prepare", 30, "preparing Minecraft "+config.MinecraftVersion, 0, 0)
-	preparer := &mc.Preparer{
-		InstallDir:    gameDir,
+	runner := &play.Runner{
 		Logger:        a.logger,
-		AllowInsecure: config.DevMode,
-		Progress: func(p mc.Progress) {
-			a.setProgress("prepare", 30+p.Percent*0.6, p.Detail, p.BytesDone, p.BytesTotal)
+		SkipIntegrity: a.prefs().SkipIntegrity,
+		Progress:      a.setPlayProgress,
+		Steps: play.Steps{
+			Java: func(ctx context.Context, report func(play.Step)) (*java.Runtime, error) {
+				return a.ensureJava(ctx, report)
+			},
+			Client: func(ctx context.Context, report func(play.Step)) (*client.State, error) {
+				return a.ensureClient(ctx, report)
+			},
+			// The client's own files, hashed against the checksum manifest
+			// the package carried. A mismatch is not started silently: the
+			// banner says what changed and the next press — "start anyway",
+			// which ForceStart remembers — skips this step.
+			Integrity: func(ctx context.Context, report func(play.Step)) (*install.Report, error) {
+				report(play.Step{Percent: 1, Detail: "verifying the client"})
+				checked, err := client.Verify(ctx, gameDir, func(p install.Progress) {
+					percent := 1.0
+					if p.Total > 0 {
+						percent = 1 + float64(p.Done)/float64(p.Total)*97
+					}
+					report(play.Step{Percent: percent, Detail: p.File})
+				})
+				if err != nil {
+					return nil, err
+				}
+				report(play.Step{Percent: 100, Detail: checked.Detail})
+				a.logger.Printf("integrity: %s (%s)", checked.Status, checked.Detail)
+				a.mu.Lock()
+				a.state.Integrity = string(checked.Status)
+				a.state.IntegrityDetail = checked.Detail
+				a.mu.Unlock()
+				return checked, nil
+			},
+			// Minecraft, Forge, the libraries, the natives and the assets.
+			// Preparing is idempotent: the second press checks the files it
+			// already wrote instead of downloading them again.
+			Minecraft: func(ctx context.Context, report func(play.Step)) (*mc.Prepared, error) {
+				preparer := &mc.Preparer{
+					InstallDir:    gameDir,
+					Logger:        a.logger,
+					AllowInsecure: config.DevMode,
+					Progress: func(p mc.Progress) {
+						report(play.Step{
+							Percent:    p.Percent,
+							Detail:     p.Detail,
+							BytesDone:  p.BytesDone,
+							BytesTotal: p.BytesTotal,
+						})
+					},
+				}
+				return preparer.Prepare(ctx)
+			},
+			// The argument list, then javaw.exe. The process is the game's
+			// own: closing the launcher leaves it running (docs/ARCHITECTURE.md).
+			Launch: func(ctx context.Context, prepared *mc.Prepared, javaRuntime *java.Runtime, report func(play.Step)) (*launch.Process, error) {
+				return a.startGame(ctx, report, gameDir, prepared, javaRuntime)
+			},
 		},
 	}
-	prepared, err := preparer.Prepare(ctx)
+
+	result, err := runner.Run(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
 			a.fail("cancelled", ctx.Err())
 			return
 		}
-		a.fail("prepare", err)
+		a.fail(play.Code(err), err)
 		return
 	}
-	a.mu.Lock()
-	a.prepared = prepared
-	a.state.Prepared = true
-	a.mu.Unlock()
 
-	// --- 5. launch ----------------------------------------------------------
+	a.mu.Lock()
+	a.prepared = result.Prepared
+	a.process = result.Process
+	a.busy = false
+	a.running = true
+	a.state.Busy = false
+	a.state.Running = true
+	a.state.Prepared = true
+	a.state.Stage = "running"
+	a.state.Percent = 100
+	a.state.Detail = "Minecraft is running"
+	a.state.SpeedBPS = 0
+	a.state.ETASeconds = 0
+	a.mu.Unlock()
+	a.emitState()
+
+	clientVersion := ""
+	if result.Client != nil {
+		clientVersion = result.Client.Version
+	}
+	a.logger.Printf("launch: started with client %s in %s (install folder %s)", clientVersion, gameDir, installDir)
+
+	go a.watchProcess(result.Process, cancel)
+}
+
+// startGame builds the launch arguments for a prepared installation and starts
+// the game, reporting the two steps in between.
+func (a *App) startGame(ctx context.Context, report func(play.Step), gameDir string, prepared *mc.Prepared, javaRuntime *java.Runtime) (*launch.Process, error) {
 	player := a.prefs()
+	report(play.Step{Percent: 10, Detail: "building the launch arguments"})
 	command, err := mc.BuildLaunch(prepared, mc.LaunchOptions{
 		JavaPath:    javaRuntime.WindowedExecutable(),
 		GameDir:     gameDir,
@@ -1076,35 +1149,14 @@ func (a *App) runGame(ctx context.Context, cancel context.CancelFunc) {
 		VersionName: config.VersionDir,
 	})
 	if err != nil {
-		a.fail("launch", err)
-		return
+		return nil, err
 	}
-	a.setProgress("launch", 94, "starting Minecraft", 0, 0)
-
-	process, err := launch.Start(ctx, launch.Spec{
+	report(play.Step{Percent: 55, Detail: "starting Minecraft"})
+	return launch.Start(ctx, launch.Spec{
 		Java: command.Java,
 		Args: command.Args,
 		Dir:  gameDir,
 	}, a.logger)
-	if err != nil {
-		a.fail("launch", err)
-		return
-	}
-
-	a.mu.Lock()
-	a.process = process
-	a.busy = false
-	a.running = true
-	a.state.Busy = false
-	a.state.Running = true
-	a.state.Stage = "running"
-	a.state.Percent = 100
-	a.state.Detail = "Minecraft is running"
-	a.mu.Unlock()
-	a.emitState()
-	a.logger.Printf("launch: started with client %s in %s (install folder %s)", status.Version, gameDir, installDir)
-
-	go a.watchProcess(process, cancel)
 }
 
 // watchProcess reports the game's exit and clears the run slot.
@@ -1131,6 +1183,8 @@ func (a *App) watchProcess(process *launch.Process, cancel context.CancelFunc) {
 	a.state.Stage = "idle"
 	a.state.Percent = 0
 	a.state.Detail = ""
+	a.state.SpeedBPS = 0
+	a.state.ETASeconds = 0
 	if !a.busy {
 		a.cancel = nil
 	}
@@ -1154,26 +1208,39 @@ func (a *App) watchProcess(process *launch.Process, cancel context.CancelFunc) {
 
 // ensureJava returns a usable Java 8 runtime, downloading one when the machine
 // has none that fits.
-func (a *App) ensureJava(ctx context.Context) (*java.Runtime, error) {
+//
+// The order of the candidates is internal/java's — the player's setting, the
+// runtime the launcher manages, JAVA_HOME, then the PATH — and a Java 17 on the
+// machine is refused there with the version it found, which is what this
+// download exists for.
+func (a *App) ensureJava(ctx context.Context, report func(play.Step)) (*java.Runtime, error) {
+	report(play.Step{Percent: 2, Detail: "looking for Java 8"})
 	preferred := a.prefs().JavaPath
 	rt, err := java.Discover(preferred)
 	if err == nil {
 		a.setJavaState(rt, nil)
+		report(play.Step{Percent: 100, Detail: "Java " + rt.Version + " is ready"})
 		return rt, nil
 	}
 	a.logger.Printf("java: %v", err)
 	if runtime.GOOS != "windows" {
 		return nil, fmt.Errorf("%w (and the launcher only downloads a runtime on Windows)", err)
 	}
-	a.setProgress("java", 30, "downloading a Java 8 runtime", 0, 0)
+	report(play.Step{Percent: 4, Detail: "downloading a Java 8 runtime"})
 	downloaded, downloadErr := java.Download(ctx, func(p java.InstallProgress) {
-		a.setProgress("java", 30+p.Percent*0.04, p.Detail, p.BytesDone, p.BytesTotal)
+		report(play.Step{
+			Percent:    4 + p.Percent*0.96,
+			Detail:     p.Detail,
+			BytesDone:  p.BytesDone,
+			BytesTotal: p.BytesTotal,
+		})
 	})
 	if downloadErr != nil {
 		a.setJavaState(nil, downloadErr)
 		return nil, fmt.Errorf("no usable Java 8 runtime: %v; downloading one failed: %w", err, downloadErr)
 	}
 	a.setJavaState(downloaded, nil)
+	report(play.Step{Percent: 100, Detail: "Java " + downloaded.Version + " is ready"})
 	return downloaded, nil
 }
 

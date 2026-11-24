@@ -33,6 +33,7 @@ Java, Minecraft, Forge, the libraries and the assets — is this application's j
 
 | Step | Where | What happens |
 | --- | --- | --- |
+| Runs the five steps in order | `internal/play` | Java 8, the client, its files, Minecraft and Forge, the game — one progress bar, one stage at a time, one error code |
 | Installs the client | `internal/client` | reads the signed client manifest, downloads the package, checks its SHA-256, unpacks it into a staging folder, verifies every file against the package's `nebula-files.json`, then replaces `mods/NebulaClient-*.jar` |
 | Skips what is verified | `internal/client` | an installed client that already matches the manifest is not downloaded again |
 | Reads the record | `internal/client`, `internal/install` | `.nebula/client.json` in the game directory, and the installer's record in the install folder |
@@ -41,10 +42,42 @@ Java, Minecraft, Forge, the libraries and the assets — is this application's j
 | Downloads Java when needed | `internal/java` | Eclipse Temurin 8 JRE from the Adoptium API, verified against the SHA-256 in the same document |
 | Prepares Minecraft | `internal/mc` | Mojang's 1.8.9 metadata, Forge's own launch profile, every library, native and asset — each checked against the digest its publisher states |
 | Builds the command line | `internal/mc/build.go` | the profile's own argument template, substituted per token so paths with spaces survive |
-| Starts the game | `internal/launch` | `javaw.exe`, output copied into the launcher log, exit code reported, stopped when the launcher closes |
+| Starts the game | `internal/launch` | `javaw.exe`, output copied into the launcher log, exit code reported; the game is never stopped by the launcher — its lifetime is its own |
 
 Everything runs in Go behind the Wails boundary: `Start` returns immediately and
 the work reports through events, so the window never freezes.
+
+## One press of Play
+
+`Start` is the one button, and `internal/play` is the whole of what it does:
+
+```
+1. java       Java 8, downloaded on Windows when the machine has none
+2. client     the Nebula client mod, installed or updated
+3. integrity  the installed client hashed against its checksum manifest
+4. prepare    Minecraft, Forge, libraries, natives, assets, arguments
+5. launch     javaw.exe, then the process is watched in the background
+```
+
+| What the player sees | Where it comes from |
+| --- | --- |
+| the stage — `Java 8`, `Клиент`, `Целостность`, `Minecraft 1.8.9`, `Запуск` | `internal/play`'s stage names, translated by `frontend/dist/app.js` |
+| one bar that never goes backwards | each step's share of one hundred percent, not a measurement: Java 20, client 22, integrity 6, Minecraft 46, launch 6 |
+| the download speed and the time left | the bytes the steps report, measured by one clock, smoothed; a step that reports no length shows neither |
+| the banner, with the step's own sentence | `launcher:error`, with the failed step as the code |
+
+A Cancel stops the run **between** steps, and a step that is cancelled inside a
+component leaves a `.part` file that the next run replaces. The second press runs
+the same five steps: each component skips what is on disk and verified, so the
+second press downloads nothing — `internal/client` compares the record and the jar
+digest, `internal/mc` checks every file it wrote, `internal/java` finds the
+managed runtime.
+
+The sequence is tested as a sequence, not as five functions: `internal/play`'s
+tests assert the order, the one bar, what a failure and a cancel do, and — with
+the real `internal/client` over a real HTTP server — that the second press makes
+no request at all. A real Minecraft launch is the one thing they cannot cover;
+`docs/BUILD.md` lists the manual Windows steps.
 
 ## Two manifests, two keys
 
@@ -98,6 +131,7 @@ wails build -ldflags "-X github.com/nebula-client/launcher/internal/config.Launc
 │   ├── manifest/           the signed release manifest, canonical payload
 │   ├── mc/                 version profiles, Maven resolution, libraries, assets, arguments
 │   ├── paths/              folders, safe joins, environment expansion
+│   ├── play/               the one-click sequence: its order, one bar, its speed
 │   ├── release/            manifest fetch + verification, package download
 │   ├── settings/           launcher.json (game folder, player, memory)
 │   ├── shell/              open a folder with the desktop's handler
@@ -143,7 +177,9 @@ They cover the parts that can be wrong without a game: the manifest's canonical
 signing bytes, component and key separation, digest checks, the downloader's
 refusals, safe extraction, Maven coordinate and native resolution, argument
 substitution with paths that contain spaces, a client install over a real archive
-(install → skip → tamper), and the offline UUID.
+(install → skip → tamper), the offline UUID, and the whole sequence in
+`internal/play` — the five steps in order, one bar, a failure and a cancel, and a
+second press with the real client installer that makes no HTTP request at all.
 
 What they do not cover is a real Minecraft launch: that needs Windows and a GPU,
 so it is a manual step and `docs/BUILD.md` says what to look at.

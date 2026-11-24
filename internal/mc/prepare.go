@@ -70,6 +70,9 @@ var prepareStages = []stageRange{
 }
 
 // tracker turns stage-local fractions into one monotonic percentage.
+//
+// The asset stage reports from eight workers at once, so both entry points
+// take the lock, and the snapshot is published after unlocking.
 type tracker struct {
 	stages []stageRange
 	total  float64
@@ -77,6 +80,7 @@ type tracker struct {
 	own    float64
 	out    func(Progress)
 	last   float64
+	mu     sync.Mutex
 }
 
 func newTracker(out func(Progress)) *tracker {
@@ -88,6 +92,8 @@ func newTracker(out func(Progress)) *tracker {
 }
 
 func (t *tracker) stage(name string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	base := 0.0
 	for _, s := range t.stages {
 		if s.name == name {
@@ -101,18 +107,33 @@ func (t *tracker) stage(name string) {
 	t.own = 0
 }
 
-// report publishes the stage's current position. Only 90% of a stage's weight is
-// used while it is running, so the last 10% lands when the stage really ends.
+// report publishes the stage's current position: the files it has finished out
+// of the files it has to do. A stage that reports no count yet sits at its own
+// start rather than jumping to its end.
 func (t *tracker) report(detail string, done, total int64) {
-	if t.out == nil || t.total <= 0 {
+	if t.out == nil {
 		return
 	}
-	percent := (t.base + t.own*0.9) / t.total * 100
+	t.mu.Lock()
+	if t.total <= 0 {
+		t.mu.Unlock()
+		return
+	}
+	fraction := 0.0
+	if total > 0 {
+		fraction = float64(done) / float64(total)
+		if fraction > 1 {
+			fraction = 1
+		}
+	}
+	percent := (t.base + t.own*fraction) / t.total * 100
 	if percent < t.last {
 		percent = t.last
 	}
 	t.last = percent
-	t.out(Progress{Stage: "prepare", Percent: percent, Detail: detail, BytesDone: done, BytesTotal: total})
+	snapshot := Progress{Stage: "prepare", Percent: percent, Detail: detail, BytesDone: done, BytesTotal: total}
+	t.mu.Unlock()
+	t.out(snapshot)
 }
 
 // Prepare downloads and verifies everything the game needs, then returns the

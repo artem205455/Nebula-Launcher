@@ -38,6 +38,7 @@ wails build -platform windows/amd64 -ldflags "-s -w \
 go test ./internal/...                     # everything
 go test -race ./internal/...               # as CI runs it
 go test ./internal/client -run Install -v   # the client installer
+go test ./internal/play -v                  # the one-click sequence
 ```
 
 | Package | What is proven |
@@ -50,28 +51,42 @@ go test ./internal/client -run Install -v   # the client installer
 | `mc` | Maven coordinates, Mojang rules, the Forge universal classifier, the repository fallback order, legacy `clientreq`/`checksums`, native classifiers, substitution, token splitting, profile merging and the full command line |
 | `java` | `1.8.0_402` → 8 and `17.0.9` → 17, plus refusals |
 | `launch` | the offline UUID is deterministic, version 3 and correctly shaped |
+| `play` | the sequence as a sequence: Java, client, integrity, Minecraft and the game in that order, the launch handed what the first and the fourth produced, one bar that never goes back and ends at 100 %, a failure reported with its own step, a Cancel that stops between steps, the speed and the time left, and — with the real client installer and verifier behind two of the steps and a real package over `httptest` — a second press that makes no HTTP request at all |
 | `config` | `wails.json` agrees with the contract, the frontend files exist, the two manifest URLs are separate and https |
 
-What they cannot cover: a real Minecraft launch.
+What they cannot cover: a real Minecraft launch, and therefore a real Java
+runtime, a real Forge profile and a real game window.
 
-## The manual launch check
+## The manual one-click play check
 
 Nothing in CI can start Minecraft. On a Windows machine with the launcher
-installed by the installer, the sequence that has to hold is:
+installed by the installer, one press of Играть has to do all of this, in this
+order, with one bar:
 
-1. First start with no client: the window shows `Клиент — не установлен` and the
-   progress moves through `client`, `java` (if needed), `libraries`, `assets`,
-   `launch`.
-2. `%APPDATA%\.nebula\mods\NebulaClient-1.0.0.jar`, `%APPDATA%\.nebula\.nebula\client.json`
-   and `…\client-files.json` exist afterwards.
-3. The game window appears and the main menu is the Nebula one.
-4. `RSHIFT` opens the ClickGUI — the proof the client jar loaded.
-5. A second start does not download the client again (the log says "already
-   installed and matches the manifest").
-6. Publishing a newer `client-manifest.json` makes `Обновить клиент` appear; the
-   update replaces only `mods/NebulaClient-*.jar`.
-7. `config/nebula/settings.json`, worlds and screenshots are unchanged by it.
-8. Closing the launcher while the game runs stops the game.
+1. `Java 8` first. On a machine without a Java 8 the runtime is downloaded
+   (about 40 MB) with the speed and the time left shown; on a machine with only
+   a Java 17 the same download happens, and the Java row reports the 17 that was
+   refused instead of using it.
+2. `Клиент`. With no client installed the package is downloaded exactly once;
+   with the current one installed the stage says it is up to date.
+3. `Целостность` says `файлы совпадают`.
+4. `Minecraft 1.8.9` counts libraries and then assets.
+5. `Запуск`. The game window appears and the main menu is the Nebula one.
+6. `<gamedir>\mods\NebulaClient-1.0.0.jar` exists, and so do
+   `<gamedir>\.nebula\client.json` and `…\client-files.json`.
+7. `RSHIFT` opens the ClickGUI — the proof the client jar loaded.
+8. A second press goes through the same five stages and downloads nothing: the
+   bar reaches 100 % within a second or two, `launcher.log` says "up to date",
+   and no `*.part` file is left anywhere.
+9. Cancel during a download stops the run between two stages, the window stays
+   responsive, the banner says `Запуск отменён`, and the next press downloads
+   only what the cancelled run had not finished.
+10. Closing the launcher while the game runs leaves the game running, and no
+    Minecraft process is left behind once the game itself is closed.
+11. Publishing a newer `client-manifest.json` makes `Обновить клиент` appear; the
+    update replaces only `mods/NebulaClient-*.jar`.
+12. `config/nebula/settings.json`, worlds and screenshots are unchanged by all
+    of it.
 
 ## Releases
 

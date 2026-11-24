@@ -6,28 +6,33 @@ already publishes.** It reads the installer's record, Mojang's metadata and
 Forge's own version profile, and it acts on what they say.
 
 ```
-                 ┌──────────────────────────────────────────────┐
-                 │ frontend/dist  (HTML · CSS · JS, no build)    │
-                 └───────────────────┬──────────────────────────┘
+                 ┌────────────────────────────────────────────────┐
+                 │ frontend/dist  (HTML · CSS · JS, no build)      │
+                 └───────────────────┬────────────────────────────┘
                         bindings     │     events
-                 ┌───────────────────▼──────────────────────────┐
-                 │ app.go — the UI boundary and the state machine│
-                 │ Start · Cancel · CheckIntegrity · CheckUpdates │
-                 │ StartUpdate · Set* · OpenFolder · Quit         │
-                 └───┬────────┬─────────┬─────────┬────────┬────┘
-                     │        │         │         │        │
-              ┌──────▼──┐ ┌───▼────┐ ┌──▼─────┐ ┌─▼─────┐ ┌▼────────┐
-              │ install │ │  java  │ │   mc   │ │release│ │  launch │
-              └──┬───┬──┘ └───┬────┘ └──┬──┬──┘ └───┬───┘ └────┬────┘
-                 │   │        │         │  │        │          │
-              ┌──▼───▼────────▼─────────▼──▼────────▼──────────▼─────┐
-              │ archive · download · manifest · keys · verify · paths │
-              └──────────────────────────┬────────────────────────────┘
-                                         │
-                              ┌──────────▼──────────┐
-                              │ config · logx ·     │
-                              │ settings · version  │
-                              └─────────────────────┘
+                 ┌───────────────────▼────────────────────────────┐
+                 │ app.go — the UI boundary and the state machine  │
+                 │ Start · Cancel · CheckIntegrity · CheckUpdates  │
+                 │ StartUpdate · Set* · OpenFolder · Quit          │
+                 └───────────────────┬────────────────────────────┘
+                          five steps │
+                 ┌───────────────────▼────────────────────────────┐
+                 │ play — the order, one bar, the speed, Cancel    │
+                 └───┬────────┬────────┬────────┬─────────┬───────┘
+                     │        │        │        │         │
+               ┌─────▼──┐ ┌───▼───┐ ┌──▼───┐ ┌──▼─────┐ ┌─▼──────┐
+               │ client │ │ java  │ │  mc  │ │release │ │ launch │
+               └─┬────┬─┘ └───┬───┘ └──┬─┬─┘ └───┬────┘ └───┬────┘
+                 │    │       │        │ │       │          │
+               ┌─▼────▼───────▼────────▼─▼───────▼──────────▼────┐
+               │ archive · download · install · manifest · keys   │
+               │ verify · paths                                   │
+               └──────────────────────────┬───────────────────────┘
+                                          │
+                               ┌──────────▼───────────┐
+                               │ config · logx ·      │
+                               │ settings · version   │
+                               └──────────────────────┘
 ```
 
 Nothing above points back down, and no package except `app.go` knows that Wails
@@ -41,6 +46,13 @@ flight (`busy`), and one game can be running (`running`). Every bound method
 either takes that slot or answers a question about it; the long work happens in
 one goroutine that reports through `launcher:progress` and ends with
 `launcher:state`, `launcher:error` or `launcher:exit`.
+
+**`play` owns the order, and only it.** One press of Play is five steps, and
+`app.go` hands them to `internal/play` as functions; the steps themselves are
+the components below. What lives in `play` is what the components cannot know:
+their order, one bar for the whole run, one download speed, and that a cancelled
+run stops between two steps instead of inside the next one. Anything cached there
+would be one more thing that could hide a file the player deleted, so nothing is.
 
 **`install` reads; the installer writes.** The record, the client jar and the
 checksum manifest are read here. The single exception is an update the launcher
@@ -65,27 +77,54 @@ receives bytes that already authenticated.
 ```
 Start()
   ├─ claim the single-flight slot
-  ├─ install.ReadMarker            no record        → error not-installed
-  ├─ install.ModJar                none or two jars → error client-missing
-  ├─ install.VerifyFiles           a mismatch       → error integrity
-  │                                (player may ForceStart, which is remembered
-  │                                 only until a clean pass clears it)
-  ├─ java.Discover                 nothing usable   → java.Download (Windows)
-  ├─ mc.Preparer.Prepare
-  │     ├─ Mojang version manifest → versions/1.8.9/1.8.9.json (+ SHA-1 check)
-  │     ├─ Mojang client jar       → versions/1.8.9/1.8.9.jar  (+ SHA-1 check)
-  │     ├─ Forge installer         → versions/1.8.9-forge/1.8.9-forge.json
-  │     ├─ libraries               → libraries/…               (+ SHA-1 when given)
-  │     ├─ natives                 → versions/1.8.9-forge/natives
-  │     └─ asset index + objects   → assets/…                  (hash is the name)
-  ├─ client.Install                the signed client package into <gamedir>/mods
-  ├─ mc.BuildLaunch                the profile's own template, substituted
-  └─ launch.Start                  javaw.exe, log streaming, exit reporting
+  └─ play.Runner.Run                 one goroutine, one bar, one error
+       ├─ 1. java      java.Discover          nothing usable → java.Download (Windows)
+       ├─ 2. client    client.Status → client.Install
+       │                  an installed client that matches the manifest is
+       │                  not downloaded again
+       ├─ 3. integrity client.Verify          a mismatch → error integrity
+       │                  (the player may ForceStart, remembered only until a
+       │                   clean pass clears it)
+       ├─ 4. prepare   mc.Preparer.Prepare
+       │     ├─ Mojang version manifest → versions/1.8.9/1.8.9.json (+ SHA-1 check)
+       │     ├─ Mojang client jar       → versions/1.8.9/1.8.9.jar  (+ SHA-1 check)
+       │     ├─ Forge installer         → versions/1.8.9-forge/1.8.9-forge.json
+       │     ├─ libraries               → libraries/…               (+ SHA-1 when given)
+       │     ├─ natives                 → versions/1.8.9-forge/natives
+       │     └─ asset index + objects   → assets/…                  (hash is the name)
+       └─ 5. launch    mc.BuildLaunch          the profile's own template, substituted
+                        launch.Start           javaw.exe, log streaming, exit reporting
 ```
 
-`prepare` is idempotent: a file that is present and matches its publisher's
-digest is not downloaded again, which is why the second start is measured in
-milliseconds.
+Every step is idempotent — a file that is present and matches its publisher's
+digest is not downloaded again — which is why the second press is measured in
+milliseconds. That is the components' property, not a cache in `play`: a deleted
+file is simply downloaded again.
+
+## One click, and one bar
+
+| Stage | Share of the bar | The step |
+| --- | --- | --- |
+| `java` | 20 | `java.Discover`, then `java.Download` |
+| `client` | 22 | `client.Install` |
+| `integrity` | 6 | `client.Verify` |
+| `prepare` | 46 | `mc.Preparer.Prepare` |
+| `launch` | 6 | `mc.BuildLaunch`, then `launch.Start` |
+
+The shares are not a measurement — on a first start the assets are about half of
+the bytes — and their only job is that the bar moves steadily instead of jumping.
+
+A step reports its own 0–100 and the runner maps it into the bar, which never
+moves backwards. The download speed comes from the bytes the steps report, taken
+at one clock and smoothed; a step that reports no length shows neither speed nor
+time left. Cancelling is checked between the steps, and `play.Code` turns the
+failure into the code the UI explains: `cancelled` for the player's own Cancel,
+the failed step's own name otherwise.
+
+The sequence is tested as a sequence, in `internal/play`: the order, one bar, a
+failing step, a cancel between steps, the speed — and, with the real
+`internal/client` behind two of the five steps and a real package over
+`httptest`, that the second press makes no HTTP request at all.
 
 ## The Forge profile
 
@@ -146,7 +185,9 @@ is deleted before the new file is in place.
 
 * A launch has not been verified on this machine or in CI: CI compiles the
   launcher and runs the Go tests, but starting Minecraft needs Windows and a GPU.
-  `docs/BUILD.md` lists exactly what to check by hand.
+  `docs/BUILD.md` lists exactly what to check by hand. The sequence itself is
+  verified with fakes where a Java runtime, a Minecraft and a process would be,
+  and with the real client installer over `httptest`.
 * The Microsoft account path is not implemented. The offline profile is honest
   about what it is (`launch.OfflineUUID`), and no credential is stored anywhere.
 * The launcher downloads about 120 MB of libraries and assets on first start and
