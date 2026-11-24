@@ -188,6 +188,7 @@
     openGame: $("#open-game"),
     openLogs: $("#open-logs"),
     minimise: $("#btn-min"),
+    maximise: $("#btn-max"),
     close: $("#btn-close"),
   };
 
@@ -458,6 +459,7 @@
       }
     });
     el.minimise.addEventListener("click", () => call("Minimise").catch(() => {}));
+    if (el.maximise) el.maximise.addEventListener("click", () => call("ToggleMaximise").catch(() => {}));
     el.close.addEventListener("click", () => call("QuitApp").catch(() => {}));
   }
 

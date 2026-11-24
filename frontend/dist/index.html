@@ -5,21 +5,23 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
     <title>Nebula</title>
-    <link rel="icon" href="logo.svg" type="image/svg+xml" />
+    <link rel="icon" href="logo.png" type="image/png" />
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body data-state="idle">
     <div class="app">
       <header class="titlebar">
         <div class="brand">
-          <img class="logo logo-sm" src="logo.png" alt="Nebula" draggable="false"
-               onerror="this.onerror=null;this.src='logo.svg'" />
+          <img class="logo logo-sm" src="logo.png" alt="Nebula" draggable="false" />
           <span class="brand-name">Nebula</span>
           <span class="chip" id="launcher-version">1.0.0</span>
         </div>
         <div class="window-buttons">
           <button id="btn-min" class="win-btn" type="button" aria-label="Свернуть">
             <svg viewBox="0 0 10 10"><path d="M2 5h6" /></svg>
+          </button>
+          <button id="btn-max" class="win-btn" type="button" aria-label="Развернуть">
+            <svg viewBox="0 0 10 10"><path d="M2.5 2.5h5v5h-5z" /></svg>
           </button>
           <button id="btn-close" class="win-btn" type="button" aria-label="Закрыть">
             <svg viewBox="0 0 10 10"><path d="M2.5 2.5l5 5M7.5 2.5l-5 5" /></svg>
@@ -30,8 +32,7 @@
       <main class="stage">
         <section class="column primary">
           <div class="hero">
-            <img class="logo logo-lg" src="logo.png" alt="" draggable="false"
-                 onerror="this.onerror=null;this.src='logo.svg'" />
+            <img class="logo logo-lg" src="logo.png" alt="" draggable="false" />
             <div class="hero-text">
               <h1 class="wordmark">NEBULA</h1>
               <p class="tagline">Minecraft 1.8.9 · Forge 11.15.1.2318</p>

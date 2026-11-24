@@ -44,7 +44,9 @@ func TestWailsConfigMatchesTheInstallContract(t *testing.T) {
 // TestFrontendIsPresent proves the embed directive has something to embed.
 func TestFrontendIsPresent(t *testing.T) {
 	dir := filepath.Join("..", "..", "frontend", "dist")
-	for _, name := range []string{"index.html", "app.js", "styles.css", "logo.svg"} {
+	// logo.png is the original mark: the launcher must ship it, because the
+	// page's images have nothing else to load.
+	for _, name := range []string{"index.html", "app.js", "styles.css", "logo.png"} {
 		info, err := os.Stat(filepath.Join(dir, name))
 		if err != nil {
 			t.Fatalf("frontend/dist/%s is missing: %v", name, err)
@@ -53,11 +55,16 @@ func TestFrontendIsPresent(t *testing.T) {
 			t.Fatalf("frontend/dist/%s is empty", name)
 		}
 	}
+	// The old violet mark must not come back: it is what the window rendered
+	// instead of the logo.
+	if _, err := os.Stat(filepath.Join(dir, "logo.svg")); err == nil {
+		t.Fatal("frontend/dist/logo.svg still exists; the launcher must use logo.png")
+	}
 	html, err := os.ReadFile(filepath.Join(dir, "index.html"))
 	if err != nil {
 		t.Fatalf("index.html: %v", err)
 	}
-	for _, want := range []string{"app.js", "styles.css", "logo.svg"} {
+	for _, want := range []string{"app.js", "styles.css", "logo.png"} {
 		if !strings.Contains(string(html), want) {
 			t.Fatalf("index.html does not reference %s", want)
 		}

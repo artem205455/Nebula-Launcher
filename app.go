@@ -445,6 +445,17 @@ func (a *App) Minimise() {
 	wruntime.WindowMinimise(a.ctx)
 }
 
+// ToggleMaximise maximises the window, or restores it when it is already
+// maximised. The window is frameless, so these custom buttons are the only way
+// to reach either state: without this one the window could never be maximised.
+func (a *App) ToggleMaximise() {
+	if wruntime.WindowIsMaximised(a.ctx) {
+		wruntime.WindowUnmaximise(a.ctx)
+		return
+	}
+	wruntime.WindowMaximise(a.ctx)
+}
+
 // QuitApp closes the launcher, stopping the game first.
 func (a *App) QuitApp() {
 	a.Cancel()
