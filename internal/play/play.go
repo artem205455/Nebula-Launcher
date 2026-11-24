@@ -227,7 +227,7 @@ func (r *Runner) Run(ctx context.Context) (*Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	tr.stage(StageJava)
+	tr.begin(StageJava)
 	logger.Printf("play: 1/5 Java 8")
 	javaRuntime, err := r.Steps.Java(ctx, tr.report)
 	if err != nil {
@@ -243,7 +243,7 @@ func (r *Runner) Run(ctx context.Context) (*Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	tr.stage(StageClient)
+	tr.begin(StageClient)
 	logger.Printf("play: 2/5 the client")
 	status, err := r.Steps.Client(ctx, tr.report)
 	if err != nil {
@@ -263,7 +263,7 @@ func (r *Runner) Run(ctx context.Context) (*Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	tr.stage(StageIntegrity)
+	tr.begin(StageIntegrity)
 	switch {
 	case r.SkipIntegrity:
 		logger.Printf("play: 3/5 integrity skipped by the player's setting")
@@ -298,7 +298,7 @@ func (r *Runner) Run(ctx context.Context) (*Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	tr.stage(StagePrepare)
+	tr.begin(StagePrepare)
 	logger.Printf("play: 4/5 Minecraft")
 	prepared, err := r.Steps.Minecraft(ctx, tr.report)
 	if err != nil {
@@ -314,7 +314,7 @@ func (r *Runner) Run(ctx context.Context) (*Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	tr.stage(StageLaunch)
+	tr.begin(StageLaunch)
 	logger.Printf("play: 5/5 the game")
 	process, err := r.Steps.Launch(ctx, prepared, javaRuntime, tr.report)
 	if err != nil {
@@ -371,9 +371,9 @@ func newTracker(out func(Progress), now func() time.Time) *tracker {
 	return &tracker{out: out, now: now}
 }
 
-// stage moves the bar to the start of one stage, whose own percentage is
+// begin moves the bar to the start of one stage, whose own percentage is
 // therefore 0 again.
-func (t *tracker) stage(name string) {
+func (t *tracker) begin(name string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	base := 0.0
