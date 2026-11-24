@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nebula-client/launcher/internal/account"
 	"github.com/nebula-client/launcher/internal/client"
 	"github.com/nebula-client/launcher/internal/config"
 	"github.com/nebula-client/launcher/internal/download"
@@ -86,6 +87,35 @@ type State struct {
 	LogFile       string  `json:"logFile"`
 	Platform      string  `json:"platform"`
 	SkipIntegrity bool    `json:"skipIntegrity"`
+
+	// The account: who is signed in, whether the chain proved the licence,
+	// and the accounts the launcher remembers. No token is ever in here.
+	Account            *AccountInfo   `json:"account"`
+	Accounts           []AccountEntry `json:"accounts"`
+	ClientIDConfigured bool           `json:"clientIdConfigured"`
+	SignInState        string         `json:"signInState"`
+	SignInDetail       string         `json:"signInDetail"`
+}
+
+// AccountInfo is what the window shows about the signed-in account. It carries
+// no token: the window never needs one, and a token in an event is a token in
+// the WebView's memory.
+type AccountInfo struct {
+	SignedIn     bool   `json:"signedIn"`
+	Name         string `json:"name"`
+	UUID         string `json:"uuid"`
+	Avatar       string `json:"avatar"`
+	Entitled     bool   `json:"entitled"`
+	Status       string `json:"status"`
+	Detail       string `json:"detail"`
+	TokenExpires string `json:"tokenExpires"`
+}
+
+// AccountEntry is one account in the switcher.
+type AccountEntry struct {
+	UUID   string `json:"uuid"`
+	Name   string `json:"name"`
+	Active bool   `json:"active"`
 }
 
 // UpdateInfo is what the UI shows about one component's published release.
@@ -144,6 +174,12 @@ type App struct {
 	busy          bool
 	running       bool
 	closing       bool
+
+	// The account vault and the session the game launches with. A token never
+	// leaves this process except into Minecraft's own command line.
+	store        *account.Store
+	session      *account.Session
+	signInCancel context.CancelFunc
 }
 
 // NewApp constructs the application object.
@@ -161,6 +197,8 @@ func NewApp() *App {
 			Platform:         runtime.GOOS + "/" + runtime.GOARCH,
 			Integrity:        string(install.StatusNotInstalled),
 			ClientStatus:     "missing",
+			ClientIDConfigured: strings.TrimSpace(config.MicrosoftClientID) != "",
+			SignInState:      "idle",
 		},
 	}
 }
@@ -206,6 +244,9 @@ func (a *App) startup(ctx context.Context) {
 		a.logger.Printf("startup: cannot create the game directory: %v", err)
 	}
 
+	a.openAccounts()
+	a.restoreAccount()
+
 	a.refresh()
 	go a.discoverJava()
 }
@@ -229,6 +270,349 @@ func (a *App) shutdown(context.Context) {
 	}
 	a.logger.Printf("shutdown: launcher exits, Minecraft keeps running")
 	_ = a.logger.Close()
+}
+
+// ---------- the Microsoft account ----------
+
+// SignIn starts the Microsoft sign-in: the system browser opens Microsoft's own
+// page, and the call returns at once. The window shows that it is waiting, then
+// the real account, or the reason the chain stopped.
+//
+// Nothing here ever shows a password form: the password is typed on Microsoft's
+// page, in the system browser, and the launcher only sees the code that comes
+// back on the loopback.
+func (a *App) SignIn() (State, error) {
+	if strings.TrimSpace(config.MicrosoftClientID) == "" {
+		return a.snapshot(), fmt.Errorf("%w: build with -X github.com/nebula-client/launcher/internal/config.MicrosoftClientID=<id>", account.ErrNotConfigured)
+	}
+	a.mu.Lock()
+	if a.signInCancel != nil {
+		a.mu.Unlock()
+		return a.snapshot(), errors.New("a sign-in is already waiting for the browser")
+	}
+	ctx, cancel := context.WithCancel(a.ctx)
+	a.signInCancel = cancel
+	a.state.SignInState = "waiting"
+	a.state.SignInDetail = "the browser is open: finish the sign-in there"
+	a.mu.Unlock()
+	a.emitState()
+	go a.runSignIn(ctx, cancel)
+	return a.snapshot(), nil
+}
+
+// CancelSignIn stops a sign-in that is waiting for the browser. It closes the
+// loopback listener, so a code that arrives later has nowhere to come back to.
+func (a *App) CancelSignIn() (State, error) {
+	a.mu.Lock()
+	cancel := a.signInCancel
+	a.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	return a.snapshot(), nil
+}
+
+// SignOut forgets the active account and its tokens. The vault entry is
+// removed, not hidden: the next start has nothing to renew.
+func (a *App) SignOut() (State, error) {
+	a.mu.Lock()
+	session := a.session
+	store := a.store
+	a.mu.Unlock()
+	if session != nil && store != nil {
+		if err := store.Remove(session.Profile.ID); err != nil {
+			return a.snapshot(), err
+		}
+	}
+	a.mu.Lock()
+	a.session = nil
+	if store != nil {
+		a.session = store.Active()
+	}
+	a.state.Username = ""
+	a.mu.Unlock()
+	a.applyAccount()
+	go a.applyAvatar()
+	if next := a.currentSession(); next != nil && next.MinecraftExpired(time.Now()) && next.Refreshable() {
+		go a.refreshSession(next)
+	}
+	return a.snapshot(), nil
+}
+
+// SwitchAccount makes another remembered account the one the game launches as.
+func (a *App) SwitchAccount(uuid string) (State, error) {
+	store := a.currentStore()
+	if store == nil {
+		return a.snapshot(), errors.New("no account vault")
+	}
+	if err := store.SetActive(uuid); err != nil {
+		return a.snapshot(), err
+	}
+	session := store.Session(uuid)
+	if session == nil {
+		return a.snapshot(), errors.New("that account is not stored")
+	}
+	a.mu.Lock()
+	a.session = session
+	a.mu.Unlock()
+	a.applyAccount()
+	go a.applyAvatar()
+	if session.MinecraftExpired(time.Now()) && session.Refreshable() {
+		go a.refreshSession(session)
+	}
+	return a.snapshot(), nil
+}
+
+// RefreshAccount renews the active session's tokens without the browser.
+func (a *App) RefreshAccount() (State, error) {
+	session := a.currentSession()
+	if session == nil {
+		return a.snapshot(), fmt.Errorf("%w: no account is signed in", account.ErrUnauthorized)
+	}
+	go a.refreshSession(session)
+	return a.snapshot(), nil
+}
+
+// openAccounts opens the vault: one file, encrypted with Windows DPAPI.
+func (a *App) openAccounts() {
+	store, err := account.Open(filepath.Join(paths.DataDir(), "accounts.dat"), account.DefaultProtector())
+	if err != nil {
+		// A vault this user cannot read is not a reason to refuse to start:
+		// the window offers the sign-in again, and the new vault replaces
+		// the unreadable one.
+		a.logger.Printf("accounts: %v", err)
+	}
+	a.mu.Lock()
+	a.store = store
+	a.mu.Unlock()
+}
+
+// restoreAccount makes the last account usable without the browser: its refresh
+// token renews the Microsoft token and the whole chain behind it.
+func (a *App) restoreAccount() {
+	store := a.currentStore()
+	var session *account.Session
+	if store != nil {
+		session = store.Active()
+	}
+	a.mu.Lock()
+	a.session = session
+	a.mu.Unlock()
+	a.applyAccount()
+	if session == nil {
+		return
+	}
+	go a.applyAvatar()
+	if session.MinecraftExpired(time.Now()) && session.Refreshable() {
+		go a.refreshSession(session)
+	}
+}
+
+func (a *App) accountConfig() account.Config {
+	return account.Config{ClientID: config.MicrosoftClientID}
+}
+
+func (a *App) currentStore() *account.Store {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.store
+}
+
+func (a *App) currentSession() *account.Session {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.session
+}
+
+// ensureSession makes the account usable before the game starts: a signed-in
+// account that owns the game, and a Minecraft token that has not expired.
+func (a *App) ensureSession(ctx context.Context) error {
+	session := a.currentSession()
+	if session == nil {
+		return fmt.Errorf("%w: sign in with your Microsoft account first", account.ErrUnauthorized)
+	}
+	if !session.Licensed() {
+		return account.ErrNoEntitlement
+	}
+	if !session.MinecraftExpired(time.Now()) {
+		return nil
+	}
+	if !session.Refreshable() {
+		return fmt.Errorf("%w: the Minecraft session expired", account.ErrUnauthorized)
+	}
+	fresh, err := a.accountConfig().Refresh(ctx, session)
+	if err != nil {
+		return err
+	}
+	if store := a.currentStore(); store != nil {
+		if putErr := store.Put(fresh); putErr != nil {
+			a.logger.Printf("accounts: cannot store the refreshed session: %v", putErr)
+		}
+	}
+	a.mu.Lock()
+	a.session = fresh
+	a.mu.Unlock()
+	a.applyAccount()
+	return nil
+}
+
+// runSignIn is the goroutine behind SignIn.
+func (a *App) runSignIn(ctx context.Context, cancel context.CancelFunc) {
+	defer cancel()
+	session, err := a.accountConfig().SignIn(ctx)
+	if err != nil {
+		a.finishSignIn(err, nil)
+		return
+	}
+	if store := a.currentStore(); store != nil {
+		if putErr := store.Put(session); putErr != nil {
+			a.logger.Printf("accounts: cannot store the session: %v", putErr)
+		}
+	}
+	a.finishSignIn(nil, session)
+}
+
+// refreshSession renews a session in the background, without the browser.
+func (a *App) refreshSession(session *account.Session) {
+	ctx, cancel := context.WithTimeout(a.ctx, 2*time.Minute)
+	defer cancel()
+	fresh, err := a.accountConfig().Refresh(ctx, session)
+	if err != nil {
+		a.logger.Printf("accounts: the session could not be renewed: %v", err)
+		a.mu.Lock()
+		if a.state.Account != nil && a.state.Account.UUID == session.Profile.ID {
+			a.state.Account.Status = "expired"
+			a.state.Account.Detail = err.Error()
+		}
+		a.mu.Unlock()
+		a.emitState()
+		return
+	}
+	if store := a.currentStore(); store != nil {
+		if putErr := store.Put(fresh); putErr != nil {
+			a.logger.Printf("accounts: cannot store the renewed session: %v", putErr)
+		}
+	}
+	a.mu.Lock()
+	if a.session == nil || strings.EqualFold(a.session.Profile.ID, fresh.Profile.ID) {
+		a.session = fresh
+	}
+	a.mu.Unlock()
+	a.applyAccount()
+}
+
+// finishSignIn publishes the result of a sign-in.
+func (a *App) finishSignIn(err error, session *account.Session) {
+	a.mu.Lock()
+	a.signInCancel = nil
+	a.state.SignInState = "idle"
+	a.state.SignInDetail = ""
+	if session != nil {
+		a.session = session
+	}
+	a.mu.Unlock()
+	if err != nil {
+		a.logger.Printf("accounts: %v", err)
+		a.mu.Lock()
+		a.state.SignInDetail = err.Error()
+		a.mu.Unlock()
+		a.emit(eventError, ErrorPayload{Code: accountCode(err), Message: err.Error()})
+		a.applyAccount()
+		return
+	}
+	a.applyAccount()
+	go a.applyAvatar()
+}
+
+// applyAccount publishes the account and the switcher to the window.
+func (a *App) applyAccount() {
+	a.mu.Lock()
+	session := a.session
+	store := a.store
+	a.state.Account = describeAccount(session)
+	entries := make([]AccountEntry, 0, 4)
+	if store != nil {
+		for _, entry := range store.Entries() {
+			entries = append(entries, AccountEntry{
+				UUID:   entry.UUID,
+				Name:   entry.Name,
+				Active: session != nil && strings.EqualFold(entry.UUID, session.Profile.ID),
+			})
+		}
+	}
+	a.state.Accounts = entries
+	if session != nil {
+		a.state.Username = session.Profile.Name
+	}
+	a.mu.Unlock()
+	a.emitState()
+}
+
+// applyAvatar fetches the account's own face once, so the window shows the
+// player rather than a letter. A skin that cannot be read is not an error.
+func (a *App) applyAvatar() {
+	session := a.currentSession()
+	if session == nil || strings.TrimSpace(session.Profile.Skin) == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
+	defer cancel()
+	avatar := a.accountConfig().Avatar(ctx, session)
+	if avatar == "" {
+		return
+	}
+	a.mu.Lock()
+	if a.state.Account != nil && strings.EqualFold(a.state.Account.UUID, session.Profile.ID) {
+		a.state.Account.Avatar = avatar
+	}
+	a.mu.Unlock()
+	a.emitState()
+}
+
+// describeAccount is what the window shows, and it carries no token.
+func describeAccount(session *account.Session) *AccountInfo {
+	if session == nil {
+		return &AccountInfo{Status: "signed-out"}
+	}
+	info := &AccountInfo{
+		SignedIn: true,
+		Name:     session.Profile.Name,
+		UUID:     session.Profile.ID,
+		Entitled: session.Entitled,
+		Status:   "ready",
+		Detail:   "Minecraft Java Edition",
+	}
+	if !session.Licensed() {
+		info.Status = "no-license"
+		info.Detail = "this account does not own Minecraft Java Edition"
+	}
+	if !session.MinecraftExpires.IsZero() {
+		info.TokenExpires = session.MinecraftExpires.UTC().Format(time.RFC3339)
+	}
+	return info
+}
+
+// accountCode maps the chain's refusal to the code the window explains. A
+// missing application approval is not a wrong password, and it says so.
+func accountCode(err error) string {
+	switch {
+	case errors.Is(err, account.ErrNotConfigured):
+		return "account-config"
+	case errors.Is(err, account.ErrCancelled):
+		return "account-cancelled"
+	case errors.Is(err, account.ErrNoEntitlement):
+		return "account-license"
+	case errors.Is(err, account.ErrNoProfile):
+		return "account-profile"
+	case errors.Is(err, account.ErrAppNotApproved):
+		return "account-app"
+	case errors.Is(err, account.ErrNoXboxAccount):
+		return "account-xbox"
+	case errors.Is(err, account.ErrStateMismatch), errors.Is(err, account.ErrCodeRejected):
+		return "account-again"
+	default:
+		return "account"
+	}
 }
 
 // Bootstrap returns the initial state.
@@ -666,6 +1050,7 @@ func (a *App) refresh() {
 		a.state.ClientVersion = ""
 		a.state.ModJar = ""
 	}
+	a.state.Account = describeAccount(a.session)
 	a.mu.Unlock()
 	a.emitState()
 }
@@ -1058,6 +1443,13 @@ func (a *App) runGame(ctx context.Context, cancel context.CancelFunc) {
 		a.fail("game-dir", err)
 		return
 	}
+	// The game is launched as the signed-in account: without one that owns
+	// Minecraft Java Edition there is nothing to launch as, and the run stops
+	// with the reason instead of inventing a player.
+	if err := a.ensureSession(ctx); err != nil {
+		a.fail(accountCode(err), err)
+		return
+	}
 
 	runner := &play.Runner{
 		Logger:        a.logger,
@@ -1160,15 +1552,22 @@ func (a *App) runGame(ctx context.Context, cancel context.CancelFunc) {
 // the game, reporting the two steps in between.
 func (a *App) startGame(ctx context.Context, report func(play.Step), gameDir string, prepared *mc.Prepared, javaRuntime *java.Runtime) (*launch.Process, error) {
 	player := a.prefs()
+	session := a.currentSession()
+	if session == nil || !session.Licensed() {
+		// A launch without a real account would be a launch against an
+		// invented profile, and Minecraft's own servers refuse it. Nothing
+		// is substituted here: the run stops with the reason.
+		return nil, fmt.Errorf("%w: sign in with a Microsoft account that owns Minecraft Java Edition", account.ErrNoEntitlement)
+	}
 	report(play.Step{Percent: 10, Detail: "building the launch arguments"})
 	command, err := mc.BuildLaunch(prepared, mc.LaunchOptions{
 		JavaPath:    javaRuntime.WindowedExecutable(),
 		GameDir:     gameDir,
 		InstallDir:  gameDir,
-		Username:    player.Username,
-		UUID:        launch.OfflineUUID(player.Username),
-		AccessToken: "0",
-		UserType:    "legacy",
+		Username:    session.Profile.Name,
+		UUID:        session.Profile.ID,
+		AccessToken: session.MinecraftToken,
+		UserType:    "msa",
 		MemoryMB:    player.MemoryMB,
 		VersionName: config.VersionDir,
 	})
