@@ -91,12 +91,13 @@
 
           <div class="sidebar-foot">
             <div class="profile" id="profile">
-              <span class="avatar" id="side-avatar">P</span>
+              <img class="avatar-img" id="side-face" alt="" hidden />
+              <span class="avatar" id="side-avatar">N</span>
               <div class="profile-text">
-                <strong id="side-username">Player</strong>
+                <strong id="side-username">Не выполнен вход</strong>
                 <span class="profile-status">
                   <span class="dot" id="side-status-dot"></span>
-                  <span id="side-status">Готов к запуску</span>
+                  <span id="side-status">Требуется установка</span>
                 </span>
               </div>
             </div>
@@ -137,6 +138,12 @@
                 <div class="hero-status">
                   <span class="dot" id="hero-dot"></span>
                   <span id="hero-status">Требуется установка</span>
+                </div>
+                <div class="account-line">
+                  <img class="account-face" id="hero-face" alt="" hidden />
+                  <span class="account-name" id="hero-account">Не выполнен вход</span>
+                  <button class="link" id="hero-signin" type="button" data-i18n="account.signIn">Войти через Microsoft</button>
+                  <button class="link" id="hero-signout" type="button" hidden data-i18n="account.signOut">Выйти</button>
                 </div>
                 <div class="tags">
                   <span class="tag" id="hero-tag-mc">Minecraft 1.8.9</span>
@@ -294,12 +301,19 @@
             <div class="panel is-active" data-settings-panel="game">
               <div class="row">
                 <div class="row-label">
-                  <strong data-i18n="settings.nickname">Имя игрока</strong>
-                  <span data-i18n="settings.nicknameHint">Оффлайн-профиль Minecraft, до 16 символов</span>
+                  <strong data-i18n="settings.account">Аккаунт</strong>
+                  <span data-i18n="settings.accountHint">Вход через Microsoft подтверждает Minecraft Java Edition</span>
                 </div>
                 <div class="row-control">
-                  <input id="username" class="input" type="text" maxlength="16" spellcheck="false" autocomplete="off" />
-                  <p class="hint" id="username-hint"></p>
+                  <p class="row-value" id="account-name">Не выполнен вход</p>
+                  <p class="row-value path" id="account-uuid" hidden></p>
+                  <p class="row-value" id="account-license"></p>
+                  <div class="field-row">
+                    <button class="btn compact" id="account-signin" type="button" data-i18n="account.signIn">Войти через Microsoft</button>
+                    <button class="btn ghost compact" id="account-signout" type="button" hidden data-i18n="account.signOut">Выйти</button>
+                    <button class="btn ghost compact" id="account-refresh" type="button" hidden data-i18n="account.refresh">Обновить сессию</button>
+                  </div>
+                  <select id="account-switch" class="input" hidden></select>
                 </div>
               </div>
 

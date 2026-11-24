@@ -168,6 +168,17 @@
           "Установщик ставит лаунчер, лаунчер ставит клиент, клиент работает внутри игры. Каждый из трёх репозиториев владеет своими файлами и не трогает чужие.",
         license: "Apache License 2.0",
       },
+      account: {
+        none: "Не выполнен вход",
+        signIn: "Войти через Microsoft",
+        signOut: "Выйти",
+        refresh: "Обновить сессию",
+        waiting: "Ожидание входа в браузере…",
+        cancel: "Отменить вход",
+        licensed: "Minecraft Java Edition подтверждён",
+        unlicensed: "Minecraft Java Edition не приобретён",
+        playFirst: "Войдите через Microsoft, чтобы играть",
+      },
       banner: { title: "Не удалось запустить", startAnyway: "Запустить всё равно" },
       errors: {
         client: "Не удалось установить клиент. Проверьте интернет и повторите.",
@@ -180,6 +191,15 @@
         "game-dir": "Игровая папка недоступна для записи.",
         cancelled: "Запуск отменён.",
         unknown: "Что-то пошло не так.",
+        account: "Microsoft не подтвердил вход. Войдите снова.",
+        "account-cancelled": "Вход отменён.",
+        "account-license": "Этот аккаунт Microsoft не владеет Minecraft Java Edition.",
+        "account-profile": "У этого аккаунта нет профиля Minecraft Java.",
+        "account-app": "Microsoft не одобрил это приложение для Minecraft Services. Это не ошибка пароля.",
+        "account-xbox": "У этого аккаунта нет профиля Xbox.",
+        "account-config": "В этой сборке нет Microsoft Client ID.",
+        "account-again": "Код входа истёк или уже использован. Войдите снова.",
+        "account-expired": "Сессия Minecraft истекла. Войдите снова.",
       },
       toasts: {
         saved: "Настройки сохранены",
@@ -337,6 +357,17 @@
           "The installer puts the launcher on disk, the launcher installs the client, the client runs inside the game. Each of the three repositories owns its files and touches nobody else's.",
         license: "Apache License 2.0",
       },
+      account: {
+        none: "Not signed in",
+        signIn: "Sign in with Microsoft",
+        signOut: "Sign out",
+        refresh: "Refresh the session",
+        waiting: "Waiting for the browser…",
+        cancel: "Cancel the sign-in",
+        licensed: "Minecraft Java Edition confirmed",
+        unlicensed: "Minecraft Java Edition is not owned",
+        playFirst: "Sign in with Microsoft to play",
+      },
       banner: { title: "The launch failed", startAnyway: "Start anyway" },
       errors: {
         client: "The client could not be installed. Check the connection and try again.",
@@ -349,6 +380,15 @@
         "game-dir": "The game folder is not writable.",
         cancelled: "The launch was cancelled.",
         unknown: "Something went wrong.",
+        account: "Microsoft did not confirm the sign-in. Sign in again.",
+        "account-cancelled": "The sign-in was cancelled.",
+        "account-license": "This Microsoft account does not own Minecraft Java Edition.",
+        "account-profile": "This account has no Minecraft Java profile.",
+        "account-app": "Microsoft has not approved this application for Minecraft Services. This is not a wrong password.",
+        "account-xbox": "This account has no Xbox profile.",
+        "account-config": "This build has no Microsoft Client ID.",
+        "account-again": "The sign-in code expired or was already used. Sign in again.",
+        "account-expired": "The Minecraft session expired. Sign in again.",
       },
       toasts: {
         saved: "Settings saved",
@@ -449,8 +489,19 @@
     versionsList: $("#versions-list"),
     versionsRefresh: $("#versions-refresh"),
 
-    username: $("#username"),
-    usernameHint: $("#username-hint"),
+    sideFace: $("#side-face"),
+    sideAvatar: $("#side-avatar"),
+    heroFace: $("#hero-face"),
+    heroAccount: $("#hero-account"),
+    heroSignIn: $("#hero-signin"),
+    heroSignOut: $("#hero-signout"),
+    accountName: $("#account-name"),
+    accountUuid: $("#account-uuid"),
+    accountLicense: $("#account-license"),
+    accountSignIn: $("#account-signin"),
+    accountSignOut: $("#account-signout"),
+    accountRefresh: $("#account-refresh"),
+    accountSwitch: $("#account-switch"),
     memory: $("#memory"),
     setGameDir: $("#set-game-dir"),
     settingsBrowse: $("#settings-browse"),
@@ -611,6 +662,7 @@
 
     renderHero(view, state);
     renderCards(view);
+    renderAccount(view);
     renderSettings(view);
     renderAbout(view);
     renderVersions();
@@ -703,11 +755,118 @@
     setText(el.folderSub, view.customGameDir ? t("cards.customDir") : t("cards.defaultDir"));
   }
 
-  function renderSettings(view) {
-    if (document.activeElement !== el.username) el.username.value = view.username || "";
-    setText(el.usernameHint, "");
-    el.usernameHint.classList.remove("warn");
+  // renderAccount paints the account the launcher launches as: the real
+  // Minecraft name, the UUID, the face and the licence, or that nobody is
+  // signed in. It never invents a player.
+  function renderAccount(view) {
+    const account = view.account || { signedIn: false, status: "signed-out" };
+    const signedIn = !!account.signedIn;
+    const name = signedIn ? account.name || "—" : t("account.none");
 
+    if (el.sideFace) {
+      if (signedIn && account.avatar) {
+        el.sideFace.src = account.avatar;
+        show(el.sideFace, true);
+        show(el.sideAvatar, false);
+      } else {
+        show(el.sideFace, false);
+        show(el.sideAvatar, true);
+        setText(el.sideAvatar, (signedIn ? name : "N").slice(0, 1));
+      }
+    }
+
+    setText(el.heroAccount, name);
+    if (el.heroFace) {
+      if (signedIn && account.avatar) {
+        el.heroFace.src = account.avatar;
+        show(el.heroFace, true);
+      } else {
+        show(el.heroFace, false);
+      }
+    }
+    const waiting = view.signInState === "waiting";
+    if (el.heroSignIn) {
+      show(el.heroSignIn, !signedIn || waiting);
+      setText(el.heroSignIn, waiting ? t("account.cancel") : t("account.signIn"));
+    }
+    show(el.heroSignOut, signedIn && !waiting);
+
+    setText(el.accountName, name);
+    setText(el.accountUuid, signedIn ? account.uuid || "" : "");
+    show(el.accountUuid, signedIn && !!account.uuid);
+    if (signedIn) {
+      const licensed = !!account.entitled;
+      setText(el.accountLicense, licensed ? t("account.licensed") : t("account.unlicensed"));
+      el.accountLicense.classList.toggle("ok", licensed);
+      el.accountLicense.classList.toggle("warn", !licensed);
+    } else {
+      setText(el.accountLicense, waiting ? t("account.waiting") : view.clientIdConfigured === false ? t("account.playFirst") : "");
+      el.accountLicense.classList.remove("ok");
+      el.accountLicense.classList.toggle("warn", !waiting);
+    }
+    show(el.accountSignIn, !signedIn && !waiting);
+    show(el.accountSignOut, signedIn);
+    show(el.accountRefresh, signedIn);
+
+    const entries = view.accounts || [];
+    if (el.accountSwitch) {
+      const options = entries.map((entry) => {
+        const option = document.createElement("option");
+        option.value = entry.uuid;
+        option.textContent = entry.name + (entry.active ? " ·" : "");
+        option.selected = !!entry.active;
+        return option;
+      });
+      el.accountSwitch.replaceChildren(...options);
+      show(el.accountSwitch, entries.length > 1);
+    }
+  }
+
+  async function signInOrCancel() {
+    if (app.view && app.view.signInState === "waiting") {
+      await call("CancelSignIn").catch(claimError);
+      return;
+    }
+    hideBanner();
+    try {
+      const next = await call("SignIn");
+      if (next) render(next);
+    } catch (err) {
+      showError({ code: "account-config", message: claimError(err) });
+    }
+  }
+
+  async function signOut() {
+    try {
+      const next = await call("SignOut");
+      if (next) render(next);
+      notify("info", t("account.none"));
+    } catch (err) {
+      notify("bad", claimError(err));
+    }
+  }
+
+  async function refreshAccount() {
+    try {
+      const next = await call("RefreshAccount");
+      if (next) render(next);
+      notify("ok", t("toasts.checked"));
+    } catch (err) {
+      showError({ code: "account-expired", message: claimError(err) });
+    }
+  }
+
+  async function switchAccount(uuid) {
+    if (!uuid) return;
+    try {
+      const next = await call("SwitchAccount", uuid);
+      if (next) render(next);
+    } catch (err) {
+      notify("bad", claimError(err));
+    }
+  }
+
+  function renderSettings(view) {
     const memory = String(view.memoryMB || 2048);
     if (el.memory.querySelector('option[value="' + memory + '"]')) el.memory.value = memory;
 
@@ -1027,6 +1186,13 @@
 
   async function togglePlay() {
     const view = app.view || {};
+    if (!view.account || !view.account.signedIn) {
+      // Play without an account would be a launch as an invented player, and
+      // Minecraft's servers refuse it: the sign-in is the first step.
+      notify("bad", t("account.playFirst"));
+      await signInOrCancel();
+      return;
+    }
     if (view.busy) {
       await call("Cancel").catch(claimError);
       return;
@@ -1119,28 +1285,6 @@
       notify("ok", t("toasts.checked"));
     } catch (err) {
       notify("bad", claimError(err));
-    }
-  }
-
-  async function setUsername(value) {
-    const name = (value || "").trim();
-    if (!name) {
-      el.username.classList.add("is-invalid");
-      setText(el.usernameHint, t("settings.nicknameHint"));
-      el.usernameHint.classList.add("warn");
-      return;
-    }
-    try {
-      const next = await call("SetUsername", name);
-      el.username.classList.remove("is-invalid");
-      setText(el.usernameHint, "");
-      el.usernameHint.classList.remove("warn");
-      if (next) render(next);
-      notify("ok", t("toasts.saved"));
-    } catch (err) {
-      el.username.classList.add("is-invalid");
-      setText(el.usernameHint, err && err.message ? err.message : String(err));
-      el.usernameHint.classList.add("warn");
     }
   }
 
@@ -1320,7 +1464,12 @@
       if (event.key === "Escape" && !el.modal.hidden) closeModal(false);
     });
 
-    el.username.addEventListener("change", () => setUsername(el.username.value));
+    el.heroSignIn.addEventListener("click", signInOrCancel);
+    el.heroSignOut.addEventListener("click", signOut);
+    el.accountSignIn.addEventListener("click", signInOrCancel);
+    el.accountSignOut.addEventListener("click", signOut);
+    el.accountRefresh.addEventListener("click", refreshAccount);
+    el.accountSwitch.addEventListener("change", () => switchAccount(el.accountSwitch.value));
     el.memory.addEventListener("change", () => setMemory(el.memory.value));
     el.language.addEventListener("change", () => setLanguage(el.language.value));
     el.setGameDir.addEventListener("change", () => applyGameDir(el.setGameDir.value));

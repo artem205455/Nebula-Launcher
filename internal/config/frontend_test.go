@@ -127,7 +127,8 @@ func TestEveryControlCallsABoundMethod(t *testing.T) {
 		"Bootstrap", "Refresh", "Start", "Cancel", "ForceStart",
 		"InstallClient", "UpdateLauncher", "CheckIntegrity",
 		"CheckClientUpdates", "CheckLauncherUpdates",
-		"SetUsername", "SetMemory", "SetGameDir", "SetLanguage", "PickGameDir",
+		"SignIn", "CancelSignIn", "SignOut", "SwitchAccount", "RefreshAccount",
+		"SetMemory", "SetGameDir", "SetLanguage", "PickGameDir",
 		"OpenFolder", "Minimise", "ToggleMaximise", "QuitApp",
 	}
 	for _, name := range required {

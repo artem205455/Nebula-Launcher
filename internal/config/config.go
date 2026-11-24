@@ -152,6 +152,14 @@ var (
 	// DevMode relaxes production guards. It is only ever true in builds that
 	// pass -X ...config.DevMode=true, never in a release build.
 	DevMode = false
+
+	// MicrosoftClientID is the Microsoft Entra application (client) ID the
+	// sign-in uses. It is a public identifier, never a secret, and it is what
+	// the Azure registration names; the registration must also allow the
+	// loopback redirect URI and be approved for Minecraft Services.
+	//
+	//	-ldflags "-X github.com/nebula-client/launcher/internal/config.MicrosoftClientID=<id>"
+	MicrosoftClientID = ""
 )
 
 // UserAgent identifies the launcher to every host it talks to.
