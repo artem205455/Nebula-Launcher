@@ -146,7 +146,10 @@ single lookup is 60 a minute by address, and a batch is one a minute by address
 whatever its size, which is the 64 of "batch counts as 64" spent at once. One
 budget cannot hold both — a batch of 64 never fits 60 — so a batch never eats a
 tab list's sixty lookups, and the other way round. An empty batch and a batch
-of more than 64 UUIDs are `400`, before any rate is spent on a lookup.
+of more than 64 UUIDs are `400`. A batch spends its own window before its body
+is read, so a client that sends a broken body cannot flood this service; only
+that window is spent, and the sixty single lookups of a tab list are never
+touched by it.
 
 The lookup is public: the mod needs no token and holds no secret. It answers
 only for Minecraft UUIDs that are linked, and it never returns another user's
@@ -512,7 +515,9 @@ with it.
     proxy is the client: a forged header in front of it is not believed, and a
     header from an address that is not a proxy is not read at all, so no caller
     chooses the window it is counted in. A list that would trust every address
-    (`0.0.0.0/0`, `::/0`) is refused at startup.
+    (`0.0.0.0/0`, `::/0`, and the mapped `::ffff:0:0/96`, which is every IPv4
+    address) is refused at startup. A range written in the mapped form
+    (`::ffff:10.0.0.0/104`) is read as the four-byte range it is.
 12. **The callback is loopback.** The `return` address of §6.2 is `localhost`,
     an address in `127.0.0.0/8` or `::1`, with a port it may listen on and a
     plain path; any other host, userinfo, missing or unusable port, fragment or
