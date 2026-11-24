@@ -126,6 +126,9 @@ type Error struct {
 	Err   error
 }
 
+// Error is the step's own sentence, without the stage in front of it: the
+// banner already shows the stage's sentence from Code, and "client: …" in front
+// of it would say it twice. The log line carries the stage as the code.
 func (e *Error) Error() string {
 	if e == nil {
 		return ""
@@ -133,7 +136,7 @@ func (e *Error) Error() string {
 	if e.Err == nil {
 		return e.Stage + ": failed"
 	}
-	return e.Stage + ": " + e.Err.Error()
+	return e.Err.Error()
 }
 
 func (e *Error) Unwrap() error {

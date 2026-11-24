@@ -254,8 +254,11 @@ func TestRunReportsTheStepThatFailed(t *testing.T) {
 	if !errors.Is(err, cause) {
 		t.Fatalf("the step's own error is lost: %v", err)
 	}
-	if !contains(err.Error(), StageClient+": "+cause.Error()) {
-		t.Fatalf("the message does not name the step: %q", err)
+	if !contains(err.Error(), cause.Error()) {
+		t.Fatalf("the step's own sentence is lost: %q", err)
+	}
+	if contains(err.Error(), StageClient+":") {
+		t.Fatalf("the message repeats the step the banner already names: %q", err)
 	}
 	checks(t, log.steps(), []string{StageClient})
 }
