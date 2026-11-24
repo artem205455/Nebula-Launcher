@@ -1,8 +1,9 @@
 // Package launch starts Minecraft and keeps track of the process.
 //
-// The game is a child of the launcher: its standard output is copied into the
-// launcher's log line by line, its exit code is reported, and closing the
-// launcher stops it. Nothing is left running behind a closed window.
+// The game outlives the launcher: its lifetime is not tied to the launcher's
+// context, and closing the launcher leaves it running. While the launcher is
+// open its output is copied into the launcher's log; closing the launcher
+// detaches from it, and Minecraft keeps writing its own logs/minecraft.log.
 package launch
 
 import (
@@ -35,6 +36,9 @@ type Spec struct {
 type Process struct {
 	cmd    *exec.Cmd
 	logger *logx.Logger
+	// pipes are the read ends of the game's output. Closing them lets the
+	// launcher exit while the game keeps running.
+	pipes []io.Closer
 
 	mu       sync.Mutex
 	exitErr  error
@@ -69,7 +73,13 @@ func Start(ctx context.Context, spec Spec, logger *logx.Logger) (*Process, error
 		return nil, fmt.Errorf("cannot start Minecraft: %w", err)
 	}
 
-	p := &Process{cmd: cmd, logger: logger, done: make(chan struct{}), started: time.Now()}
+	p := &Process{
+		cmd:     cmd,
+		logger:  logger,
+		done:    make(chan struct{}),
+		started: time.Now(),
+		pipes:   []io.Closer{stdout, stderr},
+	}
 	logger.Printf("launch: pid=%d exe=%s args=%d dir=%s", cmd.Process.Pid, spec.Java, len(spec.Args), spec.Dir)
 
 	var readers sync.WaitGroup
@@ -94,17 +104,28 @@ func Start(ctx context.Context, spec Spec, logger *logx.Logger) (*Process, error
 		close(p.done)
 	}()
 
-	// A cancelled run stops the game, so the launcher's Cancel button means
-	// something after the process exists too.
-	go func() {
-		select {
-		case <-ctx.Done():
-			_ = p.Stop()
-		case <-p.done:
-		}
-	}()
-
+	// The game is deliberately not tied to ctx: a cancelled run context — the
+	// Cancel button, or the launcher closing — must never stop Minecraft. The
+	// only way to stop the game from here is an explicit Stop.
 	return p, nil
+}
+
+// Detach stops copying the game's output into the launcher and leaves the game
+// running.
+//
+// It is what the launcher calls when it exits: closing the read ends lets the
+// copying goroutines finish so the process can end, while Minecraft keeps its
+// own process and its own logs/minecraft.log. Nothing here kills anything.
+func (p *Process) Detach() {
+	if p == nil {
+		return
+	}
+	for _, pipe := range p.pipes {
+		if pipe != nil {
+			_ = pipe.Close()
+		}
+	}
+	p.pipes = nil
 }
 
 // Wait blocks until the game exits and reports its error.

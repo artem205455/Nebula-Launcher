@@ -208,10 +208,13 @@ func (a *App) shutdown(context.Context) {
 	if cancel != nil {
 		cancel()
 	}
+	// The game is not stopped: closing the launcher leaves Minecraft
+	// running. Only the work this process owns is cancelled, and copying its
+	// output is detached so the launcher itself can exit.
 	if process != nil {
-		_ = process.Stop()
+		process.Detach()
 	}
-	a.logger.Printf("shutdown")
+	a.logger.Printf("shutdown: launcher exits, Minecraft keeps running")
 	_ = a.logger.Close()
 }
 
@@ -1107,6 +1110,17 @@ func (a *App) runGame(ctx context.Context, cancel context.CancelFunc) {
 // watchProcess reports the game's exit and clears the run slot.
 func (a *App) watchProcess(process *launch.Process, cancel context.CancelFunc) {
 	<-process.Done()
+
+	// The launcher may already be gone. Emitting into a closed runtime is
+	// pointless, and the state this would clear no longer exists, so the
+	// goroutine ends here instead of reaching into Wails after shutdown.
+	a.mu.Lock()
+	closing := a.closing
+	a.mu.Unlock()
+	if closing {
+		cancel()
+		return
+	}
 	uptime := process.Uptime()
 	exitErr := process.ExitError()
 
