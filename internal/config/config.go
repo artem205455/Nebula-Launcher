@@ -78,11 +78,13 @@ const (
 	// ClientModPrefix is the jar name prefix that marks a Nebula mod in mods/.
 	ClientModPrefix = "NebulaClient-"
 
-	// WindowWidth and WindowHeight are the window's initial size.
-	WindowWidth  = 960
-	WindowHeight = 600
-	MinWidth     = 880
-	MinHeight    = 540
+	// WindowWidth and WindowHeight are the window's initial size. The window
+	// opens wide enough for the sidebar, the hero and the four cards beside it,
+	// which is the layout the launcher is designed around.
+	WindowWidth  = 1180
+	WindowHeight = 720
+	MinWidth     = 980
+	MinHeight    = 620
 
 	// MaxManifestBytes caps the size of a manifest response.
 	MaxManifestBytes = 1 << 20

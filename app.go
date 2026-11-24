@@ -54,6 +54,11 @@ type State struct {
 	ClientUpdate  *UpdateInfo `json:"clientUpdate"`
 
 	Channel       string `json:"channel"`
+	// Product facts the window states without asking the disk: what the game is
+	// built on, and the language the player chose.
+	Language         string `json:"language"`
+	MinecraftVersion string `json:"minecraftVersion"`
+	ForgeVersion     string `json:"forgeVersion"`
 	InstallDir    string `json:"installDir"`
 	GameDir       string `json:"gameDir"`
 	CustomGameDir bool   `json:"customGameDir"`
@@ -147,13 +152,15 @@ func NewApp() *App {
 		logger:   logx.Discard(),
 		settings: &settings.Settings{MemoryMB: settings.DefaultMemoryMB, Username: "Player"},
 		state: State{
-			LauncherVersion: config.LauncherVersion,
-			Channel:         config.Channel,
-			MemoryMB:        settings.DefaultMemoryMB,
-			Username:        "Player",
-			Platform:        runtime.GOOS + "/" + runtime.GOARCH,
-			Integrity:       string(install.StatusNotInstalled),
-			ClientStatus:    "missing",
+			LauncherVersion:  config.LauncherVersion,
+			Channel:          config.Channel,
+			MinecraftVersion: config.MinecraftVersion,
+			ForgeVersion:     config.ForgeVersion,
+			MemoryMB:         settings.DefaultMemoryMB,
+			Username:         "Player",
+			Platform:         runtime.GOOS + "/" + runtime.GOARCH,
+			Integrity:        string(install.StatusNotInstalled),
+			ClientStatus:     "missing",
 		},
 	}
 }
@@ -184,6 +191,7 @@ func (a *App) startup(ctx context.Context) {
 	a.state.Username = a.settings.Username
 	a.state.MemoryMB = a.settings.MemoryMB
 	a.state.SkipIntegrity = a.settings.SkipIntegrity
+	a.state.Language = a.settings.Language
 	a.state.GameDir = settings.ResolveGameDir(a.settings, installDir)
 	a.state.CustomGameDir = strings.TrimSpace(a.settings.GameDir) != ""
 	a.mu.Unlock()
@@ -307,6 +315,22 @@ func (a *App) SetMemory(mb int) (State, error) {
 	a.mu.Lock()
 	*a.settings = candidate
 	a.state.MemoryMB = candidate.MemoryMB
+	a.mu.Unlock()
+	return a.emitState(), nil
+}
+
+// SetLanguage sets the interface language: "ru", "en", or "" to follow the
+// system. It is remembered in the launcher's own settings file, next to the
+// game folder and the player name, so the window opens in it next time.
+func (a *App) SetLanguage(lang string) (State, error) {
+	candidate := *a.prefs()
+	candidate.Language = settings.NormalizeLanguage(lang)
+	if err := settings.Save(&candidate); err != nil {
+		return a.snapshot(), err
+	}
+	a.mu.Lock()
+	*a.settings = candidate
+	a.state.Language = candidate.Language
 	a.mu.Unlock()
 	return a.emitState(), nil
 }
