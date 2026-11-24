@@ -16,10 +16,15 @@ func Explain(err error) string {
 	if err == nil {
 		return ""
 	}
+	// The typed error carries what was found, so it is asked first: its own
+	// text also starts with the "missing" wording, and matching that string
+	// first would drop the versions the player needs to see.
+	var missing *MissingError
+	if errors.As(err, &missing) {
+		return missing.UserMessage()
+	}
 	message := strings.ToLower(err.Error())
 	switch {
-	case strings.Contains(message, "no java 8 runtime was found"):
-		return "Java 8 не найдена. Лаунчер скачает её сам при первом запуске игры."
 	case strings.Contains(message, "only downloaded on windows"):
 		return "Автоматическая установка Java поддерживается только в Windows."
 	case strings.Contains(message, "cannot download the java runtime"),
