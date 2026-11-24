@@ -39,6 +39,8 @@ go test ./internal/...                     # everything
 go test -race ./internal/...               # as CI runs it
 go test ./internal/client -run Install -v   # the client installer
 go test ./internal/play -v                  # the one-click sequence
+go test ./internal/brandicon -v             # the Windows icon
+go test ./internal/config -run Window -v     # the window against the backend
 ```
 
 | Package | What is proven |
@@ -52,7 +54,8 @@ go test ./internal/play -v                  # the one-click sequence
 | `java` | `1.8.0_402` → 8 and `17.0.9` → 17, plus refusals |
 | `launch` | the offline UUID is deterministic, version 3 and correctly shaped |
 | `play` | the sequence as a sequence: Java, client, integrity, Minecraft and the game in that order, the launch handed what the first and the fourth produced, one bar that never goes back and ends at 100 %, a failure reported with its own step, a Cancel that stops between steps, the speed and the time left, and — with the real client installer and verifier behind two of the steps and a real package over `httptest` — a second press that makes no HTTP request at all |
-| `config` | `wails.json` agrees with the contract, the frontend files exist, the two manifest URLs are separate and https |
+| `brandicon` | the Windows icon by its content: seven frames (16, 24, 32, 48, 64, 128, 256), each a downscale of the PNG, a different square logo refused, a stretched or too small one refused, and the frames found byte for byte inside an executable file |
+| `config` | `wails.json` agrees with the contract, the frontend files exist, the two manifest URLs are separate and https, and the window is bound to the launcher: all five pages and the three settings groups exist, every `#id` the script looks up exists once, every icon it draws is in the sprite, and every control calls a method `app.go` binds — the whole lifecycle from `Bootstrap` to `QuitApp` |
 
 What they cannot cover: a real Minecraft launch, and therefore a real Java
 runtime, a real Forge profile and a real game window.
@@ -87,6 +90,34 @@ order, with one bar:
     update replaces only `mods/NebulaClient-*.jar`.
 12. `config/nebula/settings.json`, worlds and screenshots are unchanged by all
     of it.
+
+## The manual window and icon check
+
+Nothing in CI can see the window or a Windows shortcut, so these are the steps
+that prove the redesign and the mark on a real machine:
+
+1. `wails build -platform windows/amd64` prints `nebula-icon: wrote
+   build/windows/icon.ico`; `go run ./cmd/nebula-icon -verify-pe
+   build/bin/Nebula.exe` then passes.
+2. `Nebula.exe` shows the Nebula mark — not the Wails W — in Explorer
+   (large icons), in the taskbar while it runs, in Alt+Tab, and in the
+   executable's Properties → Details window.
+3. A shortcut the installer created (desktop and Start menu) shows the same
+   mark, because it points at `Nebula.exe` itself.
+4. Every page renders: the sidebar switches Home, News, Versions, Settings and
+   About, the active item is marked, and the window is dragged by its title bar.
+5. Home: the launch block, the four cards and the play button. Pressing Play
+   with nothing installed walks Java 8, the client, integrity, Minecraft and the
+   launch with the stage, the speed and the time left, and a Cancel stops it.
+6. Settings: the three groups apply at once — a name, memory, a folder, the
+   language (the window switches to English and stays English after a restart),
+   a launcher update check, Java, the log folder and the diagnostics.
+7. News: `Проверить выпуски` shows the notes and dates of the two signed
+   manifests, or that this build cannot verify them, which is what it is.
+8. The window at 980×620 and at full screen: no horizontal scroll bar, the
+   sidebar collapses to icons below 1020px, and the cards fall to two columns.
+9. With Windows' "Show animations in Windows" turned off, the pages and the
+   progress still appear — only the motion is gone.
 
 ## Releases
 

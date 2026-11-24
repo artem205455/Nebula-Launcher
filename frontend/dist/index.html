@@ -8,135 +8,507 @@
     <link rel="icon" href="logo.png" type="image/png" />
     <link rel="stylesheet" href="styles.css" />
   </head>
-  <body data-state="idle">
-    <div class="app">
+  <body data-page="home" data-state="idle">
+    <!-- One icon set, drawn as strokes on a 24px grid. Every mark the window
+         uses is here, so no page carries its own copy and no emoji stands in for
+         one. -->
+    <svg class="sprite" aria-hidden="true" focusable="false">
+      <symbol id="i-home" viewBox="0 0 24 24"><path d="M3.5 11.5 12 4.5l8.5 7M5.5 10.4V19a.9.9 0 0 0 .9.9h3.4v-5.4h4.4v5.4h3.4a.9.9 0 0 0 .9-.9v-8.6" /></symbol>
+      <symbol id="i-news" viewBox="0 0 24 24"><path d="M5 5.5h11.5A1.5 1.5 0 0 1 18 7v11.5H6.5A1.5 1.5 0 0 1 5 17zM8 9h7M8 12.5h7M8 16h4" /></symbol>
+      <symbol id="i-versions" viewBox="0 0 24 24"><path d="M12 3.5 20 8l-8 4.5L4 8zM4 12l8 4.5L20 12M4 16l8 4.5L20 16" /></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7.5h6M14.5 7.5H20M4 16.5h3.5M12 16.5H20M12.2 7.5a2.2 2.2 0 1 0-4.4 0 2.2 2.2 0 0 0 4.4 0zM9.8 16.5a2.2 2.2 0 1 0 4.4 0 2.2 2.2 0 0 0-4.4 0z" /></symbol>
+      <symbol id="i-about" viewBox="0 0 24 24"><path d="M12 3.8a8.2 8.2 0 1 0 0 16.4 8.2 8.2 0 0 0 0-16.4zM12 11v5.5M12 7.6v.9" /></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M8.5 5.6 18.6 12 8.5 18.4z" /></symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24"><path d="M7.5 7.5h9v9h-9z" /></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.4-5.5M19.7 4.6v4.2h-4.2" /></symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.8 7.4a1.6 1.6 0 0 1 1.6-1.6h3.4l1.9 2h8.9a1.6 1.6 0 0 1 1.6 1.6v7.6a1.6 1.6 0 0 1-1.6 1.6H5.4a1.6 1.6 0 0 1-1.6-1.6z" /></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v10.2M7.8 10.2 12 14.4l4.2-4.2M5 19.2h14" /></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M5.2 12.4l4.4 4.4 9.2-9.4" /></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4.6 20.4 19H3.6zM12 9.6v4.6M12 16.9v.6" /></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.6 19 6.2v5.6c0 4.4-2.9 7.2-7 8.6-4.1-1.4-7-4.2-7-8.6V6.2z" /></symbol>
+      <symbol id="i-java" viewBox="0 0 24 24"><path d="M9 4.5c2.4 2.2-1.6 3.4-1.6 6 0 1 .6 1.9 1.6 2.5M13.4 4.5c3 2.6-2.2 4-2.2 6.6M6 16.6h12M8.5 19.6h7" /></symbol>
+      <symbol id="i-package" viewBox="0 0 24 24"><path d="M12 3.6 20 8v8L12 20.4 4 16V8zM12 12.2 20 8M12 12.2 4 8M12 12.2v8.2" /></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="M6.8 6.8l10.4 10.4M17.2 6.8 6.8 17.2" /></symbol>
+      <symbol id="i-min" viewBox="0 0 24 24"><path d="M6 12h12" /></symbol>
+      <symbol id="i-max" viewBox="0 0 24 24"><path d="M6.8 6.8h10.4v10.4H6.8z" /></symbol>
+      <symbol id="i-user" viewBox="0 0 24 24"><path d="M12 12.2a3.8 3.8 0 1 0 0-7.6 3.8 3.8 0 0 0 0 7.6zM4.6 19.8a7.4 7.4 0 0 1 14.8 0" /></symbol>
+      <symbol id="i-cpu" viewBox="0 0 24 24"><path d="M8.2 8.2h7.6v7.6H8.2zM5.4 5.4h13.2v13.2H5.4zM9.6 3.4v2M14.4 3.4v2M9.6 18.6v2M14.4 18.6v2M3.4 9.6h2M3.4 14.4h2M18.6 9.6h2M18.6 14.4h2" /></symbol>
+      <symbol id="i-link" viewBox="0 0 24 24"><path d="M14 4.6h5.4V10M19.4 4.6l-7.2 7.2M17.6 13.6v4.6a1.2 1.2 0 0 1-1.2 1.2H5.8a1.2 1.2 0 0 1-1.2-1.2V7a1.2 1.2 0 0 1 1.2-1.2h4.6" /></symbol>
+    </svg>
+
+    <div class="window">
       <header class="titlebar">
-        <div class="brand">
-          <img class="logo logo-sm" src="logo.png" alt="Nebula" draggable="false" />
-          <span class="brand-name">Nebula</span>
-          <span class="chip" id="launcher-version">1.0.0</span>
+        <div class="titlebar-left">
+          <img class="logo logo-xs" src="logo.png" alt="" draggable="false" />
+          <span class="titlebar-name">Nebula</span>
+          <span class="chip" id="titlebar-version">1.0.0</span>
         </div>
-        <div class="window-buttons">
-          <button id="btn-min" class="win-btn" type="button" aria-label="Свернуть">
-            <svg viewBox="0 0 10 10"><path d="M2 5h6" /></svg>
+        <div class="titlebar-right">
+          <button id="btn-min" class="win-btn" type="button" data-i18n-title="window.minimise" title="Свернуть">
+            <svg class="icon"><use href="#i-min" /></svg>
           </button>
-          <button id="btn-max" class="win-btn" type="button" aria-label="Развернуть">
-            <svg viewBox="0 0 10 10"><path d="M2.5 2.5h5v5h-5z" /></svg>
+          <button id="btn-max" class="win-btn" type="button" data-i18n-title="window.maximise" title="Развернуть">
+            <svg class="icon"><use href="#i-max" /></svg>
           </button>
-          <button id="btn-close" class="win-btn" type="button" aria-label="Закрыть">
-            <svg viewBox="0 0 10 10"><path d="M2.5 2.5l5 5M7.5 2.5l-5 5" /></svg>
+          <button id="btn-close" class="win-btn win-close" type="button" data-i18n-title="window.close" title="Закрыть">
+            <svg class="icon"><use href="#i-close" /></svg>
           </button>
         </div>
       </header>
 
-      <main class="stage">
-        <section class="column primary">
-          <div class="hero">
-            <img class="logo logo-lg" src="logo.png" alt="" draggable="false" />
-            <div class="hero-text">
-              <h1 class="wordmark">NEBULA</h1>
-              <p class="tagline">Minecraft 1.8.9 · Forge 11.15.1.2318</p>
+      <div class="shell">
+        <nav class="sidebar" aria-label="Nebula">
+          <div class="sidebar-brand">
+            <img class="logo logo-md" src="logo.png" alt="Nebula" draggable="false" />
+            <div class="sidebar-brand-text">
+              <strong>NEBULA</strong>
+              <span id="side-brand-version">1.0.0</span>
             </div>
           </div>
 
-          <dl class="status">
-            <div class="row">
-              <dt data-i18n="launcher">Лаунчер</dt>
-              <dd>
-                <span id="launcher-value" class="value">—</span>
-                <span class="sub" id="launcher-sub"></span>
-                <button id="launcher-update" class="link-inline" type="button" hidden>обновить</button>
-              </dd>
-            </div>
-            <div class="row">
-              <dt data-i18n="client">Клиент</dt>
-              <dd>
-                <span id="client-value" class="value">—</span>
-                <span class="sub" id="client-sub"></span>
-                <button id="client-action" class="link-inline" type="button" hidden>установить клиент</button>
-              </dd>
-            </div>
-            <div class="row">
-              <dt data-i18n="integrity">Целостность</dt>
-              <dd>
-                <span id="integrity" class="value">—</span>
-                <span class="sub" id="integrity-detail"></span>
-                <button id="recheck" class="link-inline" type="button" data-i18n="recheck">проверить</button>
-              </dd>
-            </div>
-            <div class="row">
-              <dt data-i18n="java">Java</dt>
-              <dd><span id="java" class="value">—</span><span class="sub" id="java-sub"></span></dd>
-            </div>
-            <div class="row">
-              <dt data-i18n="gameDir">Игровая папка</dt>
-              <dd><span id="game-dir" class="value path">—</span></dd>
-            </div>
-          </dl>
-
-          <div class="grow"></div>
-
-          <div class="progress" id="progress" hidden>
-            <div class="bar"><div class="bar-fill" id="bar"></div></div>
-            <div class="progress-line">
-              <span id="stage">—</span>
-              <span class="progress-meta">
-                <span id="speed"></span>
-                <span id="percent">0%</span>
-              </span>
-            </div>
+          <div class="nav" role="tablist" data-i18n-aria="nav.label" aria-label="Разделы">
+            <button class="nav-item is-active" type="button" role="tab" data-page="home" aria-selected="true">
+              <svg class="icon"><use href="#i-home" /></svg>
+              <span data-i18n="nav.home">Главная</span>
+            </button>
+            <button class="nav-item" type="button" role="tab" data-page="news" aria-selected="false">
+              <svg class="icon"><use href="#i-news" /></svg>
+              <span data-i18n="nav.news">Новости</span>
+            </button>
+            <button class="nav-item" type="button" role="tab" data-page="versions" aria-selected="false">
+              <svg class="icon"><use href="#i-versions" /></svg>
+              <span data-i18n="nav.versions">Версии</span>
+            </button>
+            <button class="nav-item" type="button" role="tab" data-page="settings" aria-selected="false">
+              <svg class="icon"><use href="#i-settings" /></svg>
+              <span data-i18n="nav.settings">Настройки</span>
+            </button>
+            <button class="nav-item" type="button" role="tab" data-page="about" aria-selected="false">
+              <svg class="icon"><use href="#i-about" /></svg>
+              <span data-i18n="nav.about">О лаунчере</span>
+            </button>
           </div>
 
-          <footer class="actions">
-            <button id="play" class="btn primary" type="button" data-i18n="play">Играть</button>
-          </footer>
-        </section>
-
-        <aside class="column side">
-          <h2 class="panel-title" data-i18n="settings">Настройки</h2>
-
-          <label class="field">
-            <span class="label" data-i18n="username">Имя игрока</span>
-            <input id="username" class="input" type="text" maxlength="16" spellcheck="false" autocomplete="off" />
-          </label>
-
-          <label class="field">
-            <span class="label" data-i18n="memory">Память</span>
-            <select id="memory" class="input">
-              <option value="1024">1 GB</option>
-              <option value="2048">2 GB</option>
-              <option value="3072">3 GB</option>
-              <option value="4096">4 GB</option>
-              <option value="6144">6 GB</option>
-              <option value="8192">8 GB</option>
-            </select>
-          </label>
-
-          <label class="field">
-            <span class="label" data-i18n="gameDir">Игровая папка</span>
-            <div class="path-row">
-              <input id="game-dir-input" class="input" type="text" spellcheck="false" autocomplete="off" />
-              <button id="browse" class="btn ghost compact" type="button" data-i18n="browse">Обзор</button>
+          <div class="sidebar-foot">
+            <div class="profile" id="profile">
+              <span class="avatar" id="side-avatar">P</span>
+              <div class="profile-text">
+                <strong id="side-username">Player</strong>
+                <span class="profile-status">
+                  <span class="dot" id="side-status-dot"></span>
+                  <span id="side-status">Готов к запуску</span>
+                </span>
+              </div>
             </div>
-            <p class="hint" id="game-hint"></p>
-          </label>
-
-          <div class="grow"></div>
-
-          <div class="side-actions">
-            <button id="open-install" class="btn ghost" type="button" data-i18n="openInstall">Папка лаунчера</button>
-            <button id="open-game" class="btn ghost" type="button" data-i18n="openGame">Папка игры</button>
-            <button id="open-logs" class="btn ghost" type="button" data-i18n="logs">Логи</button>
+            <p class="sidebar-note" data-i18n="side.note">Minecraft 1.8.9 · Forge 11.15.1.2318</p>
           </div>
+        </nav>
 
-          <p class="footer-note" id="update-note"></p>
-        </aside>
-      </main>
+        <main class="content">
+          <!-- ------------------------------- home ------------------------------- -->
+          <section class="page is-active" id="page-home" data-page="home">
+            <header class="page-head">
+              <div class="page-head-text">
+                <p class="eyebrow" data-i18n="home.eyebrow">Лаунчер Nebula</p>
+                <h1 class="page-title">
+                  <span data-i18n="home.title">С возвращением, </span><span class="accent" id="home-hello">Player</span>
+                </h1>
+                <p class="page-sub" id="home-sub">Nebula Client 1.0.0 · канал stable</p>
+              </div>
+              <div class="page-head-actions">
+                <button class="btn ghost compact" id="home-refresh" type="button">
+                  <svg class="icon"><use href="#i-refresh" /></svg>
+                  <span data-i18n="home.refresh">Обновить</span>
+                </button>
+              </div>
+            </header>
 
-      <div class="banner" id="banner" hidden>
-        <span id="banner-text"></span>
-        <button id="banner-action" class="link-inline" type="button" hidden data-i18n="startAnyway">всё равно запустить</button>
-        <button id="banner-close" class="link-inline" type="button" data-i18n="dismiss">скрыть</button>
+            <section class="hero" id="hero">
+              <div class="hero-art">
+                <span class="hero-halo"></span>
+                <img class="logo logo-hero" src="logo.png" alt="" draggable="false" />
+              </div>
+              <div class="hero-copy">
+                <div class="hero-titles">
+                  <h2 class="hero-title">NEBULA</h2>
+                  <span class="hero-badge" id="hero-client">1.0.0</span>
+                </div>
+                <p class="hero-line" id="hero-line">Клиент не установлен</p>
+                <div class="hero-status">
+                  <span class="dot" id="hero-dot"></span>
+                  <span id="hero-status">Требуется установка</span>
+                </div>
+                <div class="tags">
+                  <span class="tag" id="hero-tag-mc">Minecraft 1.8.9</span>
+                  <span class="tag" id="hero-tag-forge">Forge 11.15.1.2318</span>
+                  <span class="tag is-muted" id="hero-tag-java">Java не найдена</span>
+                </div>
+              </div>
+              <div class="hero-launch">
+                <button class="play" id="play" type="button">
+                  <span class="play-icon"><svg class="icon"><use href="#i-play" /></svg></span>
+                  <span class="play-label" id="play-label">Играть</span>
+                </button>
+                <p class="launch-hint" id="launch-hint">Первое нажатие установит клиент и Minecraft</p>
+              </div>
+            </section>
+
+            <section class="progress-card" id="progress" hidden>
+              <div class="progress-head">
+                <span class="progress-stage">
+                  <span class="pulse"></span>
+                  <span id="stage">Java 8</span>
+                </span>
+                <span class="progress-meta">
+                  <span class="speed" id="speed"></span>
+                  <span class="percent" id="percent">0%</span>
+                </span>
+              </div>
+              <div class="bar"><div class="bar-fill" id="bar"></div></div>
+              <div class="progress-foot">
+                <span class="progress-detail" id="progress-detail">—</span>
+                <button class="link" id="cancel" type="button" data-i18n="home.cancel">Отмена</button>
+              </div>
+            </section>
+
+            <section class="banner" id="banner" hidden>
+              <span class="banner-icon"><svg class="icon"><use href="#i-alert" /></svg></span>
+              <div class="banner-body">
+                <strong id="banner-title">Не удалось запустить</strong>
+                <span id="banner-text"></span>
+              </div>
+              <button class="btn compact" id="banner-action" type="button" hidden>Запустить всё равно</button>
+              <button class="icon-btn" id="banner-close" type="button" data-i18n-title="common.dismiss" title="Скрыть">
+                <svg class="icon"><use href="#i-close" /></svg>
+              </button>
+            </section>
+
+            <div class="cards">
+              <article class="card" id="card-client">
+                <header class="card-head">
+                  <span class="card-icon"><svg class="icon"><use href="#i-package" /></svg></span>
+                  <h2 data-i18n="cards.client">Клиент</h2>
+                  <span class="pill" id="client-state">—</span>
+                </header>
+                <p class="card-value" id="client-value">—</p>
+                <p class="card-sub" id="client-sub"></p>
+                <footer class="card-foot">
+                  <button class="btn compact ghost" id="client-action" type="button" hidden>Установить клиент</button>
+                </footer>
+              </article>
+
+              <article class="card" id="card-integrity">
+                <header class="card-head">
+                  <span class="card-icon"><svg class="icon"><use href="#i-shield" /></svg></span>
+                  <h2 data-i18n="cards.integrity">Целостность</h2>
+                  <span class="pill" id="integrity-state">—</span>
+                </header>
+                <p class="card-value" id="integrity-value">—</p>
+                <p class="card-sub" id="integrity-sub"></p>
+                <footer class="card-foot">
+                  <button class="link" id="recheck" type="button" data-i18n="cards.check">Проверить файлы</button>
+                </footer>
+              </article>
+
+              <article class="card" id="card-java">
+                <header class="card-head">
+                  <span class="card-icon"><svg class="icon"><use href="#i-java" /></svg></span>
+                  <h2 data-i18n="cards.java">Java</h2>
+                  <span class="pill" id="java-state">—</span>
+                </header>
+                <p class="card-value" id="java-value">—</p>
+                <p class="card-sub" id="java-sub"></p>
+                <footer class="card-foot">
+                  <button class="link" data-go="settings" data-settings-tab-target="advanced" type="button" data-i18n="cards.javaDetails">Подробнее</button>
+                </footer>
+              </article>
+
+              <article class="card" id="card-folder">
+                <header class="card-head">
+                  <span class="card-icon"><svg class="icon"><use href="#i-folder" /></svg></span>
+                  <h2 data-i18n="cards.folder">Игровая папка</h2>
+                  <span class="pill" id="folder-state">—</span>
+                </header>
+                <p class="card-value path" id="folder-value">—</p>
+                <p class="card-sub" id="folder-sub"></p>
+                <footer class="card-foot">
+                  <button class="link" data-go="settings" data-settings-tab-target="game" type="button" data-i18n="cards.change">Изменить</button>
+                </footer>
+              </article>
+            </div>
+          </section>
+
+          <!-- ------------------------------- news ------------------------------- -->
+          <section class="page" id="page-news" data-page="news" hidden>
+            <header class="page-head">
+              <div class="page-head-text">
+                <p class="eyebrow" data-i18n="news.eyebrow">Выпуски</p>
+                <h1 class="page-title" data-i18n="news.title">Что нового</h1>
+                <p class="page-sub" data-i18n="news.sub">Заметки из подписанных релизов Nebula</p>
+              </div>
+              <div class="page-head-actions">
+                <button class="btn ghost compact" id="news-refresh" type="button">
+                  <svg class="icon"><use href="#i-refresh" /></svg>
+                  <span data-i18n="news.refresh">Проверить выпуски</span>
+                </button>
+              </div>
+            </header>
+            <div class="list" id="news-list"></div>
+            <p class="empty" id="news-empty" hidden data-i18n="news.empty">Проверьте выпуски, чтобы увидеть, что изменилось.</p>
+          </section>
+
+          <!-- ----------------------------- versions ----------------------------- -->
+          <section class="page" id="page-versions" data-page="versions" hidden>
+            <header class="page-head">
+              <div class="page-head-text">
+                <p class="eyebrow" data-i18n="versions.eyebrow">Сборка</p>
+                <h1 class="page-title" data-i18n="versions.title">Версии</h1>
+                <p class="page-sub" data-i18n="versions.sub">Что установлено сейчас и что опубликовано</p>
+              </div>
+              <div class="page-head-actions">
+                <button class="btn ghost compact" id="versions-refresh" type="button">
+                  <svg class="icon"><use href="#i-refresh" /></svg>
+                  <span data-i18n="versions.refresh">Обновить</span>
+                </button>
+              </div>
+            </header>
+            <div class="list" id="versions-list"></div>
+          </section>
+
+          <!-- ----------------------------- settings ----------------------------- -->
+          <section class="page" id="page-settings" data-page="settings" hidden>
+            <header class="page-head">
+              <div class="page-head-text">
+                <p class="eyebrow" data-i18n="settings.eyebrow">Лаунчер</p>
+                <h1 class="page-title" data-i18n="settings.title">Настройки</h1>
+                <p class="page-sub" data-i18n="settings.sub">Изменения применяются сразу и переживают перезапуск</p>
+              </div>
+            </header>
+
+            <div class="subtabs" role="tablist" data-i18n-aria="settings.title" aria-label="Настройки">
+              <button class="subtab is-active" type="button" role="tab" data-settings-tab="game" aria-selected="true" data-i18n="settings.game">Игра</button>
+              <button class="subtab" type="button" role="tab" data-settings-tab="launcher" aria-selected="false" data-i18n="settings.launcherTab">Лаунчер</button>
+              <button class="subtab" type="button" role="tab" data-settings-tab="advanced" aria-selected="false" data-i18n="settings.advanced">Дополнительно</button>
+            </div>
+
+            <div class="panel is-active" data-settings-panel="game">
+              <div class="row">
+                <div class="row-label">
+                  <strong data-i18n="settings.nickname">Имя игрока</strong>
+                  <span data-i18n="settings.nicknameHint">Оффлайн-профиль Minecraft, до 16 символов</span>
+                </div>
+                <div class="row-control">
+                  <input id="username" class="input" type="text" maxlength="16" spellcheck="false" autocomplete="off" />
+                  <p class="hint" id="username-hint"></p>
+                </div>
+              </div>
+
+              <div class="row">
+                <div class="row-label">
+                  <strong data-i18n="settings.memory">Память</strong>
+                  <span data-i18n="settings.memoryHint">Сколько памяти получает Minecraft при запуске</span>
+                </div>
+                <div class="row-control">
+                  <select id="memory" class="input">
+                    <option value="1024">1 GB</option>
+                    <option value="1536">1.5 GB</option>
+                    <option value="2048">2 GB</option>
+                    <option value="3072">3 GB</option>
+                    <option value="4096">4 GB</option>
+                    <option value="6144">6 GB</option>
+                    <option value="8192">8 GB</option>
+                  </select>
+                  <p class="hint" data-i18n="settings.memoryValue">2 GB хватает для 1.8.9 с модулями клиента</p>
+                </div>
+              </div>
+
+              <div class="row">
+                <div class="row-label">
+                  <strong data-i18n="settings.gameDir">Игровая папка</strong>
+                  <span data-i18n="settings.gameDirHint">Здесь живут моды, миры, скриншоты и настройки клиента</span>
+                </div>
+                <div class="row-control">
+                  <div class="field-row">
+                    <input id="set-game-dir" class="input" type="text" spellcheck="false" autocomplete="off" />
+                    <button class="btn ghost compact" id="settings-browse" type="button" data-i18n="settings.browse">Обзор</button>
+                  </div>
+                  <p class="hint" id="game-hint"></p>
+                  <button class="link" id="settings-open-game" type="button" data-i18n="settings.openGame">Открыть папку</button>
+                </div>
+              </div>
+
+              <div class="row">
+                <div class="row-label">
+                  <strong data-i18n="settings.minecraft">Minecraft</strong>
+                  <span data-i18n="settings.minecraftHint">Версия игры и Forge, которую готовит лаунчер</span>
+                </div>
+                <div class="row-control">
+                  <p class="row-value" id="set-mc">Minecraft 1.8.9 · Forge 11.15.1.2318</p>
+                  <button class="link" id="settings-check-client" type="button" data-i18n="settings.checkFiles">Проверить файлы клиента</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel" data-settings-panel="launcher" hidden>
+              <div class="row">
+                <div class="row-label">
+                  <strong data-i18n="settings.language">Язык</strong>
+                  <span data-i18n="settings.languageHint">Язык интерфейса лаунчера</span>
+                </div>
+                <div class="row-control">
+                  <select id="language" class="input">
+                    <option value="">Авто</option>
+                    <option value="ru">Русский</option>
+                    <option value="en">English</option>
+                  </select>
+                  <p class="hint" id="language-hint"></p>
+                </div>
+              </div>
+
+              <div class="row">
+                <div class="row-label">
+                  <strong data-i18n="settings.launcherVersion">Версия лаунчера</strong>
+                  <span data-i18n="settings.launcherVersionHint">Обновления лаунчера выходят отдельно от клиента</span>
+                </div>
+                <div class="row-control">
+                  <p class="row-value" id="set-launcher">1.0.0</p>
+                  <div class="field-row">
+                    <button class="btn ghost compact" id="settings-check-launcher" type="button" data-i18n="settings.checkLauncher">Проверить обновление</button>
+                    <button class="btn compact" id="settings-update-launcher" type="button" hidden data-i18n="settings.updateLauncher">Обновить лаунчер</button>
+                  </div>
+                  <p class="hint" id="launcher-hint"></p>
+                </div>
+              </div>
+
+              <div class="row">
+                <div class="row-label">
+                  <strong data-i18n="settings.startup">Поведение при запуске</strong>
+                  <span data-i18n="settings.startupHint">Как лаунчер и игра живут вместе</span>
+                </div>
+                <div class="row-control">
+                  <ul class="facts">
+                    <li data-i18n="settings.startupDetach">Игра продолжает работать, когда лаунчер закрыт</li>
+                    <li data-i18n="settings.startupJava">Java 8 находится или скачивается при первом нажатии «Играть»</li>
+                    <li data-i18n="settings.startupCancel">«Отмена» останавливает загрузку между этапами</li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel" data-settings-panel="advanced" hidden>
+              <div class="row">
+                <div class="row-label">
+                  <strong data-i18n="settings.java">Java 8</strong>
+                  <span data-i18n="settings.javaHint">Minecraft 1.8.9 работает только на Java 8</span>
+                </div>
+                <div class="row-control">
+                  <p class="row-value" id="set-java">Не найдена</p>
+                  <p class="row-value path" id="set-java-path"></p>
+                  <p class="hint warn" id="set-java-problem" hidden></p>
+                  <button class="link" id="settings-refresh-java" type="button" data-i18n="settings.refreshJava">Найти заново</button>
+                </div>
+              </div>
+
+              <div class="row">
+                <div class="row-label">
+                  <strong data-i18n="settings.logs">Логи</strong>
+                  <span data-i18n="settings.logsHint">Что делает лаунчер и что пишет игра</span>
+                </div>
+                <div class="row-control">
+                  <p class="row-value path" id="set-log-file">—</p>
+                  <button class="link" id="settings-open-logs" type="button" data-i18n="settings.openLogs">Открыть лог</button>
+                </div>
+              </div>
+
+              <div class="row">
+                <div class="row-label">
+                  <strong data-i18n="settings.diagnostics">Диагностика</strong>
+                  <span data-i18n="settings.diagnosticsHint">Для отчёта о проблеме</span>
+                </div>
+                <div class="row-control">
+                  <p class="row-value" id="set-platform">—</p>
+                  <p class="row-value path" id="set-install-dir">—</p>
+                  <p class="row-value" id="set-integrity">—</p>
+                  <div class="field-row">
+                    <button class="btn ghost compact" id="settings-open-install" type="button" data-i18n="settings.openInstall">Папка лаунчера</button>
+                    <button class="btn ghost compact" id="settings-recheck" type="button" data-i18n="settings.recheck">Проверить файлы</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ------------------------------- about ------------------------------ -->
+          <section class="page" id="page-about" data-page="about" hidden>
+            <header class="page-head">
+              <div class="page-head-text">
+                <p class="eyebrow" data-i18n="about.eyebrow">О лаунчере</p>
+                <h1 class="page-title" data-i18n="about.title">Nebula Launcher</h1>
+                <p class="page-sub" data-i18n="about.sub">Среднее звено между установщиком и клиентом</p>
+              </div>
+            </header>
+
+            <section class="about-hero">
+              <img class="logo logo-lg" src="logo.png" alt="" draggable="false" />
+              <div>
+                <h2 class="about-title">NEBULA</h2>
+                <p class="about-text" data-i18n="about.description">
+                  Лаунчер, который ставит и обновляет Nebula Client, готовит Minecraft 1.8.9 Forge,
+                  находит Java 8 и запускает игру с загруженным модом.
+                </p>
+              </div>
+            </section>
+
+            <div class="about-grid">
+              <section class="about-block">
+                <h3 data-i18n="about.versions">Версии</h3>
+                <dl class="kv">
+                  <div><dt data-i18n="about.launcher">Лаунчер</dt><dd id="about-version">—</dd></div>
+                  <div><dt data-i18n="about.client">Клиент</dt><dd id="about-client">—</dd></div>
+                  <div><dt data-i18n="about.minecraft">Minecraft</dt><dd id="about-mc">—</dd></div>
+                  <div><dt data-i18n="about.forge">Forge</dt><dd id="about-forge">—</dd></div>
+                  <div><dt data-i18n="about.platform">Платформа</dt><dd id="about-platform">—</dd></div>
+                </dl>
+              </section>
+
+              <section class="about-block">
+                <h3 data-i18n="about.folders">Папки</h3>
+                <dl class="kv">
+                  <div><dt data-i18n="about.installDir">Лаунчер</dt><dd class="path" id="about-install">—</dd></div>
+                  <div><dt data-i18n="about.gameDir">Игра</dt><dd class="path" id="about-game">—</dd></div>
+                  <div><dt data-i18n="about.logFile">Лог</dt><dd class="path" id="about-log">—</dd></div>
+                </dl>
+                <div class="field-row">
+                  <button class="btn ghost compact" id="about-open-install" type="button" data-i18n="about.openInstall">Открыть лаунчер</button>
+                  <button class="btn ghost compact" id="about-open-game" type="button" data-i18n="about.openGame">Открыть игру</button>
+                  <button class="btn ghost compact" id="about-open-logs" type="button" data-i18n="about.openLogs">Открыть лог</button>
+                </div>
+              </section>
+
+              <section class="about-block">
+                <h3 data-i18n="about.agreement">Соглашение</h3>
+                <p class="about-text" data-i18n="about.agreementText">
+                  Установщик ставит лаунчер, лаунчер ставит клиент, клиент работает внутри игры.
+                  Каждый из трёх репозиториев владеет своими файлами и не трогает чужие.
+                </p>
+                <p class="about-text muted" data-i18n="about.license">Apache License 2.0</p>
+              </section>
+            </div>
+          </section>
+        </main>
+      </div>
+    </div>
+
+    <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+
+    <div class="modal" id="modal" hidden>
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+        <h2 class="modal-title" id="modal-title">—</h2>
+        <p class="modal-text" id="modal-text"></p>
+        <div class="modal-actions">
+          <button class="btn ghost compact" id="modal-cancel" type="button" data-i18n="common.cancel">Отмена</button>
+          <button class="btn compact" id="modal-confirm" type="button" data-i18n="common.continue">Продолжить</button>
+        </div>
       </div>
     </div>
 
