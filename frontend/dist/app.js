@@ -1178,7 +1178,9 @@
   }
 
   async function setLanguage(value) {
-    app.langChosen = true;
+    // "Auto" is the empty code: the window follows the system's language
+    // again, which is what the launcher ships before the player chooses.
+    app.langChosen = !!value;
     try {
       const next = await call("SetLanguage", value || "");
       if (!next) return;
