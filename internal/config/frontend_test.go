@@ -181,7 +181,11 @@ func TestTheWindowUsesTheRealLogoOnly(t *testing.T) {
 		if strings.Contains(page, "logo.svg") {
 			t.Fatalf("%s still uses the violet logo.svg; the launcher ships logo.png only", name)
 		}
-		if strings.Contains(strings.ToLower(page), "bootstrap") {
+		// Bootstrap itself, not the launcher's own Bootstrap() method: a
+		// framework's stylesheet or bundle is what this refuses.
+		lowered := strings.ToLower(page)
+		if strings.Contains(lowered, "bootstrap.min") || strings.Contains(lowered, "bootstrap@") ||
+			strings.Contains(lowered, "bootstrap.bundle") {
 			t.Fatalf("%s pulls in Bootstrap; the window is hand written", name)
 		}
 	}
