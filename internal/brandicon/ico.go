@@ -311,6 +311,12 @@ func Resize(src *image.NRGBA, size int) *image.NRGBA {
 }
 
 // sameImage compares two frames pixel by pixel.
+//
+// Alpha is compared exactly; the colour is compared within three, because a
+// frame that went through PNG and back can lose one rounding step on a
+// semi-transparent edge pixel. A different picture is nowhere near three: the
+// Wails default W differs by whole channels and in its coverage, so the check
+// still refuses it.
 func sameImage(got, want *image.NRGBA) error {
 	if got == nil || want == nil {
 		return errors.New("a frame is missing")
@@ -321,12 +327,23 @@ func sameImage(got, want *image.NRGBA) error {
 	bounds := want.Bounds()
 	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
 		for x := bounds.Min.X; x < bounds.Max.X; x++ {
-			if got.NRGBAAt(x, y) != want.NRGBAAt(x, y) {
-				return fmt.Errorf("pixel (%d,%d) is %v, want %v", x, y, got.NRGBAAt(x, y), want.NRGBAAt(x, y))
+			left, right := got.NRGBAAt(x, y), want.NRGBAAt(x, y)
+			if left.A != right.A {
+				return fmt.Errorf("pixel (%d,%d) has alpha %d, want %d", x, y, left.A, right.A)
+			}
+			if !near(left.R, right.R) || !near(left.G, right.G) || !near(left.B, right.B) {
+				return fmt.Errorf("pixel (%d,%d) is %v, want %v", x, y, left, right)
 			}
 		}
 	}
 	return nil
+}
+
+func near(got, want uint8) bool {
+	if got > want {
+		return got-want <= 3
+	}
+	return want-got <= 3
 }
 
 func toNRGBA(img image.Image) *image.NRGBA {
