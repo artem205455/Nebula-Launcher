@@ -192,8 +192,10 @@ wails build -ldflags "-X github.com/nebula-client/launcher/internal/config.Launc
 │   └── verify/             SHA-256, SHA-1, Ed25519
 └── docs/
     ├── ARCHITECTURE.md     the subsystems and why they are split this way
+    ├── AUTH.md             the Microsoft sign-in, the registration and DPAPI
     ├── BUILD.md            building, testing, releasing
-    └── CONTRACT.md         the agreement with the installer and the client
+    ├── CONTRACT.md         the agreement with the installer and the client
+    └── CONTRACT-SKINS.md   the agreement for Nebula Skins: identity, API, limits
 ```
 
 ## What the launcher will not do
@@ -220,6 +222,7 @@ wails build -ldflags "-X github.com/nebula-client/launcher/internal/config.Launc
 | `LauncherManifestURL`, `ClientManifestURL` | they point at the public releases host, not at the private repositories |
 | A public releases repository | the packages must be downloadable without a GitHub account |
 | Microsoft OAuth application | registered: `Nebula-Client`, client ID `ff21113e-815a-4837-bd33-5b32978c4e19`, public client, redirect `http://localhost`, no secret. The launcher signs in with it; the separate Minecraft Services approval (docs/AUTH.md) is not in the repository |
+| Nebula Skins: host, TLS, MySQL, storage | the service is designed in `docs/CONTRACT-SKINS.md` and not built yet; its host, certificate, database and storage are the owner's |
 | Code signing certificate | otherwise SmartScreen warns |
 
 ## Tests
