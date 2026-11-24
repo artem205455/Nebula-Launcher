@@ -118,6 +118,7 @@ func Validate(executable string) (*Runtime, error) {
 	}
 	cmd := exec.Command(path, "-version")
 	cmd.Env = append(os.Environ(), "JAVA_TOOL_OPTIONS=")
+	hideWindow(cmd)
 	out, err := cmd.CombinedOutput()
 	text := string(out)
 	if err != nil && strings.TrimSpace(text) == "" {
@@ -173,11 +174,9 @@ func Discover(preferred string) (*Runtime, error) {
 			return rt, nil
 		}
 	}
-	detail := "no Java 8 runtime was found"
-	if len(notes) > 0 {
-		detail += ": " + strings.Join(notes, "; ")
-	}
-	return nil, errors.New(detail)
+	// The detail goes into the log; the player reads MissingError's own
+	// sentence, and the launcher downloads the runtime itself.
+	return nil, &MissingError{Notes: notes}
 }
 
 // InstallProgress reports how a runtime download is going.
