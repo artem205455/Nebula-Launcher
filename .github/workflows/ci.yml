@@ -96,6 +96,19 @@ jobs:
           set -euo pipefail
           test -f build/bin/Nebula.exe || { echo "::error::the launcher must be built as Nebula.exe"; exit 1; }
 
+      # The icon is not "a resource exists": the Wails default W is a valid ICO
+      # with every frame, so every frame of build/windows/icon.ico is compared
+      # with the PNG, and the executable is then searched for those exact
+      # frames — which is what the taskbar, the file list and the shortcut
+      # show. A build that kept the default mark, or an older picture, fails
+      # here instead of shipping.
+      - name: Check the icon the executable carries
+        shell: bash
+        run: |
+          set -euo pipefail
+          go run ./cmd/nebula-icon -verify -src frontend/dist/logo.png -out build/windows/icon.ico
+          go run ./cmd/nebula-icon -verify-pe build/bin/Nebula.exe -ico build/windows/icon.ico
+
       - uses: actions/upload-artifact@v4
         with:
           name: nebula-launcher

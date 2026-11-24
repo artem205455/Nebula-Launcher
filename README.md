@@ -79,6 +79,57 @@ the real `internal/client` over a real HTTP server — that the second press mak
 no request at all. A real Minecraft launch is the one thing they cannot cover;
 `docs/BUILD.md` lists the manual Windows steps.
 
+## The window
+
+One window, a sidebar and five pages. The sidebar is the navigation
+(`Home`, `News`, `Versions`, `Settings`, `About`) and the profile at the bottom;
+the pages are the launcher itself.
+
+| Page | What it shows | Where it comes from |
+| --- | --- | --- |
+| Home | the launch block: the mark, the client version, Minecraft and Forge, Java, one button, the progress with its stage, speed and time left, and the error banner with its action | `launcher:state`, `launcher:progress`, `launcher:error` |
+| Home | four cards: client, integrity, Java, game folder, each with its value, its detail and the one action it has | the same state |
+| News | the notes, version and date of the two published releases | `CheckClientUpdates`, `CheckLauncherUpdates` — the signed manifests |
+| Versions | launcher, client, Minecraft, Forge and Java with what is installed | the same state |
+| Settings | three groups: Game (name, memory, folder, Minecraft), Launcher (language, launcher updates, startup facts), Advanced (Java, logs, diagnostics) | `Set*`, `Refresh`, `OpenFolder`, `CheckIntegrity` |
+| About | the mark, the version table and the folders | the same state |
+
+Every control in that table calls a method that exists. There is no button that
+opens nothing, no table of technical messages, and no page that invents data:
+`News` is the signed manifests' own notes, and `Versions` is what the state
+already reports. `Settings → Launcher → Language` is a real preference — it is
+written into `launcher.json` next to the game folder and the player name, so the
+window opens in it next time.
+
+The window is hand-written HTML, CSS and JS with no build step and no framework.
+It loads nothing from the network: no CDN, no font, no Bootstrap. The animations
+— page entry, section switch, the launch button's four states, the progress and
+the toasts — are short CSS transitions, and `prefers-reduced-motion` turns them
+off. Below 1020px the sidebar collapses to icons, the cards fall to two columns,
+and nothing scrolls sideways.
+
+## The mark, in the executable and on the shortcuts
+
+The launcher ships the original `frontend/dist/logo.png` — not a redrawn one —
+and the Windows icon is generated from it by `cmd/nebula-icon` through
+`wails.json`'s `preBuildHooks`. The hook is not optional decoration: Wails
+itself writes `build/windows/icon.ico` only when the file is absent, and when it
+is absent it draws its own mark, which is how `Nebula.exe` kept showing the
+Wails W.
+
+```bash
+go run ./cmd/nebula-icon -src frontend/dist/logo.png -out build/windows/icon.ico   # 16…256
+go run ./cmd/nebula-icon -verify -src frontend/dist/logo.png -out build/windows/icon.ico
+go run ./cmd/nebula-icon -verify-pe build/bin/Nebula.exe -ico build/windows/icon.ico
+```
+
+`-verify` compares every frame's pixels with the PNG, so a valid icon with the
+wrong picture is refused; `-verify-pe` then proves that those exact frames
+reached the executable, which is what the taskbar, the file list and the
+shortcut draw — the installer points each shortcut at `Nebula.exe` itself, so
+fixing the executable's icon fixes the shortcuts too. The build job runs both,
+after `wails build`.
+
 ## Two manifests, two keys
 
 | Document | Component | Key id | Read by |
@@ -118,8 +169,10 @@ wails build -ldflags "-X github.com/nebula-client/launcher/internal/config.Launc
 ├── main.go                 Wails bootstrap, window, embedded frontend
 ├── app.go                  the UI boundary: bound methods, events, state machine
 ├── frontend/dist/          hand written HTML/CSS/JS, no build step
+├── cmd/nebula-icon/        the PNG → ICO tool the build runs, and its checks
 ├── internal/
 │   ├── archive/            safe zip extraction (traversal, bombs, symlinks)
+│   ├── brandicon/          the Windows icon: every frame, and the check
 │   ├── client/             the client: status, install, update, verify
 │   ├── config/             versions, URLs, file names — the contract's constants
 │   ├── download/           HTTPS download, retries, digest checks, progress

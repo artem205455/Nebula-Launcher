@@ -181,6 +181,33 @@ The update path replaces only the files the package carries. `config/`, `saves/`
 release, so they cannot be lost — not by a failed update either, because nothing
 is deleted before the new file is in place.
 
+## The window
+
+`frontend/dist` is three files with no build step: `index.html` is the shell —
+title bar, sidebar, the five pages and the overlays — `styles.css` is the design
+system, and `app.js` is the only script. Nothing is a framework, and nothing is
+fetched: the window looks right on a machine with no connection.
+
+The pages are toggled, not rebuilt. `app.js` keeps one `State` object from
+`launcher:state` and repaints from it; `launcher:progress` updates the bar, the
+stage, the speed and the time left in place, so a download that reports every
+90 ms never relayouts a page. Every control calls a bound method of `*App`, and
+`internal/config`'s `frontend_test.go` proves it statically: every `#id` the
+script looks up is in the document once, every icon it draws is in the sprite,
+every method it calls exists in `app.go`, all five pages and three settings
+groups are there, and the whole lifecycle from `Bootstrap` to `QuitApp` is
+reachable. A redesign that loses a control fails `go test ./internal/...`
+instead of the player.
+
+The mark is the original `frontend/dist/logo.png`, and the Windows icon is
+built from it by `cmd/nebula-icon` through `wails.json`'s `preBuildHooks`:
+Wails writes `build/windows/icon.ico` only when that file is missing, and
+otherwise draws its own, which is how the executable kept the default mark.
+`internal/brandicon` checks the frames by their pixels, not by their presence,
+and the build job then checks that those frames reached `Nebula.exe`. The
+installer points each shortcut at that executable, so the desktop and Start menu
+shortcuts carry the same mark without a second icon file.
+
 ## Known limits
 
 * A launch has not been verified on this machine or in CI: CI compiles the

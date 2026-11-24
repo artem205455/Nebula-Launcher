@@ -30,6 +30,32 @@ type Settings struct {
 	SkipIntegrity bool `json:"skipIntegrity,omitempty"`
 	// MemoryMB is the JVM heap size.
 	MemoryMB int `json:"memoryMB,omitempty"`
+	// Language is the interface language: one of the Language* codes below.
+	// Empty means "follow the system", which is what the window shows before
+	// the player chooses.
+	Language string `json:"language,omitempty"`
+}
+
+// The interface languages the launcher carries. They are the two the window is
+// written in; an unknown code falls back to the system's language rather than
+// to an interface with no strings.
+const (
+	LanguageSystem  = ""
+	LanguageRussian = "ru"
+	LanguageEnglish = "en"
+)
+
+// NormalizeLanguage maps anything that is not a language the launcher carries
+// to "follow the system".
+func NormalizeLanguage(lang string) string {
+	switch strings.ToLower(strings.TrimSpace(lang)) {
+	case LanguageRussian:
+		return LanguageRussian
+	case LanguageEnglish:
+		return LanguageEnglish
+	default:
+		return LanguageSystem
+	}
 }
 
 // DefaultMemoryMB is what the launcher starts with: enough for 1.8.9 with the
@@ -108,6 +134,7 @@ func ClampMemory(mb int) int {
 
 func (s *Settings) applyDefaults() {
 	s.MemoryMB = ClampMemory(s.MemoryMB)
+	s.Language = NormalizeLanguage(s.Language)
 	if strings.TrimSpace(s.Username) == "" {
 		s.Username = "Player"
 	}
