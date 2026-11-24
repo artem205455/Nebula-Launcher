@@ -71,10 +71,9 @@ func newCallbackServer(port int) (*callbackServer, string, error) {
 		_ = listener.Close()
 		return nil, "", errors.New("the loopback listener has no port")
 	}
-	// The listener binds 127.0.0.1; the redirect URI says "localhost",
-	// because Microsoft's loopback exception is registered on that name and
-	// ignores the port for a native application.
-	redirect := fmt.Sprintf("http://localhost:%d", address.Port)
+	// The listener binds 127.0.0.1 only; the redirect URI is the
+	// registration's own "localhost" form, with the port this attempt got.
+	redirect := RedirectURI(address.Port)
 	s := &callbackServer{
 		listener: listener,
 		answers:  make(chan callbackAnswer, 1),

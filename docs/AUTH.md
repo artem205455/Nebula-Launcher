@@ -37,29 +37,52 @@ nothing is launched, no UUID is invented and no profile is written.
 - an expired or reused code is `invalid_grant` and is reported as "sign in
   again", never retried silently.
 
-## Registering the application (the project owner's job)
+## The registered application
 
-The client ID is a **public identifier**, not a secret. It reaches the build
-through `-ldflags`:
+The launcher uses one application, registered by the project owner:
+
+| Field | Value |
+| --- | --- |
+| Name | `Nebula-Client` |
+| Application (client) ID | `ff21113e-815a-4837-bd33-5b32978c4e19` |
+| Directory (tenant) ID | `5907b0b9-1bec-40b3-bfdd-403f8a8e1764` |
+| Object ID | `9a994806-50ab-450d-93a4-19ed401ebfaf` |
+| Supported account types | any organizational directory **and** personal Microsoft accounts |
+| Access token version | 2 |
+| Public client flows | enabled |
+| Redirect URI | `http://localhost` (platform: Desktop / public client) |
+| Client secret | **none**, and none must be created |
+
+The client ID is a **public identifier**, not a secret: it is in
+`internal/config/config.go` and it is passed explicitly by both workflows, so a
+local build, a CI build and a release build carry the same application, and none
+of them can ship without it.
 
 ```bash
 wails build -platform windows/amd64 -ldflags "\
-  -X github.com/nebula-client/launcher/internal/config.MicrosoftClientID=<client-id>"
+  -X github.com/nebula-client/launcher/internal/config.MicrosoftClientID=ff21113e-815a-4837-bd33-5b32978c4e19"
 ```
 
-Without it the window says "this build has no Microsoft Client ID" and offers
-no sign-in: it does not fall back to a name.
+`internal/config/oauth_test.go` holds the three builds to that: the value is the
+registered one and an application ID, both workflows pass exactly it with `-X`,
+they set `MICROSOFT_CLIENT_ID` to it, neither passes a Microsoft secret, and
+the `test`/`build` jobs assert the ID is inside the produced `Nebula.exe`.
 
-1. Microsoft Entra admin center → **App registrations** → New registration.
-2. Supported account types: **Accounts in any organizational directory and
-   personal Microsoft accounts** — and the launcher asks the **consumers**
-   tenant, so a personal account is what is used.
-3. **Authentication** → Add a platform → **Mobile and desktop applications** →
-   redirect URI `http://localhost` (the port is ignored by the loopback
-   exception).
-4. **Certificates & secrets**: nothing. The launcher uses no secret.
-5. **API permissions**: `XboxLive.signin`, `offline_access` (delegated), granted
-   for the account type above.
+### Why the code matches that registration
+
+- **authority**: `https://login.microsoftonline.com/consumers/oauth2/v2.0/…`.
+  A Minecraft Java account is a personal Microsoft account, so the launcher asks
+  the consumers tenant. A work or school account is refused there by design;
+  the registration allows organizational accounts too, so the authority can be
+  widened to the tenant (or `common`) if that is ever wanted.
+- **redirect URI**: `http://localhost:<free port>`, no path
+  (`account.RedirectURI`). The registration carries `http://localhost`, whose
+  loopback exception ignores the port for a native application; a fixed port
+  would need one registration per port. The listener binds `127.0.0.1` only.
+- **PKCE S256** and a random `state` per attempt; the code is exchanged with
+  its verifier, so an intercepted code is useless.
+- **public client flows**: enabled, so `http://localhost` is accepted without a
+  secret; the launcher sends no client secret anywhere.
 
 ## Minecraft Services approval — the part that is not automatic
 
@@ -76,11 +99,9 @@ repository can grant. The launcher reports it with its own sentence
 (`account-app`, "Microsoft has not approved this application for Minecraft
 Services. This is not a wrong password.") instead of blaming the player.
 
-Until that approval exists, the chain stops at step 4. That is the state this
-build can reach without the project owner: OAuth, Xbox Live and XSTS are
-implemented and tested against stand-in servers, and the last three steps are
-tested with the answers Microsoft documents. **Nothing here claims a passing
-real sign-in**, because a real one needs the approved client ID.
+Connecting the client ID does **not** prove that approval: it can only be found
+out by a real sign-in, which has not been run from here. Until it is confirmed,
+the chain may stop at step 4, and this document cannot say otherwise.
 
 ## The session, and where it lives
 

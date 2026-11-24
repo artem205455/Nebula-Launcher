@@ -29,8 +29,14 @@ defaults in `internal/config`; a release build always passes the real ones:
 ```bash
 wails build -platform windows/amd64 -ldflags "-s -w \
   -X github.com/nebula-client/launcher/internal/config.LauncherManifestURL=https://…/launcher-manifest.json \
-  -X github.com/nebula-client/launcher/internal/config.ClientManifestURL=https://…/client-manifest.json"
+  -X github.com/nebula-client/launcher/internal/config.ClientManifestURL=https://…/client-manifest.json \
+  -X github.com/nebula-client/launcher/internal/config.MicrosoftClientID=ff21113e-815a-4837-bd33-5b32978c4e19"
 ```
+
+The Microsoft client ID is public, not a secret: a local build gets the same
+value from `internal/config/config.go`, both workflows pass it with `-X`, and the
+`test` and `build` jobs assert that the produced `Nebula.exe` contains it
+(`docs/AUTH.md`).
 
 ## Tests
 

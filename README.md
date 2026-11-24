@@ -155,11 +155,12 @@ go test ./internal/...              # unit tests, no network needed
 wails build -platform windows/amd64 # -> build/bin/Nebula.exe
 ```
 
-Both manifest URLs are baked in at build time:
+Both manifest URLs and the Microsoft application are baked in at build time:
 
 ```bash
 wails build -ldflags "-X github.com/nebula-client/launcher/internal/config.LauncherManifestURL=… \
-                      -X github.com/nebula-client/launcher/internal/config.ClientManifestURL=…"
+                      -X github.com/nebula-client/launcher/internal/config.ClientManifestURL=… \
+                      -X github.com/nebula-client/launcher/internal/config.MicrosoftClientID=ff21113e-815a-4837-bd33-5b32978c4e19"
 ```
 
 ## Layout
@@ -197,9 +198,11 @@ wails build -ldflags "-X github.com/nebula-client/launcher/internal/config.Launc
 
 ## What the launcher will not do
 
-* No Microsoft password is ever stored, and there is no token cache. It starts
-  Minecraft with an **offline profile** until a Microsoft OAuth application is
-  registered for the project.
+* No Microsoft password is ever stored, and no token leaves the process except
+  into Minecraft's own command line: the refresh token is encrypted with Windows
+  DPAPI, and the window only ever sees the name, the UUID and the face. The
+  game is launched as a real Microsoft account that owns Minecraft Java
+  Edition; there is no offline profile.
 * No random system Java: a runtime that is not Java 8 is refused, with the version
   it found in the message.
 * No file of the player's is deleted. A client update replaces `NebulaClient-*.jar`
@@ -216,7 +219,7 @@ wails build -ldflags "-X github.com/nebula-client/launcher/internal/config.Launc
 | `launcher-release-1` and `client-release-1` public keys | they exist only after `nebula-release keygen`; both keyrings ship empty, and a component without a key refuses its releases with a clear message |
 | `LauncherManifestURL`, `ClientManifestURL` | they point at the public releases host, not at the private repositories |
 | A public releases repository | the packages must be downloadable without a GitHub account |
-| Microsoft OAuth application | an Azure app registration; until then the offline profile is used |
+| Microsoft OAuth application | registered: `Nebula-Client`, client ID `ff21113e-815a-4837-bd33-5b32978c4e19`, public client, redirect `http://localhost`, no secret. The launcher signs in with it; the separate Minecraft Services approval (docs/AUTH.md) is not in the repository |
 | Code signing certificate | otherwise SmartScreen warns |
 
 ## Tests

@@ -19,6 +19,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
 	"os/exec"
 	"runtime"
@@ -40,6 +41,15 @@ const (
 	// DefaultScope asks for Xbox Live and for a refresh token.
 	DefaultScope = "XboxLive.signin offline_access"
 )
+
+// RedirectURI is the URI Microsoft answers on: the loopback, with the host
+// "localhost" because that is the name the application registration carries and
+// the loopback exception ignores the port, and with no path, so it matches the
+// registered "http://localhost" exactly. The port is the launcher's: a free one
+// for every attempt, never a fixed one.
+func RedirectURI(port int) string {
+	return fmt.Sprintf("http://localhost:%d", port)
+}
 
 // Errors the window explains. They are distinct on purpose: "the password is
 // wrong", "this account owns no Minecraft" and "Microsoft has not approved this
