@@ -141,6 +141,13 @@ vanilla skin and caches the answer for ten minutes. A batch form (`POST
 /v1/lookup/minecraft`, up to 64 UUIDs) exists because a tab list has twenty
 players and a busy server more.
 
+A single lookup and a batch have a rate each, and the two are separate (§5): a
+single lookup is 60 a minute by address, and a batch is one a minute by address
+whatever its size, which is the 64 of "batch counts as 64" spent at once. One
+budget cannot hold both — a batch of 64 never fits 60 — so a batch never eats a
+tab list's sixty lookups, and the other way round. An empty batch and a batch
+of more than 64 UUIDs are `400`, before any rate is spent on a lookup.
+
 The lookup is public: the mod needs no token and holds no secret. It answers
 only for Minecraft UUIDs that are linked, and it never returns another user's
 tokens, name history or email.
@@ -149,7 +156,8 @@ tokens, name history or email.
 
 | Endpoint | Auth |
 | --- | --- |
-| `GET /v1/users/{nebula_uuid}`, `/skin.png`, `/v1/lookup/minecraft/...` | **public**, rate-limited |
+| `GET /v1/users/{nebula_uuid}`, `/skin.png`, `/v1/lookup/minecraft/{uuid}` | **public**, rate-limited (§5) |
+| `POST /v1/lookup/minecraft` | **public**, one batch a minute by address (§5) |
 | `POST /v1/link/start`, `GET /v1/link/{state}` | **public**, rate-limited, single use by `state` |
 | `POST /v1/auth/callback`, `POST /v1/link/confirm` | the **site session** (browser cookie), never the API |
 | `GET /v1/me`, `POST /v1/me/skin`, `DELETE /v1/me/skin`, `POST /v1/logout` | **Nebula access token** |
@@ -274,7 +282,9 @@ concatenation. `link_codes` and `oauth_states` are pruned by expiry.
 | site session | 12 hours, `kind='site'`, cookie `HttpOnly; Secure; SameSite=Lax` |
 | link code | 10 minutes, single use, 32 random bytes as `state` |
 | upload | 64 KiB body, 1/min and 20/day per user |
-| public reads | 120/min per IP; lookup 60/min per IP; batch counts as 64 |
+| public reads | 120/min per IP |
+| single lookup | 60/min per IP |
+| batch lookup | 1/min per IP, at most 64 UUIDs in it |
 | auth endpoints | 20 rps per IP |
 | skin cache | `max-age=31536000, immutable`, `ETag` = sha256 |
 | profile cache | `max-age=60`, `ETag` from `updatedAt` |
@@ -316,6 +326,11 @@ Content-Type: application/json
 `code` is shown to the user and typed on the site; `state` is what the launcher
 polls. A `minecraft_uuid` that is already linked answers `409 already_linked`
 with the linked `nebulaUuid` — which is what a reinstall needs to recover.
+
+`return` is the launcher's own loopback listener and nothing else: `localhost`,
+an address in `127.0.0.0/8` or `::1`, with a port it may listen on and a plain
+path. Any other address answers `400 invalid_request` (§9.12), because a linking
+code must not be able to send a person to a machine of someone else's.
 
 ### 6.3 Linking, step 2: the site confirms
 
@@ -381,7 +396,11 @@ POST /v1/lookup/minecraft
 {"minecraftUuids":["069a79f4-…","…"]}
 200 {"results":[{"minecraftUuid":"069a79f4-…","nebulaUuid":"7c9e6679-…","skin":{…}}]}
 400 {"error":"too_many","message":"at most 64 UUIDs per request"}
+429 {"error":"rate_limited","message":"one batch per minute (a batch counts as 64 lookups)","retryAfter":60}
 ```
+The results follow the request, one entry per distinct UUID, and a UUID that is
+not linked is simply absent: a tab list with one player who has no Nebula
+profile gets the rest.
 
 ### 6.5 The caller's own account
 
@@ -486,6 +505,18 @@ with it.
    `refresh` field are redacted; a test asserts that a token never appears in
    the server's output.
 10. **Revocation and refresh** (§7) work without a restart and without a cache.
+11. **The address is the peer's.** `X-Forwarded-For` and `X-Real-IP` are read
+    only when the peer of the connection is a configured proxy
+    (`SKINS_TRUSTED_PROXIES`, by default the proxy on the same machine). The
+    chain is followed from the closest hop, and the first hop that is not a
+    proxy is the client: a forged header in front of it is not believed, and a
+    header from an address that is not a proxy is not read at all, so no caller
+    chooses the window it is counted in. A list that would trust every address
+    (`0.0.0.0/0`, `::/0`) is refused at startup.
+12. **The callback is loopback.** The `return` address of §6.2 is `localhost`,
+    an address in `127.0.0.0/8` or `::1`, with a port it may listen on and a
+    plain path; any other host, userinfo, missing or unusable port, fragment or
+    climbing path answers `400 invalid_request`.
 
 ## 10. Compatibility
 
