@@ -33,6 +33,13 @@
       integrity: "Целостность",
       java: "Java",
       gameDir: "Игровая папка",
+      stages: {
+        java: "Java 8",
+        client: "Клиент",
+        integrity: "Целостность",
+        prepare: "Minecraft 1.8.9",
+        launch: "Запуск",
+      },
       settings: "Настройки",
       username: "Имя игрока",
       memory: "Память",
@@ -83,6 +90,13 @@
       integrity: "Integrity",
       java: "Java",
       gameDir: "Game folder",
+      stages: {
+        java: "Java 8",
+        client: "Client",
+        integrity: "Integrity",
+        prepare: "Minecraft 1.8.9",
+        launch: "Launch",
+      },
       settings: "Settings",
       username: "Player name",
       memory: "Memory",
@@ -178,6 +192,7 @@
     progress: $("#progress"),
     bar: $("#bar"),
     percent: $("#percent"),
+    speed: $("#speed"),
     stage: $("#stage"),
     updateNote: $("#update-note"),
     banner: $("#banner"),
@@ -293,8 +308,12 @@
 
     const showProgress = !!view.busy || (view.running && view.percent > 0 && view.percent < 100);
     el.progress.hidden = !showProgress;
-    renderProgress({ percent: view.percent || 0 });
-    el.stage.textContent = view.detail || view.stage || (view.running ? "Minecraft" : "");
+    renderProgress({
+      percent: view.percent || 0,
+      speedBps: view.speedBps,
+      etaSeconds: view.etaSeconds,
+    });
+    el.stage.textContent = view.detail || T.stages[view.stage] || view.stage || (view.running ? "Minecraft" : "");
 
     el.body.dataset.state = view.running ? "running" : view.busy ? "busy" : "idle";
   }
@@ -307,6 +326,35 @@
     if (!state.percent) state.percent = 0;
     el.bar.style.width = state.percent + "%";
     el.percent.textContent = Math.floor(state.percent) + "%";
+    // The speed and the time left only exist while something is downloading;
+    // a step that unpacks or starts the game shows neither.
+    el.speed.textContent = formatRate(payload && payload.speedBps, payload && payload.etaSeconds);
+  }
+
+  function formatRate(bytesPerSecond, etaSeconds) {
+    const parts = [];
+    const bytes = Number(bytesPerSecond);
+    if (Number.isFinite(bytes) && bytes > 0) {
+      const units = lang === "en" ? ["B/s", "KB/s", "MB/s", "GB/s"] : ["Б/с", "КБ/с", "МБ/с", "ГБ/с"];
+      let value = bytes;
+      let unit = 0;
+      while (value >= 1024 && unit < units.length - 1) {
+        value /= 1024;
+        unit += 1;
+      }
+      const digits = unit === 0 || value >= 100 ? 0 : 1;
+      const text = value.toFixed(digits);
+      parts.push((lang === "en" ? text : text.replace(".", ",")) + " " + units[unit]);
+    }
+    const eta = Number(etaSeconds);
+    if (Number.isFinite(eta) && eta > 0) {
+      if (eta < 60) {
+        parts.push(eta + (lang === "en" ? " s" : " с"));
+      } else {
+        parts.push(Math.round(eta / 60) + (lang === "en" ? " min" : " мин"));
+      }
+    }
+    return parts.join(" · ");
   }
 
   function showBanner(text, code, actionable) {
@@ -326,6 +374,7 @@
     el.progress.hidden = true;
     state.percent = 0;
     el.bar.style.width = "0%";
+    el.speed.textContent = "";
     showBanner(explain(code, payload && payload.message), code, code === "integrity");
     if (state.view) {
       state.view.busy = false;
@@ -338,6 +387,7 @@
     el.progress.hidden = true;
     state.percent = 0;
     el.bar.style.width = "0%";
+    el.speed.textContent = "";
     showBanner(
       code === 0
         ? T.exited
@@ -472,7 +522,8 @@
       if (!payload) return;
       el.progress.hidden = false;
       renderProgress(payload);
-      if (payload.detail) el.stage.textContent = payload.detail;
+      const stage = payload.detail || T.stages[payload.stage] || payload.stage;
+      if (stage) el.stage.textContent = stage;
       if (payload.stage) el.body.dataset.stage = payload.stage;
     });
     eventsApi.EventsOn("launcher:error", showError);
@@ -579,16 +630,34 @@
   function mockLaunch() {
     clearInterval(mock.timer);
     let percent = 0;
+    // The same five steps the launcher runs, in the same order, so the design
+    // mock shows the stages the real sequence has.
+    const ladder = [
+      { until: 20, stage: "java", detail: "looking for Java 8", bytes: 60 << 20 },
+      { until: 42, stage: "client", detail: "downloading client 1.0.0", bytes: 4 << 20 },
+      { until: 48, stage: "integrity", detail: "verifying the client", bytes: 0 },
+      { until: 94, stage: "prepare", detail: "libraries", bytes: 120 << 20 },
+      { until: 100, stage: "launch", detail: "starting Minecraft", bytes: 0 },
+    ];
     mock.view.busy = true;
     emitMock("launcher:state", mock.view);
     mock.timer = setInterval(() => {
       percent = Math.min(100, percent + Math.random() * 9 + 3);
+      const rung = ladder.find((item) => percent <= item.until) || ladder[ladder.length - 1];
+      const speed = rung.bytes ? 6.4 * 1024 * 1024 : 0;
+      mock.view.percent = percent;
+      mock.view.stage = rung.stage;
+      mock.view.detail = rung.detail;
+      mock.view.speedBps = speed;
+      mock.view.etaSeconds = speed ? Math.round(((100 - percent) / 100) * 12) : 0;
       emitMock("launcher:progress", {
-        stage: percent < 20 ? "client" : percent < 60 ? "prepare" : "launch",
+        stage: rung.stage,
         percent,
-        detail: percent < 20 ? "checking the client" : percent < 60 ? "libraries" : "starting Minecraft",
-        bytesDone: Math.round((percent / 100) * 268435456),
-        bytesTotal: 268435456,
+        detail: rung.detail,
+        bytesDone: rung.bytes ? Math.round((percent / 100) * rung.bytes) : 0,
+        bytesTotal: rung.bytes,
+        speedBps: speed,
+        etaSeconds: mock.view.etaSeconds,
       });
       if (percent >= 100) {
         clearInterval(mock.timer);
@@ -596,6 +665,10 @@
         mock.view.busy = false;
         mock.view.running = true;
         mock.view.percent = 100;
+        mock.view.stage = "running";
+        mock.view.detail = "Minecraft is running";
+        mock.view.speedBps = 0;
+        mock.view.etaSeconds = 0;
         emitMock("launcher:state", mock.view);
       }
     }, 150);

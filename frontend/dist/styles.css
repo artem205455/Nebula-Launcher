@@ -359,6 +359,23 @@ body {
   max-width: 70%;
 }
 
+/* The speed and the time left sit together on the right, and neither is shown
+   when the step in flight is not downloading anything. */
+.progress-meta {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 12px;
+  white-space: nowrap;
+}
+
+#speed {
+  color: var(--accent-soft);
+}
+
+#speed:empty {
+  display: none;
+}
+
 /* ---------- actions ---------- */
 
 .actions {
