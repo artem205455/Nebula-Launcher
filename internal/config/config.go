@@ -154,12 +154,26 @@ var (
 	DevMode = false
 
 	// MicrosoftClientID is the Microsoft Entra application (client) ID the
-	// sign-in uses. It is a public identifier, never a secret, and it is what
-	// the Azure registration names; the registration must also allow the
-	// loopback redirect URI and be approved for Minecraft Services.
+	// sign-in uses. It is a public identifier, never a secret, and it is the
+	// registration named "Nebula-Client":
+	//
+	//	accounts in any organizational directory and personal accounts
+	//	redirect URI http://localhost (loopback, the port is the launcher's)
+	//	public client flows enabled, access token version 2, no client secret
+	//
+	// The workflows pass it explicitly with -X, and a local build gets the
+	// same value from here; neither may differ, and neither may ship a build
+	// without it (internal/config's oauth_test.go holds both to that).
 	//
 	//	-ldflags "-X github.com/nebula-client/launcher/internal/config.MicrosoftClientID=<id>"
-	MicrosoftClientID = ""
+	MicrosoftClientID = "ff21113e-815a-4837-bd33-5b32978c4e19"
+
+	// MicrosoftTenantID is the directory the application was registered in.
+	// The launcher does not put it in a request: it asks the consumers
+	// authority, because a Minecraft Java account is a personal Microsoft
+	// account. The value is kept here so the registration can be traced back
+	// from the binary (docs/AUTH.md).
+	MicrosoftTenantID = "5907b0b9-1bec-40b3-bfdd-403f8a8e1764"
 )
 
 // UserAgent identifies the launcher to every host it talks to.

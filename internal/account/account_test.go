@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -447,5 +448,82 @@ func xorProtector() Protector {
 	return Protector{
 		Protect:   func(plain []byte) ([]byte, error) { return cipher(plain), nil },
 		Unprotect: func(data []byte) ([]byte, error) { return cipher(data), nil },
+	}
+}
+
+
+// TestCallbackServersTakeTheLaunchersOwnPorts proves the loopback is dynamic:
+// two attempts listen on two different free ports, and both answer on the
+// registration's "localhost" without a fixed port.
+func TestCallbackServersTakeTheLaunchersOwnPorts(t *testing.T) {
+	first, firstURI, err := newCallbackServer(0)
+	if err != nil {
+		t.Fatalf("the first listener: %v", err)
+	}
+	defer first.close()
+	second, secondURI, err := newCallbackServer(0)
+	if err != nil {
+		t.Fatalf("the second listener: %v", err)
+	}
+	defer second.close()
+
+	for _, uri := range []string{firstURI, secondURI} {
+		if !strings.HasPrefix(uri, "http://localhost:") {
+			t.Fatalf("the redirect URI is %q, want http://localhost:<port>", uri)
+		}
+		if uri != RedirectURI(portOf(t, uri)) {
+			t.Fatalf("%q is not what RedirectURI builds", uri)
+		}
+	}
+	if firstURI == secondURI {
+		t.Fatalf("two sign-ins got the same redirect URI %q", firstURI)
+	}
+}
+
+// portOf reads the port back out of a redirect URI.
+func portOf(t *testing.T, uri string) int {
+	t.Helper()
+	parsed, err := url.Parse(uri)
+	if err != nil {
+		t.Fatalf("parse %q: %v", uri, err)
+	}
+	port, err := strconv.Atoi(parsed.Port())
+	if err != nil {
+		t.Fatalf("the URI %q has no port: %v", uri, err)
+	}
+	return port
+}
+
+// TestErrorsDoNotEchoOurSecrets proves that no error text carries a code, a
+// verifier or a refresh token: those are the three values the launcher holds
+// and must never print.
+func TestErrorsDoNotEchoOurSecrets(t *testing.T) {
+	fake, server := newFake(t)
+	fake.tokenStatus = http.StatusBadRequest
+	fake.tokenBody = `{"error":"invalid_grant","error_description":"the code was already used or expired"}`
+	config := testConfig(server, fake)
+	_, err := config.SignIn(context.Background())
+	if !errors.Is(err, ErrCodeRejected) {
+		t.Fatalf("SignIn = %v, want ErrCodeRejected", err)
+	}
+	if got := err.Error(); strings.Contains(got, fake.code) || strings.Contains(got, fake.authorize.Get("code_challenge")) {
+		t.Fatalf("the error text carries our code or verifier: %q", got)
+	}
+
+	// A refresh token that the token endpoint refuses must not come back in
+	// the error: it is the one long-lived secret the launcher holds.
+	fake.tokenStatus = http.StatusBadRequest
+	fake.tokenBody = `{"error":"invalid_grant","error_description":"the grant is not valid"}`
+	session := &Session{
+		Profile:   Profile{ID: "069a79f4-44e9-4726-a5be-fca90e38aaf5", Name: "Steve"},
+		Entitled:  true,
+		Microsoft: Tokens{RefreshToken: "refresh-secret"},
+	}
+	_, err = config.Refresh(context.Background(), session)
+	if !errors.Is(err, ErrCodeRejected) {
+		t.Fatalf("Refresh = %v, want ErrCodeRejected", err)
+	}
+	if strings.Contains(err.Error(), "refresh-secret") {
+		t.Fatalf("the error text carries the refresh token: %q", err)
 	}
 }

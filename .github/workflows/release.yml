@@ -86,10 +86,11 @@ jobs:
           PUBLIC_BASE_URL: https://installer.nebula.xyz.ci:39079
           LAUNCHER_MANIFEST_URL: https://installer.nebula.xyz.ci:39079/launcher/stable/launcher-manifest.json
           CLIENT_MANIFEST_URL: https://installer.nebula.xyz.ci:39079/client/stable/client-manifest.json
+          MICROSOFT_CLIENT_ID: ff21113e-815a-4837-bd33-5b32978c4e19
         run: |
           set -euo pipefail
           missing=0
-          for name in SIGNING_KEY PUBKEY SOURCE_TOKEN PUBLIC_BASE_URL LAUNCHER_MANIFEST_URL CLIENT_MANIFEST_URL; do
+          for name in SIGNING_KEY PUBKEY SOURCE_TOKEN PUBLIC_BASE_URL LAUNCHER_MANIFEST_URL CLIENT_MANIFEST_URL MICROSOFT_CLIENT_ID; do
             if [ -z "${!name:-}" ]; then
               echo "::error::${name} is not configured (docs/BUILD.md)"
               missing=1
@@ -102,17 +103,25 @@ jobs:
         env:
           LAUNCHER_MANIFEST_URL: https://installer.nebula.xyz.ci:39079/launcher/stable/launcher-manifest.json
           CLIENT_MANIFEST_URL: https://installer.nebula.xyz.ci:39079/client/stable/client-manifest.json
+          MICROSOFT_CLIENT_ID: ff21113e-815a-4837-bd33-5b32978c4e19
         run: |
           set -euo pipefail
           ldflags="-s -w"
           ldflags="$ldflags -X github.com/nebula-client/launcher/internal/config.LauncherManifestURL=${LAUNCHER_MANIFEST_URL}"
           ldflags="$ldflags -X github.com/nebula-client/launcher/internal/config.ClientManifestURL=${CLIENT_MANIFEST_URL}"
+          ldflags="$ldflags -X github.com/nebula-client/launcher/internal/config.MicrosoftClientID=${MICROSOFT_CLIENT_ID}"
           wails build -clean -platform windows/amd64 -ldflags "$ldflags"
           exe="build/bin/Nebula.exe"
           test -f "$exe"
           size=$(wc -c < "$exe")
           if [ "$size" -lt 1000000 ]; then
             echo "::error::Nebula.exe is only $size bytes"
+            exit 1
+          fi
+          # A released launcher offers the sign-in: the application ID has to
+          # be in the binary, and a build without it is not published.
+          if ! grep -qa "${MICROSOFT_CLIENT_ID}" "$exe"; then
+            echo "::error::$exe does not carry the Microsoft client ID; not publishing a launcher without a sign-in"
             exit 1
           fi
           mkdir -p payload

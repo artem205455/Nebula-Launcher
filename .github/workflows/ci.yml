@@ -60,13 +60,16 @@ jobs:
         shell: bash
         run: go mod tidy
 
-      # The two manifest URLs are baked in at build time: the launcher has to
-      # know where its own updates and the client's releases come from.
+      # The two manifest URLs and the Microsoft application (client) ID are baked
+      # in at build time: the launcher has to know where its own updates and the
+      # client's releases come from, and which application the sign-in uses. The
+      # client ID is public, never a secret.
       - name: Build the launcher
         shell: bash
         env:
           LAUNCHER_MANIFEST_URL: ${{ vars.LAUNCHER_MANIFEST_URL }}
           CLIENT_MANIFEST_URL: ${{ vars.CLIENT_MANIFEST_URL }}
+          MICROSOFT_CLIENT_ID: ff21113e-815a-4837-bd33-5b32978c4e19
         run: |
           set -euo pipefail
           ldflags="-s -w"
@@ -76,6 +79,7 @@ jobs:
           if [ -n "${CLIENT_MANIFEST_URL:-}" ]; then
             ldflags="$ldflags -X github.com/nebula-client/launcher/internal/config.ClientManifestURL=${CLIENT_MANIFEST_URL}"
           fi
+          ldflags="$ldflags -X github.com/nebula-client/launcher/internal/config.MicrosoftClientID=${MICROSOFT_CLIENT_ID}"
           wails build -clean -platform windows/amd64 -ldflags "$ldflags"
           exe="build/bin/Nebula.exe"
           test -f "$exe" || { echo "::error::$exe was not produced"; exit 1; }
@@ -83,6 +87,12 @@ jobs:
           echo "Nebula.exe is $size bytes"
           if [ "$size" -lt 1000000 ]; then
             echo "::error::Nebula.exe is only $size bytes; that is not the launcher"
+            exit 1
+          fi
+          # The application registration reaches the binary: a build without it
+          # offers no sign-in at all, and the window says so.
+          if ! grep -qa "${MICROSOFT_CLIENT_ID}" "$exe"; then
+            echo "::error::$exe does not carry the Microsoft client ID; the window would offer no sign-in"
             exit 1
           fi
           sha256sum "$exe" > "$exe.sha256"
