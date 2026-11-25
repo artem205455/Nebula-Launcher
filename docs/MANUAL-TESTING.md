@@ -87,16 +87,30 @@ them; the other account shows neither. A name never joins them.
 
 ## 6. Cosmetics in the game
 
-**Where:** Minecraft 1.8.9 Forge with Nebula Client, two clients.
+**Where:** Minecraft 1.8.9 Forge with Nebula Client, and a second account that
+is not one of ours.
 
-1. Start the game as a Nebula Account that has a skin and a cape; join a server.
-2. Look at the player from a second Nebula Client.
+The mod's own contract is in `Nebula-Client/src/main/java/com/nebula/client/
+cosmetics`, and CI proves it compiles; nothing in CI can prove what the game
+draws, because that needs a client. The checks below are that half.
 
-**Expected:** the second client shows that skin and that cape; a vanilla client
-without Nebula shows neither, and nothing breaks.
+| # | What to do | What must happen |
+| --- | --- | --- |
+| 6.1 | Link an account in the Launcher, then look at `<gamedir>/.nebula/nebula.json` | the file holds `nebulaUuid` and `apiBase`, and no token; it appears after the link and a **Disconnect** removes it |
+| 6.2 | Start the game as that account, join a server with a second Nebula Client watching | the second client draws that skin in the world **and** in the tab list; the first person's own view is unchanged |
+| 6.3 | Upload a **Slim** skin, then a **Classic** one | the arms change with the model; the body does not shift |
+| 6.4 | Upload a legacy 64×32 skin | it is drawn like a 64×64 one: the arms and the legs are at the bottom, not blank |
+| 6.5 | Choose a catalog cape | the cape is drawn; clear it and the player's own cape (if Mojang issued one) comes back, not a blank one |
+| 6.6 | Join with a second account that has no Nebula profile, next to a Nebula user | that account keeps Mojang's own skin and cape, always; the Nebula user beside it keeps its own |
+| 6.7 | Stop the Skins service, then start the game and join a server | the join is not delayed, nothing stutters, the game's own skins are drawn, and the log has one line about the service — not one per tick |
+| 6.8 | Change the skin on the site, then wait in the game | the new skin is drawn within about ten minutes without rejoining; rejoining is faster, and a restart draws the cached one first |
+| 6.9 | Leave the server, then look at the world in single player | no player keeps a Nebula skin that the service no longer has |
 
-**If the model is wrong, the game stutters or a vanilla client breaks:** send
-the client's log, the skin file and a screenshot of the model.
+**If it fails:** say which row, send `%APPDATA%\Nebula\Client\logs` and the
+game's `logs/latest.log`, and say whether the log names
+`cosmetics: … is the skin, … is the cape, … is the model`. That line is the
+mod saying which of the game's own fields it found; a session without it drew
+the game's skins and nothing else.
 
 ## 7. After a change, sign in again
 
