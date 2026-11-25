@@ -48,6 +48,7 @@ type api struct {
 	uploads int
 	deletes int
 	polls   int
+	logouts int
 	state   string
 }
 
@@ -78,8 +79,16 @@ func newAPI(t *testing.T) *api {
 			_, _ = w.Write([]byte(`{"error":"unauthorized"}`))
 			return
 		}
+		// §6.5: the profile is the answer's `user`, and the token that
+		// proved the request is its `tokens`.
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"uuid":"7c9e6679-7425-40de-944b-e07fc1f90ae7","name":"Kirill","accountType":"microsoft","skin":{"url":"https://skins.example/skin.png","sha256":"aa","model":"slim","width":64,"height":64,"updatedAt":"2026-11-24T18:00:00Z"}}`))
+		_, _ = w.Write([]byte(`{"user":{"uuid":"7c9e6679-7425-40de-944b-e07fc1f90ae7","name":"Kirill","accountType":"microsoft","skin":{"url":"https://skins.example/skin.png","sha256":"aa","model":"slim","width":64,"height":64,"updatedAt":"2026-11-24T18:00:00Z"}},"tokens":{"expiresAt":"2026-11-24T19:03:11Z"}}`))
+	})
+	mux.HandleFunc("/v1/logout", func(w http.ResponseWriter, r *http.Request) {
+		server.mu.Lock()
+		server.logouts++
+		server.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("/v1/tokens/refresh", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -268,6 +277,14 @@ func TestSignOutRemovesTheVault(t *testing.T) {
 	if err := service.SignOut(); err != nil {
 		t.Fatalf("SignOut: %v", err)
 	}
+	// §6.5: the family is revoked on the service, so the pair cannot be
+	// used anywhere after the launcher forgets it.
+	server.mu.Lock()
+	logouts := server.logouts
+	server.mu.Unlock()
+	if logouts != 1 {
+		t.Fatalf("the service saw %d logouts, want 1", logouts)
+	}
 	if _, _, ok := store.Identity(); ok {
 		t.Fatal("the identity survived the sign-out")
 	}
@@ -333,5 +350,29 @@ func TestAnAddressThatIsNotHttpsIsRefused(t *testing.T) {
 		if !New(Config{BaseURL: raw}).Available() {
 			t.Fatalf("%q must be usable", raw)
 		}
+	}
+}
+
+// TestTheAccountAnswerIsWrapped is §6.5: GET /v1/me answers the profile as its
+// `user`, so a body that carries a profile at the top level is not a profile
+// and is refused rather than rendered with no name and no skin.
+func TestTheAccountAnswerIsWrapped(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"uuid":"7c9e6679-7425-40de-944b-e07fc1f90ae7","name":"Kirill","accountType":"microsoft","skin":null}`))
+	}))
+	defer server.Close()
+
+	store, err := OpenStore(filepath.Join(t.TempDir(), "skins.dat"), testProtector())
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	if err := store.Save("7c9e6679-7425-40de-944b-e07fc1f90ae7", "Kirill",
+		Tokens{Access: "nb_at_first", Refresh: "nb_rt_first", ExpiresIn: 3600}, time.Now()); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	service := New(Config{BaseURL: server.URL, Store: store, Client: server.Client()})
+	if profile, err := service.Me(context.Background()); !errors.Is(err, ErrBadAnswer) {
+		t.Fatalf("Me = %+v, %v; want ErrBadAnswer", profile, err)
 	}
 }

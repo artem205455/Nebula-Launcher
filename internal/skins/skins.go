@@ -365,8 +365,18 @@ func (s *Service) PollLink(ctx context.Context, state string) (Poll, error) {
 }
 
 // Me is the caller's own profile on the Skins service.
+//
+// §6.5 answers `{"user":…,"tokens":{"expiresAt":…}}`, so the profile is the
+// `user` object and not the whole body: a client that read the body as a
+// profile would show a player with no name and no skin. An answer without a
+// user is not a profile, and it is refused rather than rendered blank.
 func (s *Service) Me(ctx context.Context) (Profile, error) {
-	var profile Profile
+	var answer struct {
+		User   Profile `json:"user"`
+		Tokens struct {
+			ExpiresAt string `json:"expiresAt"`
+		} `json:"tokens"`
+	}
 	err := s.withAccess(ctx, func(access string) error {
 		status, payload, err := s.do(ctx, http.MethodGet, "/v1/me", nil, access)
 		if err != nil {
@@ -375,12 +385,18 @@ func (s *Service) Me(ctx context.Context) (Profile, error) {
 		if status != http.StatusOK {
 			return s.problem(status, payload)
 		}
-		if err := json.Unmarshal(payload, &profile); err != nil {
+		if err := json.Unmarshal(payload, &answer); err != nil {
 			return ErrBadAnswer
 		}
 		return nil
 	})
-	return profile, err
+	if err != nil {
+		return Profile{}, err
+	}
+	if strings.TrimSpace(answer.User.UUID) == "" || strings.TrimSpace(answer.User.Name) == "" {
+		return Profile{}, fmt.Errorf("%w: the answer carries no user", ErrBadAnswer)
+	}
+	return answer.User, nil
 }
 
 // Upload sets one skin: the model is classic or slim, and the bytes are the
@@ -510,12 +526,32 @@ func (s *Service) SkinPNG(ctx context.Context, raw string) ([]byte, error) {
 	return payload, nil
 }
 
-// SignOut forgets the pair and the file.
+// SignOut ends the pair's family on the service and forgets its file.
+//
+// The revocation is best effort: the vault is cleared whether or not the
+// service answers, because the player asked the launcher to forget the pair,
+// and a pair left in the vault is one the next start would send. A service
+// that answers at all revokes the family, so the pair cannot be used anywhere
+// after this call.
 func (s *Service) SignOut() error {
 	if s == nil {
 		return nil
 	}
+	if s.store != nil && s.Available() {
+		if access, _, ok := s.store.Token(); ok {
+			s.revoke(access)
+		}
+	}
 	return s.store.Clear()
+}
+
+// revoke tells the service to end one pair's family (§6.5, §7). A refusal is
+// not an error here: an expired token has nothing left to revoke, and the
+// vault is cleared either way.
+func (s *Service) revoke(access string) {
+	ctx, cancel := context.WithTimeout(context.Background(), RequestTimeout)
+	defer cancel()
+	_, _, _ = s.do(ctx, http.MethodPost, "/v1/logout", nil, access)
 }
 
 // withAccess runs one call with a usable access token: a token near its end is
