@@ -410,3 +410,47 @@ func TestASkinFileIsReadFromTheServicesOwnAddress(t *testing.T) {
 		t.Fatalf("a public plain http file = %v, want ErrRejected", err)
 	}
 }
+
+// TestASkinFileMustBeThePNGOnThisService is what the address in an answer is
+// allowed to be: another host is never asked at all, a redirect is refused
+// rather than followed, and a body that is not a PNG or is larger than a skin
+// is refused before the window sees it.
+func TestASkinFileMustBeThePNGOnThisService(t *testing.T) {
+	file := encodeSkin(t, 64, 64)
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		switch r.URL.Path {
+		case "/skins/redirect.png":
+			http.Redirect(w, r, "https://evil.example/skin.png", http.StatusFound)
+		case "/skins/large.png":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(append(append([]byte{}, file...), make([]byte, MaxSkinBytes)...))
+		case "/skins/page.png":
+			_, _ = w.Write([]byte("<!doctype html>"))
+		default:
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(file)
+		}
+	}))
+	defer server.Close()
+
+	service := New(Config{BaseURL: server.URL, Client: server.Client()})
+	for _, path := range []string{"/skins/redirect.png", "/skins/large.png", "/skins/page.png"} {
+		if _, err := service.SkinPNG(context.Background(), server.URL+path); !errors.Is(err, ErrRejected) {
+			t.Fatalf("%s = %v, want ErrRejected", path, err)
+		}
+	}
+
+	before := requests
+	if _, err := service.SkinPNG(context.Background(), "https://evil.example/skin.png"); !errors.Is(err, ErrRejected) {
+		t.Fatalf("another host = %v, want ErrRejected", err)
+	}
+	if requests != before {
+		t.Fatal("another host was asked")
+	}
+
+	if _, err := service.SkinPNG(context.Background(), server.URL+"/skins/aa.png"); err != nil {
+		t.Fatalf("the service's own file: %v", err)
+	}
+}

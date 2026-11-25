@@ -71,11 +71,14 @@ func WriteClientSettings(gameDir, nebulaUUID, apiBase string) error {
 		return err
 	}
 	target := ClientSettingsPath(dir)
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+	// The folder and the file belong to this user: the mod reads the file as
+	// this user, and nobody else has a reason to. Neither carries a token —
+	// this file never has — but the game directory can be shared.
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 		return err
 	}
 	temporary := target + ".tmp"
-	if err := os.WriteFile(temporary, append(body, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(temporary, append(body, '\n'), 0o600); err != nil {
 		return err
 	}
 	if err := os.Rename(temporary, target); err != nil {

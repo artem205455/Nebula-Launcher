@@ -508,20 +508,31 @@ func (s *Service) Public(ctx context.Context, uuid string) (Profile, error) {
 }
 
 // SkinPNG downloads one skin's file from the address the API answered with.
-// The address is the service's own, so it follows the service's own rule:
-// https, or http only on this machine, which is what a local run answers with.
-// The window cannot load it itself: it is handed the bytes, never a URL to
-// fetch, so the page keeps working offline and no token is in a URL.
+//
+// The address is data, not a permission: it must be on this service's own
+// origin — the address the launcher was built with — so an answer cannot send
+// the launcher to a machine of somebody else's. A redirect is refused for the
+// same reason: the file's address is the one the service answered with, and a
+// second one could point anywhere. The body must be a PNG of at most
+// MaxSkinBytes, and a body that is neither is refused before the window sees
+// it. The window cannot load the file itself: it is handed the bytes, never a
+// URL to fetch, so the page keeps working offline and no token is in a URL.
 func (s *Service) SkinPNG(ctx context.Context, raw string) ([]byte, error) {
 	raw = strings.TrimSpace(raw)
-	if !allowedBase(raw) {
-		return nil, fmt.Errorf("%w: the skin is not an address this launcher can read", ErrRejected)
+	if !s.onThisService(raw) {
+		return nil, fmt.Errorf("%w: the skin is not an address this service answers on", ErrRejected)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrNetwork, err)
 	}
-	resp, err := s.client.Do(req)
+	// A redirect is never followed: the file's address is the one the service
+	// answered with, and the client keeps its own transport.
+	client := *s.client
+	client.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrNetwork, err)
 	}
@@ -529,11 +540,53 @@ func (s *Service) SkinPNG(ctx context.Context, raw string) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%w: the skin file answered %d", ErrRejected, resp.StatusCode)
 	}
-	payload, err := io.ReadAll(io.LimitReader(resp.Body, MaxAnswerBytes))
+	payload, err := io.ReadAll(io.LimitReader(resp.Body, int64(MaxSkinBytes)+1))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrNetwork, err)
 	}
+	if len(payload) > MaxSkinBytes {
+		return nil, fmt.Errorf("%w: the skin file is larger than %d bytes", ErrRejected, MaxSkinBytes)
+	}
+	if !isPNGFile(payload) {
+		return nil, fmt.Errorf("%w: the skin file is not a PNG", ErrRejected)
+	}
 	return payload, nil
+}
+
+// onThisService reports whether the address is on the API this launcher was
+// built for: a file's address comes from an answer, and an answer is not a
+// permission to fetch from anywhere. The transport's own rule still holds:
+// https, or http only on this machine, which is what a local run answers.
+func (s *Service) onThisService(raw string) bool {
+	if s == nil || raw == "" {
+		return false
+	}
+	base, err := url.Parse(s.base)
+	if err != nil || base.Host == "" {
+		return false
+	}
+	target, err := url.Parse(raw)
+	if err != nil || target.Host == "" {
+		return false
+	}
+	if !allowedBase(raw) {
+		return false
+	}
+	return strings.EqualFold(target.Host, base.Host)
+}
+
+// isPNGFile is the signature every PNG begins with.
+func isPNGFile(payload []byte) bool {
+	signature := []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}
+	if len(payload) < len(signature) {
+		return false
+	}
+	for index, value := range signature {
+		if payload[index] != value {
+			return false
+		}
+	}
+	return true
 }
 
 // SignOut ends the pair's family on the service and forgets its file.
