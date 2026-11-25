@@ -81,9 +81,9 @@ no request at all. A real Minecraft launch is the one thing they cannot cover;
 
 ## The window
 
-One window, a sidebar and five pages. The sidebar is the navigation
-(`Home`, `News`, `Versions`, `Settings`, `About`) and the profile at the bottom;
-the pages are the launcher itself.
+One window, a sidebar and six pages. The sidebar is the navigation
+(`Home`, `News`, `Versions`, `Skins`, `Settings`, `About`) and the profile at the
+bottom; the pages are the launcher itself.
 
 | Page | What it shows | Where it comes from |
 | --- | --- | --- |
@@ -91,6 +91,7 @@ the pages are the launcher itself.
 | Home | four cards: client, integrity, Java, game folder, each with its value, its detail and the one action it has | the same state |
 | News | the notes, version and date of the two published releases | `CheckClientUpdates`, `CheckLauncherUpdates` — the signed manifests |
 | Versions | launcher, client, Minecraft, Forge and Java with what is installed | the same state |
+| Skins | the connection to Nebula Skins with its code, the model, a real 3D preview on a canvas and the last twenty skins | `launcher:skins`, `SkinsConnect`, `SkinsRefresh`, `UploadSkin`, `DeleteSkin` |
 | Settings | three groups: Game (name, memory, folder, Minecraft), Launcher (language, launcher updates, startup facts), Advanced (Java, logs, diagnostics) | `Set*`, `Refresh`, `OpenFolder`, `CheckIntegrity` |
 | About | the mark, the version table and the folders | the same state |
 
@@ -107,6 +108,33 @@ It loads nothing from the network: no CDN, no font, no Bootstrap. The animations
 the toasts — are short CSS transitions, and `prefers-reduced-motion` turns them
 off. Below 1020px the sidebar collapses to icons, the cards fall to two columns,
 and nothing scrolls sideways.
+
+## Nebula Skins
+
+The Skins page is the launcher's own connection to the Nebula Skins service,
+which is a **second, separate session**: the Microsoft sign-in stays the one the
+game launches with, and no Microsoft token is ever sent to it.
+
+| Step | Where | What happens |
+| --- | --- | --- |
+| Connect | `SkinsConnect` | `POST /v1/link/start` with the Minecraft UUID and name the launcher's own chain proved, and its loopback `return` address; the page shows the code and that address |
+| Wait | the poll | `GET /v1/link/{state}` every two seconds, until the site confirms, the code expires or the player cancels |
+| Confirmed | `internal/skins` | the pair is kept in `skins.dat` under the same protector as `accounts.dat`, and the profile and the last skins follow |
+| Set a skin | `UploadSkin` | the window reads the PNG itself and hands its bytes over as a data URL; Go checks 64×64 or 64×32 and 64 KiB, then `POST /v1/me/skin` |
+| Delete | `DeleteSkin` | `DELETE /v1/me/skin`; the file stays in the history |
+| Refresh | `SkinsRefresh` | `GET /v1/me` and `GET /v1/me/skins` |
+
+The preview is a real box model drawn on a canvas: every face of every box is
+the texture's own rectangle, mapped with the UV layout of a 64×64 skin (head,
+hat, body, jacket, two arms, two legs and their second layers) or the legacy
+64×32 one, and turned by the pointer. A skin reaches the page as a `data:` URL
+from Go, so the page loads nothing and
+`internal/config`'s `TestTheWindowWorksOffline` still holds.
+
+No token reaches the window and the page holds none. One operation runs at a
+time, because two rotations of the same refresh token would end the session: an
+upload, a refresh and the poll are serialised, and the poll skips a tick rather
+than waiting behind the player's own button.
 
 ## The mark, in the executable and on the shortcuts
 
@@ -222,7 +250,7 @@ wails build -ldflags "-X github.com/nebula-client/launcher/internal/config.Launc
 | `LauncherManifestURL`, `ClientManifestURL` | they point at the public releases host, not at the private repositories |
 | A public releases repository | the packages must be downloadable without a GitHub account |
 | Microsoft OAuth application | registered: `Nebula-Client`, client ID `ff21113e-815a-4837-bd33-5b32978c4e19`, public client, redirect `http://localhost`, no secret. The launcher signs in with it; the separate Minecraft Services approval (docs/AUTH.md) is not in the repository |
-| Nebula Skins: host, TLS, MySQL, storage | the service is designed in `docs/CONTRACT-SKINS.md` and not built yet; its host, certificate, database and storage are the owner's |
+| Nebula Skins: host, TLS, MySQL, storage | the service is built (`skins/` in the installer repository) and this launcher is its client; its host, certificate, database and storage are the owner's, and `SkinsBaseURL` points at `skins.nebula.xyz.ci` until a build overrides it |
 | Code signing certificate | otherwise SmartScreen warns |
 
 ## Tests
@@ -239,6 +267,14 @@ substitution with paths that contain spaces, a client install over a real archiv
 (install → skip → tamper), the offline UUID, and the whole sequence in
 `internal/play` — the five steps in order, one bar, a failure and a cancel, and a
 second press with the real client installer that makes no HTTP request at all.
+
+The Skins client is tested the same way: one attempt from the code to a
+confirmed pair, the pair in the vault and not in its readable bytes, a renewal
+after a refusal, upload and delete with the history's own two answers, a
+sign-out that removes the file, an unreachable service that is not a success, an
+address that is not https, and the file the window hands over — a data URL that
+is not a PNG, a file above 64 KiB, an image that is not 64×64 or 64×32, and the
+loopback callback's own page, which carries no session.
 
 What they do not cover is a real Minecraft launch: that needs Windows and a GPU,
 so it is a manual step and `docs/BUILD.md` says what to look at.

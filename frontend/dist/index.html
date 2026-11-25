@@ -34,6 +34,8 @@
       <symbol id="i-user" viewBox="0 0 24 24"><path d="M12 12.2a3.8 3.8 0 1 0 0-7.6 3.8 3.8 0 0 0 0 7.6zM4.6 19.8a7.4 7.4 0 0 1 14.8 0" /></symbol>
       <symbol id="i-cpu" viewBox="0 0 24 24"><path d="M8.2 8.2h7.6v7.6H8.2zM5.4 5.4h13.2v13.2H5.4zM9.6 3.4v2M14.4 3.4v2M9.6 18.6v2M14.4 18.6v2M3.4 9.6h2M3.4 14.4h2M18.6 9.6h2M18.6 14.4h2" /></symbol>
       <symbol id="i-link" viewBox="0 0 24 24"><path d="M14 4.6h5.4V10M19.4 4.6l-7.2 7.2M17.6 13.6v4.6a1.2 1.2 0 0 1-1.2 1.2H5.8a1.2 1.2 0 0 1-1.2-1.2V7a1.2 1.2 0 0 1 1.2-1.2h4.6" /></symbol>
+      <symbol id="i-skins" viewBox="0 0 24 24"><path d="M9 4.6h6l4 1.8v4.2l-2.4.8v8.2H7.4v-8.2L5 10.6V6.4zM9.6 4.6c0 1.4 1.1 2.4 2.4 2.4s2.4-1 2.4-2.4" /></symbol>
+      <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16.4V5.6M7.8 9.8 12 5.6l4.2 4.2M5 19.2h14" /></symbol>
     </svg>
 
     <div class="window">
@@ -78,6 +80,10 @@
             <button class="nav-item" type="button" role="tab" data-page="versions" aria-selected="false">
               <svg class="icon"><use href="#i-versions" /></svg>
               <span data-i18n="nav.versions">Версии</span>
+            </button>
+            <button class="nav-item" type="button" role="tab" data-page="skins" aria-selected="false">
+              <svg class="icon"><use href="#i-skins" /></svg>
+              <span data-i18n="nav.skins">Скины</span>
             </button>
             <button class="nav-item" type="button" role="tab" data-page="settings" aria-selected="false">
               <svg class="icon"><use href="#i-settings" /></svg>
@@ -280,6 +286,96 @@
               </div>
             </header>
             <div class="list" id="versions-list"></div>
+          </section>
+
+          <!-- ------------------------------- skins ------------------------------ -->
+          <section class="page" id="page-skins" data-page="skins" hidden>
+            <header class="page-head">
+              <div class="page-head-text">
+                <p class="eyebrow" data-i18n="skins.eyebrow">Nebula Skins</p>
+                <h1 class="page-title" data-i18n="skins.title">Скины</h1>
+                <p class="page-sub" data-i18n="skins.sub">Свой сервис скинов: отдельная сессия, не аккаунт Microsoft</p>
+              </div>
+              <div class="page-head-actions">
+                <button class="btn ghost compact" id="skins-refresh" type="button">
+                  <svg class="icon"><use href="#i-refresh" /></svg>
+                  <span data-i18n="skins.refresh">Обновить</span>
+                </button>
+              </div>
+            </header>
+
+            <div class="skins-top">
+              <article class="card skins-connect">
+                <header class="card-head">
+                  <span class="card-icon"><svg class="icon"><use href="#i-link" /></svg></span>
+                  <h2 data-i18n="skins.connection">Подключение</h2>
+                  <span class="pill" id="skins-state">—</span>
+                </header>
+                <p class="card-value" id="skins-name">—</p>
+                <p class="card-sub path" id="skins-uuid"></p>
+                <p class="card-sub skins-hint" id="skins-hint"></p>
+                <div class="skins-code" id="skins-code-row" hidden>
+                  <span class="skins-code-label" data-i18n="skins.code">Код</span>
+                  <code class="skins-code-value" id="skins-code">—</code>
+                </div>
+                <p class="skins-address path" id="skins-address" hidden></p>
+                <footer class="card-foot">
+                  <div class="field-row">
+                    <button class="btn compact" id="skins-connect" type="button">Подключить</button>
+                    <button class="btn ghost compact" id="skins-cancel" type="button" hidden>Отменить</button>
+                    <button class="btn ghost compact" id="skins-disconnect" type="button" hidden>Отключить</button>
+                  </div>
+                </footer>
+              </article>
+
+              <article class="card skins-preview-card">
+                <header class="card-head">
+                  <span class="card-icon"><svg class="icon"><use href="#i-skins" /></svg></span>
+                  <h2 data-i18n="skins.previewTitle">Предпросмотр</h2>
+                  <span class="pill" id="skins-model-state">—</span>
+                </header>
+                <div class="skins-stage">
+                  <canvas class="skins-canvas" id="skins-canvas" width="360" height="360"></canvas>
+                </div>
+                <p class="hint" id="skins-preview-hint"></p>
+                <footer class="card-foot">
+                  <div class="segmented" id="skins-model">
+                    <button class="segment is-active" type="button" data-model="classic">Classic</button>
+                    <button class="segment" type="button" data-model="slim">Slim</button>
+                  </div>
+                </footer>
+              </article>
+            </div>
+
+            <section class="panel">
+              <div class="row">
+                <div class="row-label">
+                  <strong data-i18n="skins.texture">Текстура</strong>
+                  <span data-i18n="skins.fileHint">PNG 64×64 или 64×32, до 64 КБ</span>
+                </div>
+                <div class="row-control">
+                  <div class="field-row">
+                    <button class="btn ghost compact" id="skins-choose" type="button">
+                      <svg class="icon"><use href="#i-upload" /></svg>
+                      <span data-i18n="skins.choose">Выбрать PNG</span>
+                    </button>
+                    <button class="btn compact" id="skins-upload" type="button" disabled data-i18n="skins.upload">Установить скин</button>
+                    <button class="btn ghost compact" id="skins-delete" type="button" data-i18n="skins.remove">Удалить скин</button>
+                  </div>
+                  <p class="hint" id="skins-file-hint">Файл не выбран</p>
+                  <input id="skins-file" type="file" accept="image/png" hidden />
+                </div>
+              </div>
+            </section>
+
+            <section class="skins-history">
+              <header class="skins-history-head">
+                <h3 data-i18n="skins.history">История</h3>
+                <span data-i18n="skins.historyHint">Последние 20 скинов</span>
+              </header>
+              <div class="list" id="skins-history-list"></div>
+              <p class="empty" id="skins-history-empty" hidden data-i18n="skins.historyEmpty">Пока нет ни одного скина</p>
+            </section>
           </section>
 
           <!-- ----------------------------- settings ----------------------------- -->

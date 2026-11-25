@@ -8,6 +8,7 @@
  *   launcher:error     a run failed, with a code the UI explains
  *   launcher:exit      Minecraft exited, with its exit code
  *   launcher:update    a launcher update was applied
+ *   launcher:skins     the Nebula Skins connection, its skin and its history
  *
  * Nothing is invented here. Every control calls a bound method, and a control
  * whose feature is not in the backend is not in the window.
@@ -20,7 +21,7 @@
 
   const I18N = {
     ru: {
-      nav: { label: "Разделы", home: "Главная", news: "Новости", versions: "Версии", settings: "Настройки", about: "О лаунчере" },
+      nav: { label: "Разделы", home: "Главная", news: "Новости", versions: "Версии", skins: "Скины", settings: "Настройки", about: "О лаунчере" },
       window: { minimise: "Свернуть", maximise: "Развернуть", close: "Закрыть" },
       common: { cancel: "Отмена", continue: "Продолжить" },
       side: { note: "Minecraft 1.8.9 · Forge 11.15.1.2318", ready: "Готов к запуску", setup: "Требуется установка", running: "Игра запущена", busy: "Идёт подготовка" },
@@ -102,6 +103,54 @@
         javaHint: "Рантайм, на котором работает игра",
         none: "не установлено",
         notFound: "не найдена",
+      },
+      skins: {
+        eyebrow: "Nebula Skins",
+        title: "Скины",
+        sub: "Свой сервис скинов: отдельная сессия, не аккаунт Microsoft",
+        refresh: "Обновить",
+        connection: "Подключение",
+        stateMissing: "Сервис не настроен",
+        stateIdle: "Не подключено",
+        stateWaiting: "Ожидание подтверждения",
+        stateUploading: "Отправка скина",
+        stateRemoving: "Удаление скина",
+        stateLinked: "Подключено",
+        stateError: "Не удалось подключиться",
+        connect: "Подключить",
+        cancel: "Отменить",
+        disconnect: "Отключить",
+        missingHint: "В этой сборке нет адреса Nebula Skins",
+        idleHint: "Подключите Nebula Skins, чтобы ставить свои скины",
+        signInHint: "Сначала войдите через Microsoft: подключается ваш Minecraft-аккаунт",
+        waitingHint: "Откройте сайт Nebula Skins, введите код и подтвердите подключение",
+        linkedHint: "Скин хранится в Nebula Skins, а не в Minecraft",
+        code: "Код",
+        address: "Адрес",
+        previewTitle: "Предпросмотр",
+        previewHint: "Потяните мышью, чтобы повернуть модель",
+        previewEmpty: "Скин не установлен: показан макет модели",
+        previewFailed: "Текстуру не удалось прочитать",
+        classic: "Classic",
+        slim: "Slim",
+        model: "Модель",
+        texture: "Текстура",
+        fileHint: "PNG 64×64 или 64×32, до 64 КБ",
+        choose: "Выбрать PNG",
+        upload: "Установить скин",
+        remove: "Удалить скин",
+        removeTitle: "Удалить скин?",
+        removeText: "Текущий скин исчезнет, но останется в истории.",
+        noFile: "Файл не выбран",
+        fileNotPng: "Это не PNG",
+        fileTooLarge: "PNG больше 64 КБ",
+        fileBadSize: "Нужен PNG 64×64 или 64×32",
+        history: "История",
+        historyHint: "Последние 20 скинов",
+        historyEmpty: "Пока нет ни одного скина",
+        current: "текущий",
+        refreshed: "Данные Nebula Skins обновлены",
+        disconnected: "Nebula Skins отключён",
       },
       settings: {
         eyebrow: "Лаунчер",
@@ -209,7 +258,7 @@
       },
     },
     en: {
-      nav: { label: "Sections", home: "Home", news: "News", versions: "Versions", settings: "Settings", about: "About" },
+      nav: { label: "Sections", home: "Home", news: "News", versions: "Versions", skins: "Skins", settings: "Settings", about: "About" },
       window: { minimise: "Minimise", maximise: "Maximise", close: "Close" },
       common: { cancel: "Cancel", continue: "Continue" },
       side: { note: "Minecraft 1.8.9 · Forge 11.15.1.2318", ready: "Ready to play", setup: "Setup required", running: "Game running", busy: "Preparing" },
@@ -291,6 +340,54 @@
         javaHint: "The runtime the game runs on",
         none: "not installed",
         notFound: "not found",
+      },
+      skins: {
+        eyebrow: "Nebula Skins",
+        title: "Skins",
+        sub: "The launcher's own skin service: a separate session, not the Microsoft account",
+        refresh: "Refresh",
+        connection: "Connection",
+        stateMissing: "Service not configured",
+        stateIdle: "Not connected",
+        stateWaiting: "Waiting for the site",
+        stateUploading: "Sending the skin",
+        stateRemoving: "Removing the skin",
+        stateLinked: "Connected",
+        stateError: "The connection failed",
+        connect: "Connect",
+        cancel: "Cancel",
+        disconnect: "Disconnect",
+        missingHint: "This build has no Nebula Skins address",
+        idleHint: "Connect Nebula Skins to set your own skins",
+        signInHint: "Sign in with Microsoft first: the account that is linked is your Minecraft one",
+        waitingHint: "Open the Nebula Skins site, type the code and confirm the connection",
+        linkedHint: "The skin lives in Nebula Skins, not in Minecraft",
+        code: "Code",
+        address: "Address",
+        previewTitle: "Preview",
+        previewHint: "Drag the pointer to turn the model",
+        previewEmpty: "No skin is set: the model's layout is shown",
+        previewFailed: "The texture could not be read",
+        classic: "Classic",
+        slim: "Slim",
+        model: "Model",
+        texture: "Texture",
+        fileHint: "A PNG of 64×64 or 64×32, up to 64 KB",
+        choose: "Choose a PNG",
+        upload: "Set the skin",
+        remove: "Delete the skin",
+        removeTitle: "Delete the skin?",
+        removeText: "The current skin disappears, and it stays in the history.",
+        noFile: "No file is chosen",
+        fileNotPng: "That is not a PNG",
+        fileTooLarge: "The PNG is larger than 64 KB",
+        fileBadSize: "A PNG of 64×64 or 64×32 is needed",
+        history: "History",
+        historyHint: "The last 20 skins",
+        historyEmpty: "There is no skin yet",
+        current: "current",
+        refreshed: "Nebula Skins was refreshed",
+        disconnected: "Nebula Skins was disconnected",
       },
       settings: {
         eyebrow: "Launcher",
@@ -489,6 +586,29 @@
     versionsList: $("#versions-list"),
     versionsRefresh: $("#versions-refresh"),
 
+    skinsState: $("#skins-state"),
+    skinsName: $("#skins-name"),
+    skinsUuid: $("#skins-uuid"),
+    skinsHint: $("#skins-hint"),
+    skinsCodeRow: $("#skins-code-row"),
+    skinsCode: $("#skins-code"),
+    skinsAddress: $("#skins-address"),
+    skinsConnect: $("#skins-connect"),
+    skinsCancel: $("#skins-cancel"),
+    skinsDisconnect: $("#skins-disconnect"),
+    skinsRefresh: $("#skins-refresh"),
+    skinsCanvas: $("#skins-canvas"),
+    skinsPreviewHint: $("#skins-preview-hint"),
+    skinsModelState: $("#skins-model-state"),
+    skinsModel: $("#skins-model"),
+    skinsChoose: $("#skins-choose"),
+    skinsUpload: $("#skins-upload"),
+    skinsDelete: $("#skins-delete"),
+    skinsFile: $("#skins-file"),
+    skinsFileHint: $("#skins-file-hint"),
+    skinsHistoryList: $("#skins-history-list"),
+    skinsHistoryEmpty: $("#skins-history-empty"),
+
     sideFace: $("#side-face"),
     sideAvatar: $("#side-avatar"),
     heroFace: $("#hero-face"),
@@ -559,6 +679,11 @@
     langChosen: false,
     info: { client: null, launcher: null },
     checked: false,
+    // The model the Skins page uploads with, whether the player chose it,
+    // and the file they picked and have not sent yet.
+    skinsModel: "classic",
+    skinsModelChosen: false,
+    skinsFile: null,
   };
 
   /* --------------------------------- text --------------------------------- */
@@ -663,6 +788,7 @@
     renderHero(view, state);
     renderCards(view);
     renderAccount(view);
+    renderSkins(view);
     renderSettings(view);
     renderAbout(view);
     renderVersions();
@@ -822,6 +948,390 @@
     }
   }
 
+  /* -------------------------------- skins --------------------------------- */
+
+  const SKINS_STATUS = {
+    missing: { key: "skins.stateMissing", tone: "warn" },
+    idle: { key: "skins.stateIdle", tone: "warn" },
+    waiting: { key: "skins.stateWaiting", tone: "busy" },
+    uploading: { key: "skins.stateUploading", tone: "busy" },
+    removing: { key: "skins.stateRemoving", tone: "busy" },
+    linked: { key: "skins.stateLinked", tone: "ok" },
+    error: { key: "skins.stateError", tone: "bad" },
+  };
+
+  // renderSkins paints the launcher's own connection to Nebula Skins: who it
+  // is connected as, the code the player types on the site, the skin on
+  // screen and the last skins. Every control it offers calls a bound method,
+  // and every picture it draws came from Go as a data URL.
+  function renderSkins(view) {
+    if (!el.skinsState) return;
+    const skins = (view && view.skins) || { configured: false, linked: false, status: "missing" };
+    const status = SKINS_STATUS[skins.status] ? skins.status : skins.linked ? "linked" : "idle";
+    const config = SKINS_STATUS[status];
+    const linked = !!skins.linked;
+    const waiting = status === "waiting";
+    const busy = status === "uploading" || status === "removing";
+    const signedIn = !!(view && view.account && view.account.signedIn);
+
+    setPill(el.skinsState, t(config.key), config.tone);
+    setText(el.skinsName, linked ? skins.name || "—" : t("skins.stateIdle"));
+    setText(el.skinsUuid, linked ? skins.uuid || "" : "");
+    show(el.skinsUuid, linked && !!skins.uuid);
+
+    let hint = "skins.idleHint";
+    if (!skins.configured) hint = "skins.missingHint";
+    else if (waiting) hint = "skins.waitingHint";
+    else if (linked) hint = "skins.linkedHint";
+    else if (!signedIn) hint = "skins.signInHint";
+    setText(el.skinsHint, skins.detail || t(hint));
+
+    show(el.skinsCodeRow, waiting && !!skins.code);
+    setText(el.skinsCode, skins.code || "—");
+    show(el.skinsAddress, waiting && !!skins.url);
+    setText(el.skinsAddress, skins.url || "");
+
+    show(el.skinsConnect, !linked);
+    el.skinsConnect.disabled = !skins.configured || !signedIn || waiting || busy;
+    setText(el.skinsConnect, t("skins.connect"));
+    show(el.skinsCancel, waiting);
+    el.skinsCancel.disabled = !waiting;
+    setText(el.skinsCancel, t("skins.cancel"));
+    show(el.skinsDisconnect, linked);
+    el.skinsDisconnect.disabled = busy;
+    setText(el.skinsDisconnect, t("skins.disconnect"));
+    el.skinsRefresh.disabled = busy || !linked;
+
+    // The model the page uploads with: what the player last chose, and the
+    // service's own model until they choose.
+    if (!app.skinsModelChosen) {
+      app.skinsModel = skins.model === "slim" ? "slim" : "classic";
+    }
+    for (const node of $$("[data-model]")) {
+      node.classList.toggle("is-active", node.dataset.model === app.skinsModel);
+    }
+    setPill(el.skinsModelState, app.skinsModel === "slim" ? t("skins.slim") : t("skins.classic"), "");
+
+    const canUpload = linked && !waiting && !busy;
+    el.skinsChoose.disabled = !canUpload;
+    el.skinsUpload.disabled = !canUpload || !app.skinsFile;
+    el.skinsDelete.disabled = !canUpload || !skins.skin;
+
+    // The preview shows the skin on screen, or the file the player picked and
+    // has not sent yet.
+    SKIN.model = app.skinsModel;
+    const preview = (skins.skin && skins.skin.preview) || app.skinsFile || "";
+    setSkinTexture(preview);
+    drawSkin();
+    if (preview && SKIN.failed) setText(el.skinsPreviewHint, t("skins.previewFailed"));
+    else setText(el.skinsPreviewHint, preview ? t("skins.previewHint") : t("skins.previewEmpty"));
+
+    const history = skins.history || [];
+    el.skinsHistoryList.replaceChildren(...history.map(historyRow));
+    show(el.skinsHistoryEmpty, history.length === 0);
+  }
+
+  // historyRow is one skin of the history: its face, its model and when it
+  // was set. The face is the head of the skin's own texture, cropped by the
+  // box it is drawn in — no picture of our own is invented for it.
+  function historyRow(entry) {
+    const node = document.createElement("article");
+    node.className = "skin-row";
+    if (entry.current) node.classList.add("is-current");
+
+    const thumb = document.createElement("span");
+    thumb.className = "skin-thumb";
+    if (entry.preview) {
+      const image = document.createElement("img");
+      image.src = entry.preview;
+      image.alt = "";
+      image.draggable = false;
+      thumb.append(image);
+    } else {
+      thumb.innerHTML = icon("user");
+    }
+
+    const text = document.createElement("div");
+    text.className = "skin-text";
+    const name = document.createElement("strong");
+    const model = entry.model === "slim" ? t("skins.slim") : t("skins.classic");
+    name.textContent = model + (entry.current ? " · " + t("skins.current") : "");
+    const detail = document.createElement("span");
+    detail.textContent = [
+      entry.updatedAt ? String(entry.updatedAt).slice(0, 10) : "",
+      entry.width && entry.height ? entry.width + "×" + entry.height : "",
+      (entry.sha256 || "").slice(0, 8),
+    ].filter(Boolean).join(" · ");
+    text.append(name, detail);
+
+    const side = document.createElement("span");
+    side.className = "skin-side";
+    side.innerHTML = icon(entry.current ? "check" : "package");
+
+    node.append(thumb, text, side);
+    return node;
+  }
+
+  /* ----------------------------- skins preview ----------------------------- */
+
+  // One real box model, not a drawn figure: every face of every box is the
+  // texture's own rectangle, mapped onto the face with the UV layout of a
+  // Minecraft skin — 64×64 with a second layer, or the legacy 64×32 — and seen
+  // through an orthographic projection the pointer rotates. The texture
+  // arrives from Go as a data URL, so the page loads nothing.
+
+  const SKIN = {
+    image: null,
+    key: "",
+    failed: false,
+    model: "classic",
+    yaw: -0.62,
+    pitch: 0.16,
+    drag: null,
+  };
+
+  const SKIN_FACES = ["front", "back", "right", "left", "top", "bottom"];
+
+  const SKIN_NORMALS = {
+    front: [0, 0, 1],
+    back: [0, 0, -1],
+    right: [1, 0, 0],
+    left: [-1, 0, 0],
+    top: [0, 1, 0],
+    bottom: [0, -1, 0],
+  };
+
+  // The palette's own flat surfaces, which is what a model without a skin is
+  // drawn with: no invented character and no borrowed picture.
+  const SKIN_PLACEHOLDER = {
+    front: "#1b2735",
+    back: "#131c27",
+    right: "#182230",
+    left: "#182230",
+    top: "#232f3f",
+    bottom: "#0e151d",
+  };
+
+  // skinFaces is the six texture rectangles of one box: the top and the
+  // bottom first, then the four sides, which is how a skin's net unfolds.
+  function skinFaces(base, width, height, depth) {
+    const [u, v] = base;
+    return {
+      top: [u + depth, v, width, depth],
+      bottom: [u + depth + width, v, width, depth],
+      right: [u, v + depth, depth, height],
+      front: [u + depth, v + depth, width, height],
+      left: [u + depth + width, v + depth, depth, height],
+      back: [u + depth + width + depth, v + depth, width, height],
+    };
+  }
+
+  // skinBoxes is the model one texture describes: the head, the hat, the
+  // body, the jacket, the two arms, the two legs and their second layers.
+  // A slim skin narrows the arms by one pixel, and the legacy 64×32 layout
+  // has no second layer and reuses the right side's rectangles for the left
+  // limbs, which is what that layout always did.
+  function skinBoxes(slim, legacy) {
+    const arm = slim ? 3 : 4;
+    const boxes = [];
+
+    const add = (width, height, depth, x, y, z, base, layer) => {
+      boxes.push({
+        size: [width, height, depth],
+        at: [x, y, z],
+        faces: skinFaces(base, width, height, depth),
+      });
+      if (!layer) return;
+      // The second layer is half a pixel out on every side: that is the hat,
+      // the jacket, the sleeves and the trousers a skin draws on it.
+      boxes.push({
+        size: [width + 1, height + 1, depth + 1],
+        at: [x - 0.5, y - 0.5, z - 0.5],
+        faces: skinFaces(layer, width, height, depth),
+      });
+    };
+
+    // Feet at y = 0, the hips at 12, the shoulders at 24 and the crown at 32:
+    // one pixel of a skin is one sixteenth of the box it draws.
+    add(8, 8, 8, -4, 24, -4, [0, 0], legacy ? null : [32, 0]);
+    add(8, 12, 4, -4, 12, -2, [16, 16], legacy ? null : [16, 32]);
+    add(arm, 12, 4, -4 - arm, 12, -2, [40, 16], legacy ? null : [40, 32]);
+    add(arm, 12, 4, 4, 12, -2, legacy ? [40, 16] : [32, 48], legacy ? null : [48, 48]);
+    add(4, 12, 4, -4, 0, -2, [0, 16], legacy ? null : [0, 32]);
+    add(4, 12, 4, 0, 0, -2, legacy ? [0, 16] : [16, 48], legacy ? null : [0, 48]);
+
+    return boxes;
+  }
+
+  // skinCorners is one face's four corners in the order the texture is read:
+  // its top left, its top right, its bottom right and its bottom left, as the
+  // face is seen from outside the box.
+  function skinCorners(box, name) {
+    const [x, y, z] = box.at;
+    const [w, h, d] = box.size;
+    const x1 = x + w;
+    const y1 = y + h;
+    const z1 = z + d;
+    switch (name) {
+      case "front":
+        return [[x, y1, z1], [x1, y1, z1], [x1, y, z1], [x, y, z1]];
+      case "back":
+        return [[x1, y1, z], [x, y1, z], [x, y, z], [x1, y, z]];
+      case "right":
+        return [[x1, y1, z1], [x1, y1, z], [x1, y, z], [x1, y, z1]];
+      case "left":
+        return [[x, y1, z], [x, y1, z1], [x, y, z1], [x, y, z]];
+      case "top":
+        return [[x, y1, z], [x1, y1, z], [x1, y1, z1], [x, y1, z1]];
+      default:
+        return [[x, y, z1], [x1, y, z1], [x1, y, z], [x, y, z]];
+    }
+  }
+
+  // turn rotates one point around the model's own middle: the pointer's
+  // horizontal move turns the model, and its vertical move tips it.
+  function turn(point) {
+    const yawCos = Math.cos(SKIN.yaw);
+    const yawSin = Math.sin(SKIN.yaw);
+    const pitchCos = Math.cos(SKIN.pitch);
+    const pitchSin = Math.sin(SKIN.pitch);
+    const x = point[0] * yawCos + point[2] * yawSin;
+    const z = -point[0] * yawSin + point[2] * yawCos;
+    const y = point[1];
+    return [x, y * pitchCos - z * pitchSin, y * pitchSin + z * pitchCos];
+  }
+
+  function drawSkin() {
+    const canvas = el.skinsCanvas;
+    if (!canvas) return;
+    const size = Math.round(canvas.clientWidth || 0);
+    if (!size) return;
+    const ratio = Math.min(2, window.devicePixelRatio || 1);
+    if (canvas.width !== Math.round(size * ratio)) {
+      canvas.width = Math.round(size * ratio);
+      canvas.height = Math.round(size * ratio);
+    }
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.clearRect(0, 0, size, size);
+
+    // The one glow the launcher already uses behind the mark.
+    const glow = ctx.createRadialGradient(size / 2, size * 0.4, 0, size / 2, size * 0.4, size * 0.56);
+    glow.addColorStop(0, "rgba(22, 140, 255, 0.16)");
+    glow.addColorStop(1, "rgba(10, 14, 22, 0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, size, size);
+
+    const image = SKIN.image;
+    const legacy = !!image && (image.naturalHeight || image.height) === 32;
+    const boxes = skinBoxes(!legacy && SKIN.model === "slim", legacy);
+
+    // The model stands 32 pixels tall, and the picture gives it a little air
+    // on every side: a 40-pixel frame is what the canvas shows.
+    const scale = size / 40;
+    const middle = [0, 16, 0];
+    const faces = [];
+
+    for (const box of boxes) {
+      for (const name of SKIN_FACES) {
+        const rect = box.faces[name];
+        if (!rect) continue;
+        const normal = turn(SKIN_NORMALS[name]);
+        if (normal[2] <= 0.001) continue;
+        const corners = skinCorners(box, name).map((corner) =>
+          turn([corner[0] - middle[0], corner[1] - middle[1], corner[2] - middle[2]]));
+        const depth = (corners[0][2] + corners[1][2] + corners[2][2] + corners[3][2]) / 4;
+        faces.push({ rect, corners, depth, name });
+      }
+    }
+    faces.sort((first, second) => first.depth - second.depth);
+
+    for (const face of faces) {
+      const points = face.corners.map((corner) => [
+        size / 2 + corner[0] * scale,
+        size / 2 + 6 - corner[1] * scale,
+      ]);
+      if (!image) {
+        ctx.fillStyle = SKIN_PLACEHOLDER[face.name] || SKIN_PLACEHOLDER.front;
+        ctx.beginPath();
+        ctx.moveTo(points[0][0], points[0][1]);
+        for (let i = 1; i < points.length; i += 1) ctx.lineTo(points[i][0], points[i][1]);
+        ctx.closePath();
+        ctx.fill();
+        continue;
+      }
+      drawFace(ctx, image, face.rect, points, ratio);
+    }
+  }
+
+  // drawFace maps one texture rectangle onto one projected face. The corners
+  // of a plane under an orthographic projection are a parallelogram, so one
+  // affine transform is an exact mapping: the texture's own pixels land where
+  // the skin's UV layout says they do, and a transparent pixel of the second
+  // layer stays transparent.
+  function drawFace(ctx, image, rect, points, ratio) {
+    const [u, v, w, h] = rect;
+    if (!w || !h) return;
+    const a = (points[1][0] - points[0][0]) / w;
+    const b = (points[1][1] - points[0][1]) / w;
+    const c = (points[3][0] - points[0][0]) / h;
+    const d = (points[3][1] - points[0][1]) / h;
+    const e = points[0][0] - a * u - c * v;
+    const f = points[0][1] - b * u - d * v;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(points[0][0], points[0][1]);
+    ctx.lineTo(points[1][0], points[1][1]);
+    ctx.lineTo(points[2][0], points[2][1]);
+    ctx.lineTo(points[3][0], points[3][1]);
+    ctx.closePath();
+    ctx.clip();
+    ctx.setTransform(a * ratio, b * ratio, c * ratio, d * ratio, e * ratio, f * ratio);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(image, u, v, w, h, u, v, w, h);
+    ctx.restore();
+  }
+
+  // setSkinTexture loads the texture the page shows, and reads it again only
+  // when it changed. An image the browser refuses, or one that is not 64×64 or
+  // 64×32, is a sentence and the model's own layout — never a broken model.
+  function setSkinTexture(dataURL) {
+    const address = dataURL || "";
+    if (SKIN.key === address) return;
+    SKIN.key = address;
+    SKIN.image = null;
+    SKIN.failed = false;
+    if (!address) return;
+    const image = new Image();
+    image.onload = () => {
+      if (SKIN.key !== address) return;
+      if (!validSkin(image)) {
+        SKIN.failed = true;
+        setText(el.skinsPreviewHint, t("skins.previewFailed"));
+        drawSkin();
+        return;
+      }
+      SKIN.image = image;
+      drawSkin();
+    };
+    image.onerror = () => {
+      if (SKIN.key !== address) return;
+      SKIN.failed = true;
+      setText(el.skinsPreviewHint, t("skins.previewFailed"));
+      drawSkin();
+    };
+    image.src = address;
+  }
+
+  // validSkin is §4's shape: 64×64, or the legacy 64×32.
+  function validSkin(image) {
+    const width = image.naturalWidth || image.width;
+    const height = image.naturalHeight || image.height;
+    return width === 64 && (height === 64 || height === 32);
+  }
+
   async function signInOrCancel() {
     if (app.view && app.view.signInState === "waiting") {
       await call("CancelSignIn").catch(claimError);
@@ -864,6 +1374,146 @@
     } catch (err) {
       notify("bad", claimError(err));
     }
+  }
+
+  /* ----------------------------- skins actions ----------------------------- */
+
+  async function skinsConnect() {
+    hideBanner();
+    try {
+      const next = await call("SkinsConnect");
+      if (next) render(next);
+    } catch (err) {
+      notify("bad", claimError(err));
+    }
+  }
+
+  async function skinsCancel() {
+    try {
+      const next = await call("SkinsCancel");
+      if (next) render(next);
+    } catch (err) {
+      notify("bad", claimError(err));
+    }
+  }
+
+  async function skinsDisconnect() {
+    try {
+      const next = await call("SkinsDisconnect");
+      if (next) render(next);
+      notify("info", t("skins.disconnected"));
+    } catch (err) {
+      notify("bad", claimError(err));
+    }
+  }
+
+  async function skinsRefresh() {
+    el.skinsRefresh.disabled = true;
+    try {
+      const next = await call("SkinsRefresh");
+      if (next) render(next);
+      notify("ok", t("skins.refreshed"));
+    } catch (err) {
+      notify("bad", claimError(err));
+    } finally {
+      el.skinsRefresh.disabled = false;
+    }
+  }
+
+  function pickSkinFile() {
+    if (!el.skinsFile) return;
+    el.skinsFile.value = "";
+    el.skinsFile.click();
+  }
+
+  // readSkinFile checks the file the player picked before anything is sent: a
+  // PNG, at most 64 KiB, and 64×64 or 64×32. The same rules are checked
+  // again in Go, which is the side the service answers.
+  function readSkinFile(file) {
+    if (!file) return;
+    const refuse = (key) => {
+      app.skinsFile = null;
+      el.skinsUpload.disabled = true;
+      setText(el.skinsFileHint, t(key));
+      el.skinsFileHint.classList.add("warn");
+    };
+    if (file.type && file.type !== "image/png") {
+      refuse("skins.fileNotPng");
+      return;
+    }
+    if (file.size > 65536) {
+      refuse("skins.fileTooLarge");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => refuse("skins.fileNotPng");
+    reader.onload = () => {
+      const dataURL = String(reader.result || "");
+      const image = new Image();
+      image.onload = () => {
+        if (!validSkin(image)) {
+          refuse("skins.fileBadSize");
+          return;
+        }
+        app.skinsFile = dataURL;
+        el.skinsFileHint.classList.remove("warn");
+        setText(el.skinsFileHint, (file.name || "skin.png") + " · " + formatBytes(file.size));
+        el.skinsUpload.disabled = false;
+        // The preview shows the file before it is sent, with the model the
+        // page would upload it as.
+        SKIN.model = app.skinsModel;
+        setSkinTexture(dataURL);
+        drawSkin();
+      };
+      image.onerror = () => refuse("skins.fileNotPng");
+      image.src = dataURL;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  async function uploadSkin() {
+    if (!app.skinsFile) return;
+    el.skinsUpload.disabled = true;
+    notify("info", t("skins.stateUploading"));
+    try {
+      const next = await call("UploadSkin", app.skinsModel, app.skinsFile);
+      if (next) render(next);
+      app.skinsFile = null;
+      if (el.skinsFile) el.skinsFile.value = "";
+      setText(el.skinsFileHint, t("skins.noFile"));
+      notify("ok", t("toasts.saved"));
+    } catch (err) {
+      notify("bad", claimError(err));
+    } finally {
+      if (el.skinsUpload) el.skinsUpload.disabled = !app.skinsFile;
+    }
+  }
+
+  async function deleteSkin() {
+    const remove = await confirmDialog({
+      title: t("skins.removeTitle"),
+      text: t("skins.removeText"),
+      confirm: t("skins.remove"),
+    });
+    if (!remove) return;
+    try {
+      const next = await call("DeleteSkin");
+      if (next) render(next);
+      notify("ok", t("toasts.saved"));
+    } catch (err) {
+      notify("bad", claimError(err));
+    }
+  }
+
+  function chooseSkinModel(model) {
+    app.skinsModel = model === "slim" ? "slim" : "classic";
+    app.skinsModelChosen = true;
+    for (const node of $$("[data-model]")) {
+      node.classList.toggle("is-active", node.dataset.model === app.skinsModel);
+    }
+    setPill(el.skinsModelState, app.skinsModel === "slim" ? t("skins.slim") : t("skins.classic"), "");
+    SKIN.model = app.skinsModel;
+    drawSkin();
   }
 
   function renderSettings(view) {
@@ -1155,6 +1805,9 @@
     }
     const content = $(".content");
     if (content) content.scrollTop = 0;
+    // The preview is drawn once the page is visible: a canvas that is hidden
+    // has no width, and a model drawn into nothing is not a model.
+    if (page === "skins") drawSkin();
   }
 
   function goTab(tab) {
@@ -1474,6 +2127,48 @@
     el.language.addEventListener("change", () => setLanguage(el.language.value));
     el.setGameDir.addEventListener("change", () => applyGameDir(el.setGameDir.value));
 
+    el.skinsConnect.addEventListener("click", skinsConnect);
+    el.skinsCancel.addEventListener("click", skinsCancel);
+    el.skinsDisconnect.addEventListener("click", skinsDisconnect);
+    el.skinsRefresh.addEventListener("click", skinsRefresh);
+    el.skinsChoose.addEventListener("click", pickSkinFile);
+    el.skinsUpload.addEventListener("click", uploadSkin);
+    el.skinsDelete.addEventListener("click", deleteSkin);
+    el.skinsFile.addEventListener("change", () => readSkinFile(el.skinsFile.files && el.skinsFile.files[0]));
+    for (const node of $$("[data-model]")) {
+      node.addEventListener("click", () => chooseSkinModel(node.dataset.model));
+    }
+    if (el.skinsCanvas) {
+      const canvas = el.skinsCanvas;
+      canvas.addEventListener("pointerdown", (event) => {
+        SKIN.drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+        canvas.classList.add("is-dragging");
+        if (canvas.setPointerCapture) canvas.setPointerCapture(event.pointerId);
+      });
+      canvas.addEventListener("pointermove", (event) => {
+        const drag = SKIN.drag;
+        if (!drag || drag.id !== event.pointerId) return;
+        SKIN.yaw -= (event.clientX - drag.x) * 0.012;
+        SKIN.pitch = Math.max(-0.7, Math.min(0.7, SKIN.pitch + (event.clientY - drag.y) * 0.01));
+        drag.x = event.clientX;
+        drag.y = event.clientY;
+        drawSkin();
+      });
+      const release = (event) => {
+        if (!SKIN.drag || SKIN.drag.id !== event.pointerId) return;
+        SKIN.drag = null;
+        canvas.classList.remove("is-dragging");
+        if (canvas.hasPointerCapture && canvas.hasPointerCapture(event.pointerId)) {
+          canvas.releasePointerCapture(event.pointerId);
+        }
+      };
+      canvas.addEventListener("pointerup", release);
+      canvas.addEventListener("pointercancel", release);
+    }
+    window.addEventListener("resize", () => {
+      if (app.page === "skins") drawSkin();
+    });
+
     el.minimise.addEventListener("click", () => call("Minimise").catch(() => {}));
     el.maximise.addEventListener("click", () => call("ToggleMaximise").catch(() => {}));
     el.close.addEventListener("click", () => call("QuitApp").catch(() => {}));
@@ -1497,9 +2192,52 @@
         showBanner({ tone: "ok", title: t("toasts.updated"), text: "Nebula Launcher " + payload.version, action: "" });
       }
     });
+    // The Skins page is the one place that changes while a linking attempt
+    // waits, so the launcher's poll reaches it through this event alone.
+    eventsApi.EventsOn("launcher:skins", (skins) => {
+      if (!skins || !app.view) return;
+      app.view.skins = skins;
+      renderSkins(app.view);
+    });
   }
 
   /* ------------------------------ design mock ----------------------------- */
+
+  // The design mock's own texture: the palette's own surfaces drawn onto a
+  // 64×64 canvas, so the preview has something to draw. Only `?mock` ever
+  // calls this; the real launcher is handed its textures by Go.
+  function mockSkinTexture() {
+    const canvas = document.createElement("canvas");
+    canvas.width = 64;
+    canvas.height = 64;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return "";
+    const paint = (x, y, w, h, colour) => {
+      ctx.fillStyle = colour;
+      ctx.fillRect(x, y, w, h);
+    };
+    // The net of one skin: the head and its hat, the body and its jacket,
+    // the two arms, the two legs and their second layers.
+    paint(0, 0, 32, 16, "#131c27");
+    paint(8, 8, 8, 8, "#e2b394");
+    paint(10, 12, 2, 1, "#168cff");
+    paint(14, 12, 2, 1, "#168cff");
+    paint(16, 16, 24, 16, "#101722");
+    paint(20, 20, 8, 12, "#0d131d");
+    paint(21, 21, 6, 2, "#168cff");
+    paint(40, 16, 16, 16, "#182230");
+    paint(44, 20, 4, 12, "#0d131d");
+    paint(32, 48, 16, 16, "#182230");
+    paint(36, 52, 4, 12, "#0d131d");
+    paint(0, 16, 16, 16, "#101722");
+    paint(4, 20, 4, 12, "#0a0e16");
+    paint(16, 48, 16, 16, "#101722");
+    paint(20, 52, 4, 12, "#0a0e16");
+    paint(40, 8, 8, 1, "#35b8ff");
+    return canvas.toDataURL();
+  }
+
+  const MOCK_SKIN = mockSkinTexture();
 
   const mock = {
     view: {
@@ -1539,6 +2277,60 @@
       logFile: "C:\\Users\\you\\AppData\\Local\\Nebula\\Client\\logs\\launcher.log",
       platform: "windows/amd64",
       skipIntegrity: false,
+      clientIdConfigured: true,
+      signInState: "idle",
+      signInDetail: "",
+      account: {
+        signedIn: true,
+        name: "Player",
+        uuid: "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+        avatar: "",
+        entitled: true,
+        status: "ready",
+        detail: "Minecraft Java Edition",
+        tokenExpires: "",
+      },
+      accounts: [],
+      skins: {
+        configured: true,
+        linked: true,
+        status: "linked",
+        uuid: "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+        name: "Player",
+        model: "classic",
+        skin: {
+          preview: MOCK_SKIN,
+          sha256: "aa11bb22cc33",
+          model: "classic",
+          width: 64,
+          height: 64,
+          updatedAt: "2026-11-24T18:00:00Z",
+          current: true,
+        },
+        history: [
+          {
+            preview: MOCK_SKIN,
+            sha256: "aa11bb22cc33",
+            model: "classic",
+            width: 64,
+            height: 64,
+            updatedAt: "2026-11-24T18:00:00Z",
+            current: true,
+          },
+          {
+            preview: "",
+            sha256: "dd44ee55ff66",
+            model: "slim",
+            width: 64,
+            height: 64,
+            updatedAt: "2026-11-20T12:00:00Z",
+            current: false,
+          },
+        ],
+        code: "",
+        url: "",
+        detail: "",
+      },
     },
     timer: null,
   };
@@ -1602,6 +2394,73 @@
         );
       case "CheckLauncherUpdates":
         return Promise.resolve(mockInfo("launcher", "1.0.0", "Первый публичный выпуск лаунчера."));
+      case "SkinsConnect": {
+        const skins = mock.view.skins;
+        skins.status = "waiting";
+        skins.linked = false;
+        skins.code = "NBL-MOCK-2345";
+        skins.url = "skins.example/link?code=NBL-MOCK-2345";
+        emitMock("launcher:skins", skins);
+        emitMock("launcher:state", mock.view);
+        setTimeout(() => {
+          if (skins.status !== "waiting") return;
+          skins.status = "linked";
+          skins.linked = true;
+          skins.code = "";
+          skins.url = "";
+          emitMock("launcher:skins", skins);
+          emitMock("launcher:state", mock.view);
+        }, 3000);
+        return Promise.resolve(mock.view);
+      }
+      case "SkinsCancel":
+        mock.view.skins.status = "idle";
+        mock.view.skins.code = "";
+        mock.view.skins.url = "";
+        emitMock("launcher:skins", mock.view.skins);
+        return Promise.resolve(mock.view);
+      case "SkinsDisconnect":
+        mock.view.skins = {
+          configured: true,
+          linked: false,
+          status: "idle",
+          uuid: "",
+          name: "",
+          model: "",
+          skin: null,
+          history: [],
+          code: "",
+          url: "",
+          detail: "",
+        };
+        emitMock("launcher:skins", mock.view.skins);
+        emitMock("launcher:state", mock.view);
+        return Promise.resolve(mock.view);
+      case "SkinsRefresh":
+        emitMock("launcher:skins", mock.view.skins);
+        return Promise.resolve(mock.view);
+      case "UploadSkin": {
+        const skins = mock.view.skins;
+        skins.model = args[0] === "slim" ? "slim" : "classic";
+        skins.skin = {
+          preview: args[1],
+          sha256: "cc33dd44ee55",
+          model: skins.model,
+          width: 64,
+          height: 64,
+          updatedAt: new Date().toISOString(),
+          current: true,
+        };
+        skins.history = [skins.skin].concat(skins.history || []);
+        emitMock("launcher:skins", skins);
+        emitMock("launcher:state", mock.view);
+        return Promise.resolve(mock.view);
+      }
+      case "DeleteSkin":
+        mock.view.skins.skin = null;
+        emitMock("launcher:skins", mock.view.skins);
+        emitMock("launcher:state", mock.view);
+        return Promise.resolve(mock.view);
       case "OpenFolder":
       case "Minimise":
       case "ToggleMaximise":
