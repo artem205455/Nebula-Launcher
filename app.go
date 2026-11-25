@@ -1469,9 +1469,16 @@ func (a *App) skinPreview(ctx context.Context, service *skins.Service, skin skin
 			return cached
 		}
 	}
+	if sha == "" {
+		// A file is read with the digest the answer named, and an answer
+		// without one is not a picture this launcher can verify: no fetch,
+		// and the page shows the row without a preview.
+		a.logger.Printf("skins: a preview was skipped, because the answer named no digest")
+		return ""
+	}
 	fetchCtx, cancel := context.WithTimeout(ctx, config.SkinsPreviewTimeout)
 	defer cancel()
-	file, err := service.SkinPNG(fetchCtx, skin.URL)
+	file, err := service.SkinPNG(fetchCtx, skin.URL, sha)
 	if err != nil {
 		a.logger.Printf("skins: the file of %s could not be read: %v", sha, err)
 		return ""

@@ -18,6 +18,8 @@ package skins
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -507,18 +509,26 @@ func (s *Service) Public(ctx context.Context, uuid string) (Profile, error) {
 	return profile, nil
 }
 
-// SkinPNG downloads one skin's file from the address the API answered with.
+// SkinPNG downloads one skin's file from the address the API answered with,
+// and only when the bytes are the image that answer named.
 //
 // The address is data, not a permission: it must be on this service's own
 // origin — the address the launcher was built with — so an answer cannot send
 // the launcher to a machine of somebody else's. A redirect is refused for the
 // same reason: the file's address is the one the service answered with, and a
-// second one could point anywhere. The body must be a PNG of at most
-// MaxSkinBytes, and a body that is neither is refused before the window sees
-// it. The window cannot load the file itself: it is handed the bytes, never a
-// URL to fetch, so the page keeps working offline and no token is in a URL.
-func (s *Service) SkinPNG(ctx context.Context, raw string) ([]byte, error) {
+// second one could point anywhere, so TLS is not the only thing trusted. The
+// body must be a PNG of at most MaxSkinBytes, and its own SHA-256 must be the
+// digest the answer named: a file that is not is refused before the window
+// sees it, which is what a host, a proxy or a cache in between cannot
+// substitute. The window cannot load the file itself: it is handed the bytes,
+// never a URL to fetch, so the page keeps working offline and no token is in
+// a URL.
+func (s *Service) SkinPNG(ctx context.Context, raw, sha256 string) ([]byte, error) {
 	raw = strings.TrimSpace(raw)
+	expected := strings.ToLower(strings.TrimSpace(sha256))
+	if !validDigest(expected) {
+		return nil, fmt.Errorf("%w: a skin file is read only with the digest the answer named", ErrRejected)
+	}
 	if !s.onThisService(raw) {
 		return nil, fmt.Errorf("%w: the skin is not an address this service answers on", ErrRejected)
 	}
@@ -550,7 +560,31 @@ func (s *Service) SkinPNG(ctx context.Context, raw string) ([]byte, error) {
 	if !isPNGFile(payload) {
 		return nil, fmt.Errorf("%w: the skin file is not a PNG", ErrRejected)
 	}
+	if !matchesDigest(payload, expected) {
+		return nil, fmt.Errorf("%w: the skin file is not the image the answer named", ErrRejected)
+	}
 	return payload, nil
+}
+
+// validDigest is the digest an answer names: 64 lowercase hex characters.
+func validDigest(value string) bool {
+	if len(value) != 64 {
+		return false
+	}
+	for index := 0; index < len(value); index++ {
+		character := value[index]
+		hex := (character >= '0' && character <= '9') || (character >= 'a' && character <= 'f')
+		if !hex {
+			return false
+		}
+	}
+	return true
+}
+
+// matchesDigest is the file's own SHA-256, compared with the answer's.
+func matchesDigest(payload []byte, expected string) bool {
+	sum := sha256.Sum256(payload)
+	return hex.EncodeToString(sum[:]) == expected
 }
 
 // onThisService reports whether the address is on the API this launcher was

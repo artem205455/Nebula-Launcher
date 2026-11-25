@@ -399,15 +399,21 @@ func TestASkinFileIsReadFromTheServicesOwnAddress(t *testing.T) {
 	defer server.Close()
 
 	service := New(Config{BaseURL: server.URL, Client: server.Client()})
-	read, err := service.SkinPNG(context.Background(), server.URL+"/skins/aa.png")
+	read, err := service.SkinPNG(context.Background(), server.URL+"/skins/aa.png", digestOf(file))
 	if err != nil {
 		t.Fatalf("SkinPNG: %v", err)
 	}
 	if !bytes.Equal(read, file) {
 		t.Fatal("the file did not survive the read")
 	}
-	if _, err := service.SkinPNG(context.Background(), "http://skins.example.test/skin.png"); !errors.Is(err, ErrRejected) {
+	if _, err := service.SkinPNG(context.Background(), "http://skins.example.test/skin.png", digestOf(file)); !errors.Is(err, ErrRejected) {
 		t.Fatalf("a public plain http file = %v, want ErrRejected", err)
+	}
+	if _, err := service.SkinPNG(context.Background(), server.URL+"/skins/aa.png", strings.Repeat("0", 64)); !errors.Is(err, ErrRejected) {
+		t.Fatalf("a substituted digest = %v, want ErrRejected", err)
+	}
+	if _, err := service.SkinPNG(context.Background(), server.URL+"/skins/aa.png", ""); !errors.Is(err, ErrRejected) {
+		t.Fatalf("a file without a digest = %v, want ErrRejected", err)
 	}
 }
 
@@ -428,6 +434,9 @@ func TestASkinFileMustBeThePNGOnThisService(t *testing.T) {
 			_, _ = w.Write(append(append([]byte{}, file...), make([]byte, MaxSkinBytes)...))
 		case "/skins/page.png":
 			_, _ = w.Write([]byte("<!doctype html>"))
+		case "/skins/other.png":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(encodeSkin(t, 64, 32))
 		default:
 			w.Header().Set("Content-Type", "image/png")
 			_, _ = w.Write(file)
@@ -437,20 +446,26 @@ func TestASkinFileMustBeThePNGOnThisService(t *testing.T) {
 
 	service := New(Config{BaseURL: server.URL, Client: server.Client()})
 	for _, path := range []string{"/skins/redirect.png", "/skins/large.png", "/skins/page.png"} {
-		if _, err := service.SkinPNG(context.Background(), server.URL+path); !errors.Is(err, ErrRejected) {
+		if _, err := service.SkinPNG(context.Background(), server.URL+path, digestOf(file)); !errors.Is(err, ErrRejected) {
 			t.Fatalf("%s = %v, want ErrRejected", path, err)
 		}
 	}
 
 	before := requests
-	if _, err := service.SkinPNG(context.Background(), "https://evil.example/skin.png"); !errors.Is(err, ErrRejected) {
+	if _, err := service.SkinPNG(context.Background(), "https://evil.example/skin.png", digestOf(file)); !errors.Is(err, ErrRejected) {
 		t.Fatalf("another host = %v, want ErrRejected", err)
 	}
 	if requests != before {
 		t.Fatal("another host was asked")
 	}
 
-	if _, err := service.SkinPNG(context.Background(), server.URL+"/skins/aa.png"); err != nil {
+	if _, err := service.SkinPNG(context.Background(), server.URL+"/skins/aa.png", digestOf(file)); err != nil {
 		t.Fatalf("the service's own file: %v", err)
+	}
+
+	// A file that is the same address, a real PNG and small enough, but not
+	// the image the answer named, is a substitution and is refused.
+	if _, err := service.SkinPNG(context.Background(), server.URL+"/skins/other.png", digestOf(file)); !errors.Is(err, ErrRejected) {
+		t.Fatalf("a substituted file = %v, want ErrRejected", err)
 	}
 }
