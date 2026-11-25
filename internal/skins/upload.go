@@ -23,11 +23,11 @@ const DataURLPrefix = "data:image/png;base64,"
 // DataURL is one PNG as the window can draw it without a request of its own:
 // the bytes travel inside the URL, so the page stays offline and no address of
 // the service ever reaches it.
-func DataURL(png []byte) string {
-	if len(png) == 0 {
+func DataURL(file []byte) string {
+	if len(file) == 0 {
 		return ""
 	}
-	return DataURLPrefix + base64.StdEncoding.EncodeToString(png)
+	return DataURLPrefix + base64.StdEncoding.EncodeToString(file)
 }
 
 // DecodeDataURL reads the PNG the window handed over. It refuses a data URL
@@ -43,19 +43,19 @@ func DecodeDataURL(raw string) ([]byte, error) {
 	if encoded == "" {
 		return nil, fmt.Errorf("%w: the file is empty", ErrRejected)
 	}
-	png, err := base64.StdEncoding.DecodeString(encoded)
+	file, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
 		return nil, fmt.Errorf("%w: the file is not base64: %v", ErrRejected, err)
 	}
-	if len(png) == 0 {
+	if len(file) == 0 {
 		return nil, fmt.Errorf("%w: the file is empty", ErrRejected)
 	}
-	if len(png) > MaxSkinBytes {
+	if len(file) > MaxSkinBytes {
 		return nil, fmt.Errorf("%w: the PNG must be at most %d bytes", ErrRejected, MaxSkinBytes)
 	}
 	// DecodeConfig reads the header only, so an image whose header lies is
 	// refused before its pixels are allocated.
-	config, err := pngconfig.DecodeConfig(bytes.NewReader(png))
+	config, err := png.DecodeConfig(bytes.NewReader(file))
 	if err != nil {
 		return nil, fmt.Errorf("%w: the file cannot be decoded: %v", ErrRejected, err)
 	}
@@ -63,7 +63,7 @@ func DecodeDataURL(raw string) ([]byte, error) {
 		return nil, fmt.Errorf("%w: the image is %dx%d, and a skin is 64x64 or 64x32",
 			ErrRejected, config.Width, config.Height)
 	}
-	return png, nil
+	return file, nil
 }
 
 // validSkinSize reports whether one decoded texture is the shape a preview can
