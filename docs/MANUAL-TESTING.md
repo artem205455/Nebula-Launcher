@@ -112,6 +112,11 @@ game's `logs/latest.log`, and say whether the log names
 mod saying which of the game's own fields it found; a session without it drew
 the game's skins and nothing else.
 
+The mod's own table — a single player world, a server, the local player, two
+models, a legacy 64×32 skin, a cape and its clearing, a changed skin, an
+unreachable service, and a rejoin — is `Nebula-Client`'s
+`docs/MANUAL-TESTING.md`. It is the one that needs a real client.
+
 ## 7. After a change, sign in again
 
 1. Change the skin or the cape on the site or in the panel.
