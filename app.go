@@ -95,6 +95,42 @@ type State struct {
 	ClientIDConfigured bool           `json:"clientIdConfigured"`
 	SignInState        string         `json:"signInState"`
 	SignInDetail       string         `json:"signInDetail"`
+
+	// Nebula Skins: the launcher's own connection to the Skins service, the
+	// skin the player shows, and the last skins of the history. It carries no
+	// token: the pair lives in its own protected vault.
+	Skins SkinsState `json:"skins"`
+}
+
+// SkinsState is what the window shows about Nebula Skins.
+type SkinsState struct {
+	Configured bool   `json:"configured"`
+	Linked     bool   `json:"linked"`
+	UUID       string `json:"uuid"`
+	Name       string `json:"name"`
+	Model      string `json:"model"`
+	// Skin is the current skin, with its preview as a data URL.
+	Skin *SkinsSkin `json:"skin"`
+	// History is the last skins, newest first, without previews: a list of
+	// twenty images would be a megabyte in one event.
+	History []SkinsSkin `json:"history"`
+	// Status is idle, waiting, linked or error.
+	Status string `json:"status"`
+	Detail string `json:"detail"`
+	// Code and URL are the linking attempt the player finishes on the site.
+	Code string `json:"code"`
+	URL  string `json:"url"`
+}
+
+// SkinsSkin is one skin in the window.
+type SkinsSkin struct {
+	Preview   string `json:"preview"`
+	SHA256    string `json:"sha256"`
+	Model     string `json:"model"`
+	Width     int    `json:"width"`
+	Height    int    `json:"height"`
+	UpdatedAt string `json:"updatedAt"`
+	Current   bool   `json:"current"`
 }
 
 // AccountInfo is what the window shows about the signed-in account. It carries
