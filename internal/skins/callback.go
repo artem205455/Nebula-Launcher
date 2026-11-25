@@ -11,6 +11,7 @@ package skins
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
