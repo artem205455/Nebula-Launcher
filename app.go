@@ -1020,7 +1020,13 @@ func (a *App) SkinsDisconnect() (State, error) {
 	if service == nil {
 		return a.snapshot(), nil
 	}
-	if err := service.SignOut(); err != nil {
+	// The vault's calls are serialised with the poll's own: a poll that is
+	// still in flight finishes first, so a pair it just saved cannot be
+	// written back after the file is removed.
+	a.skinsMu.Lock()
+	err := service.SignOut()
+	a.skinsMu.Unlock()
+	if err != nil {
 		a.skinsFailure(err)
 		return a.snapshot(), err
 	}
