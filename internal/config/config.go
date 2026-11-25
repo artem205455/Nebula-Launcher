@@ -170,6 +170,14 @@ var (
 	//	-ldflags "-X github.com/nebula-client/launcher/internal/config.SkinsBaseURL=https://..."
 	SkinsBaseURL = "https://installer.nebula.xyz.ci/api/skins"
 
+	// NebulaPanelURL is the Nebula Account panel this build would use for the
+	// second sign-in. It is empty in every build today: the panel's adapter
+	// does not exist yet, so the window reports not_configured instead of a
+	// session it does not have.
+	//
+	//	-ldflags "-X github.com/nebula-client/launcher/internal/config.NebulaPanelURL=https://..."
+	NebulaPanelURL = ""
+
 	// DevMode relaxes production guards. It is only ever true in builds that
 	// pass -X ...config.DevMode=true, never in a release build.
 	DevMode = false
@@ -196,6 +204,13 @@ var (
 	// from the binary (docs/AUTH.md).
 	MicrosoftTenantID = "5907b0b9-1bec-40b3-bfdd-403f8a8e1764"
 )
+
+// NebulaPanelConfigured reports whether this build names a Nebula Account
+// panel at all. A build that names none cannot offer the second sign-in, and the
+// window says so rather than showing an account it does not have.
+func NebulaPanelConfigured() bool {
+	return strings.TrimSpace(NebulaPanelURL) != ""
+}
 
 // UserAgent identifies the launcher to every host it talks to.
 func UserAgent() string {

@@ -102,6 +102,11 @@ type State struct {
 	// skin the player shows, and the last skins of the history. It carries no
 	// token: the pair lives in its own protected vault.
 	Skins SkinsState `json:"skins"`
+
+	// NebulaAccount is the state of the second sign-in, the one a Nebula
+	// Account uses. No build has a provider for it yet, so it says
+	// not_configured instead of a session it does not have.
+	NebulaAccount NebulaAccountState `json:"nebulaAccount"`
 }
 
 // SkinsState is what the window shows about Nebula Skins.
@@ -133,6 +138,18 @@ type SkinsSkin struct {
 	Height    int    `json:"height"`
 	UpdatedAt string `json:"updatedAt"`
 	Current   bool   `json:"current"`
+}
+
+// NebulaAccountState is what the window shows about the second sign-in: the one
+// a Nebula Account uses, with no Minecraft licence and its own cosmetics.
+//
+// It is not configured in any build today. The panel's adapter
+// (docs/NEBULA-ACCOUNT-INTEGRATION.md) does not exist, and the window says so
+// rather than showing a session, a token or an account it does not have.
+type NebulaAccountState struct {
+	Configured bool   `json:"configured"`
+	Status     string `json:"status"`
+	Detail     string `json:"detail"`
 }
 
 // AccountInfo is what the window shows about the signed-in account. It carries
@@ -247,6 +264,7 @@ func NewApp() *App {
 			ClientStatus:     "missing",
 			ClientIDConfigured: strings.TrimSpace(config.MicrosoftClientID) != "",
 			SignInState:      "idle",
+			NebulaAccount:    nebulaAccountState(),
 		},
 	}
 }
@@ -1487,6 +1505,31 @@ func (a *App) skinsIdentity() (string, string, bool) {
 		return "", "", false
 	}
 	return service.Identity()
+}
+
+// NebulaAccount is the state of the second sign-in.
+//
+// A build with no panel address, and a build with one and no adapter, answer
+// not_configured: nothing here invents a session, a token or an account, and
+// the Microsoft sign-in is untouched.
+func (a *App) NebulaAccount() (NebulaAccountState, error) {
+	return nebulaAccountState(), nil
+}
+
+// nebulaAccountState is what the window shows: the address a build carries, and
+// whether this build can use it at all.
+func nebulaAccountState() NebulaAccountState {
+	if !config.NebulaPanelConfigured() {
+		return NebulaAccountState{
+			Status: "not_configured",
+			Detail: "this build has no Nebula Account panel address",
+		}
+	}
+	return NebulaAccountState{
+		Configured: true,
+		Status:     "not_configured",
+		Detail:     "this build has no Nebula Account provider yet",
+	}
 }
 
 // ---------- internals ----------

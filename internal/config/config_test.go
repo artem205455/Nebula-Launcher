@@ -207,3 +207,21 @@ func TestTheSkinsAddressIsAPrefixOnTheDistributionHost(t *testing.T) {
 			"the API is a path on that address, not a host of its own", skins.Host, manifest.Host)
 	}
 }
+
+
+// TestTheNebulaPanelIsNotConfiguredWithoutABuildValue is the honest state of
+// the second sign-in: a build that names no panel cannot offer it, and says
+// not_configured rather than a session it does not have.
+func TestTheNebulaPanelIsNotConfiguredWithoutABuildValue(t *testing.T) {
+	saved := NebulaPanelURL
+	defer func() { NebulaPanelURL = saved }()
+
+	NebulaPanelURL = ""
+	if NebulaPanelConfigured() {
+		t.Fatal("an empty panel address is not a configuration")
+	}
+	NebulaPanelURL = "https://panel.example.test"
+	if !NebulaPanelConfigured() {
+		t.Fatal("a named panel address is a configuration")
+	}
+}
