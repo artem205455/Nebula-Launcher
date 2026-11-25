@@ -420,7 +420,7 @@ POST /v1/cosmetics
    "cape":{"id":3,"slug":"game-cape","name":"Game","kind":"nebula",
            "url":"https://skins.nebula.xyz.ci/v1/capes/3/image.png","sha256":"9d10…",
            "width":64,"height":32,"available":true,"updatedAt":"2026-11-24T18:03:11Z"},
-   "version":"18f2c3d4e5f60718"}
+   "version":"18f2c3d4e5f60718.14.3"}
 ]}
 400 {"error":"invalid_request","message":"nebulaUuids must hold at least one UUID"}
 400 {"error":"invalid_request","message":"every nebulaUuids entry must be a UUID"}
@@ -438,9 +438,11 @@ players with one display name are two players.
 does not recognise: a Microsoft account shows Mojang's own cosmetics, and the
 two identities are never mixed in the game (§2.2). A UUID that is not an
 identity here is absent from `players`, duplicates are answered once, and
-`version` changes when the skin or the cape changes — a client that holds the
-same value draws the texture it already has (§8). A skin names its `model`, and
-the two models are `classic` and `slim` (§4).
+`version` changes when the skin or the cape changes — it names the row's own
+timestamp and the two entries it shows, because the timestamp counts whole
+seconds — so a client that holds the same value draws the texture it already
+has (§8). A skin names its `model`, and the two models are `classic` and
+`slim` (§4).
 
 The batch is **public** and carries no token: a skin and a cape are public, as a
 profile is, and the mod holds no credential at all (§7). One batch is one
