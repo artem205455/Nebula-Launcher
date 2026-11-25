@@ -499,13 +499,14 @@ func (s *Service) Public(ctx context.Context, uuid string) (Profile, error) {
 }
 
 // SkinPNG downloads one skin's file from the address the API answered with.
+// The address is the service's own, so it follows the service's own rule:
+// https, or http only on this machine, which is what a local run answers with.
 // The window cannot load it itself: it is handed the bytes, never a URL to
 // fetch, so the page keeps working offline and no token is in a URL.
 func (s *Service) SkinPNG(ctx context.Context, raw string) ([]byte, error) {
 	raw = strings.TrimSpace(raw)
-	parsed, err := url.Parse(raw)
-	if err != nil || !strings.EqualFold(parsed.Scheme, "https") || parsed.Host == "" {
-		return nil, fmt.Errorf("%w: the skin is not an https address", ErrRejected)
+	if !allowedBase(raw) {
+		return nil, fmt.Errorf("%w: the skin is not an address this launcher can read", ErrRejected)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
 	if err != nil {

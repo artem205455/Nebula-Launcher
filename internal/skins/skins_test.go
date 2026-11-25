@@ -376,3 +376,28 @@ func TestTheAccountAnswerIsWrapped(t *testing.T) {
 		t.Fatalf("Me = %+v, %v; want ErrBadAnswer", profile, err)
 	}
 }
+
+
+// TestASkinFileIsReadFromTheServicesOwnAddress is §6.4 and the local run: the
+// file is read from the address the API answered with, and a public plain http
+// address is refused, so no token is ever sent over plain http to a host.
+func TestASkinFileIsReadFromTheServicesOwnAddress(t *testing.T) {
+	file := encodeSkin(t, 64, 64)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(file)
+	}))
+	defer server.Close()
+
+	service := New(Config{BaseURL: server.URL, Client: server.Client()})
+	read, err := service.SkinPNG(context.Background(), server.URL+"/skins/aa.png")
+	if err != nil {
+		t.Fatalf("SkinPNG: %v", err)
+	}
+	if !bytes.Equal(read, file) {
+		t.Fatal("the file did not survive the read")
+	}
+	if _, err := service.SkinPNG(context.Background(), "http://skins.example.test/skin.png"); !errors.Is(err, ErrRejected) {
+		t.Fatalf("a public plain http file = %v, want ErrRejected", err)
+	}
+}
