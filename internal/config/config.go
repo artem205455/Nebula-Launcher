@@ -110,6 +110,17 @@ const (
 	LibraryWorkers = 4
 	// VerifyWorkers is how many files the integrity pass hashes at once.
 	VerifyWorkers = 4
+
+	// The Nebula Skins connection (docs/CONTRACT-SKINS.md §6.2–6.3). One
+	// attempt lives long enough for a person to finish it in the browser; the
+	// launcher then polls it every two seconds. One call on the service is
+	// bounded here rather than by the service's own timeout, and one skin's
+	// file is fetched with a shorter bound of its own, so a preview the
+	// player is waiting for never holds up a whole page for a minute.
+	SkinsPollInterval   = 2 * time.Second
+	SkinsLinkTimeout    = 10 * time.Minute
+	SkinsOpTimeout      = 2 * time.Minute
+	SkinsPreviewTimeout = 5 * time.Second
 )
 
 // URLs used to prepare the game. All of them are official, public and HTTPS.
