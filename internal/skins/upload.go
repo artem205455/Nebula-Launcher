@@ -53,8 +53,8 @@ func DecodeDataURL(raw string) ([]byte, error) {
 	if len(file) > MaxSkinBytes {
 		return nil, fmt.Errorf("%w: the PNG must be at most %d bytes", ErrRejected, MaxSkinBytes)
 	}
-	// DecodeConfig reads the header only, so an image whose header lies is
-	// refused before its pixels are allocated.
+	// DecodeConfig reads the header only, so an image whose header claims a
+	// huge size is refused before its pixels are allocated.
 	config, err := png.DecodeConfig(bytes.NewReader(file))
 	if err != nil {
 		return nil, fmt.Errorf("%w: the file cannot be decoded: %v", ErrRejected, err)
@@ -62,6 +62,13 @@ func DecodeDataURL(raw string) ([]byte, error) {
 	if !validSkinSize(config.Width, config.Height) {
 		return nil, fmt.Errorf("%w: the image is %dx%d, and a skin is 64x64 or 64x32",
 			ErrRejected, config.Width, config.Height)
+	}
+	// The header is not the file: a truncated PNG carries a valid header and
+	// nothing behind it. The whole image is decoded once the dimensions are
+	// known to be small, so a file that was cut in half is refused here and
+	// not by the service a round trip later.
+	if _, err := png.Decode(bytes.NewReader(file)); err != nil {
+		return nil, fmt.Errorf("%w: the file cannot be decoded: %v", ErrRejected, err)
 	}
 	return file, nil
 }

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nebula-client/launcher/internal/account"
+	"github.com/nebula-client/launcher/internal/config"
 )
 
 // protector stands in for DPAPI: it scrambles the bytes so a test can prove
@@ -336,7 +337,6 @@ func TestAnAddressThatIsNotHttpsIsRefused(t *testing.T) {
 		"http://skins.example.test",
 		"ftp://skins.example.test",
 		"not an address",
-		"",
 	} {
 		service := New(Config{BaseURL: raw})
 		if service.Available() {
@@ -345,6 +345,15 @@ func TestAnAddressThatIsNotHttpsIsRefused(t *testing.T) {
 		if _, err := service.Me(context.Background()); err == nil {
 			t.Fatalf("%q answered", raw)
 		}
+	}
+	// An empty value is not an address at all: it is the build's own default,
+	// which a launcher uses when -ldflags sets nothing. A build that carries
+	// one is usable, and a build that carries none is not.
+	fallback := New(Config{BaseURL: ""})
+	carriesDefault := strings.TrimSpace(config.SkinsBaseURL) != ""
+	if fallback.Available() != carriesDefault {
+		t.Fatalf("the build's own address %q decides availability, and Available() = %t",
+			config.SkinsBaseURL, fallback.Available())
 	}
 	for _, raw := range []string{"https://skins.example.test", "http://127.0.0.1:39082", "http://localhost:39082"} {
 		if !New(Config{BaseURL: raw}).Available() {
