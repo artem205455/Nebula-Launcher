@@ -16,9 +16,25 @@ The two identities are never mixed:
 | --- | --- | --- |
 | `microsoft` | a Microsoft account that owns Minecraft Java Edition | Mojang's own skin and cape, never this service's |
 | `nebula` | a Nebula Account, proven by the site's own session | the catalog's Skins and Capes |
+| `unknown` | a value this service does not recognise | none: it is a refusal, not an identity |
+
+Only a confirmed `microsoft` is a Microsoft account, and only `nebula` — or the
+earlier release's `guest`, which meant an account without Minecraft — is a Nebula
+account. Anything else is `unknown`, and an unknown account never becomes a
+Nebula account by accident: it gets no catalog cosmetics and no administrative
+right.
 
 Two accounts with the same display name are two accounts: a name is never an
 identifier and never joins two rows.
+
+## What is where
+
+| State | What |
+| --- | --- |
+| **implemented** | `accountauth.Provider` and `Verified`; `Refusing{}`; `AccountTypeOf` with `microsoft`, `nebula`, `guest`→`nebula` and `unknown`; `users.account_type` widened by `0004`; `CreateNebulaAccount`; skins routes; the cape catalog and its routes; `POST /v1/cosmetics`; the owner's role from `SKINS_OWNER_NEBULA_UUID` |
+| **prepared, not connected** | a panel adapter of `accountauth.Provider` (the interface, not an implementation); the launcher's `NebulaAccount` state, which answers `not_configured`; a site session verifier (`siteauth.Provider`), which answers `503 site_auth_unavailable` |
+| **needs the site** | the sign-in itself, its session and cookie, the adapter that calls the panel, and the `/link` page where a player confirms a code |
+| **needs the owner** | `SKINS_OWNER_NEBULA_UUID`, the panel address for a build, deploying the new server with `SKINS_URL`, and the manual checks of MANUAL-TESTING.md |
 
 ## 1. What the site hands over: a session
 
