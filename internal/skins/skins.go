@@ -269,6 +269,15 @@ type Service struct {
 	now    func() time.Time
 }
 
+// BaseURL is the API's address, which is what the mod is told to read
+// (docs/CONTRACT-SKINS.md §2.2, step 5).
+func (s *Service) BaseURL() string {
+	if s == nil {
+		return ""
+	}
+	return s.base
+}
+
 // New builds the service.
 func New(cfg Config) *Service {
 	base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")

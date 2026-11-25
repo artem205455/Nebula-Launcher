@@ -1055,6 +1055,11 @@ func (a *App) SkinsDisconnect() (State, error) {
 	}
 	a.mu.Unlock()
 	a.clearPreviews()
+	// The game directory no longer names an identity the launcher holds: the
+	// mod draws the game's own skins again (§2.2, step 5).
+	if err := skins.RemoveClientSettings(a.snapshot().GameDir); err != nil {
+		a.logger.Printf("skins: the client's settings could not be removed: %v", err)
+	}
 	a.emitSkins()
 	a.logger.Printf("skins: the launcher is disconnected from Nebula Skins")
 	return a.snapshot(), nil
@@ -1421,6 +1426,15 @@ func (a *App) syncSkins(ctx context.Context, service *skins.Service) error {
 	a.state.Skins.History = entries
 	a.mu.Unlock()
 	a.emitSkins()
+
+	// The mod reads this one file and nothing else of the launcher's
+	// (§2.2, step 5): the game draws the skins of the players who are
+	// Nebula users, so it needs the Nebula UUID of its own player and the
+	// API's address. A launcher that cannot write it is a logged refusal —
+	// the page it just filled is not the mod's business.
+	if err := skins.WriteClientSettings(a.snapshot().GameDir, profile.UUID, service.BaseURL()); err != nil {
+		a.logger.Printf("skins: the client's settings could not be written: %v", err)
+	}
 	return nil
 }
 
