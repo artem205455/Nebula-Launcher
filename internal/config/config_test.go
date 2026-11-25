@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -178,5 +179,31 @@ func TestVersionNamesAgree(t *testing.T) {
 	}
 	if !strings.HasSuffix(ClientModPrefix, "-") {
 		t.Fatalf("ClientModPrefix %q must end in a dash", ClientModPrefix)
+	}
+}
+
+
+// TestTheSkinsAddressIsAPrefixOnTheDistributionHost pins the address a build
+// carries: the Nebula Skins API answers as a path on the distribution server
+// that already publishes this product, so the launcher is not pointed at a
+// host of its own, and the address stays overridable with -ldflags.
+func TestTheSkinsAddressIsAPrefixOnTheDistributionHost(t *testing.T) {
+	skins, err := url.Parse(SkinsBaseURL)
+	if err != nil || skins.Host == "" {
+		t.Fatalf("SkinsBaseURL = %q", SkinsBaseURL)
+	}
+	if !strings.EqualFold(skins.Scheme, "https") {
+		t.Fatalf("SkinsBaseURL must be https: %q", SkinsBaseURL)
+	}
+	if skins.Path != "/api/skins" {
+		t.Fatalf("SkinsBaseURL = %q, want the API's prefix /api/skins", SkinsBaseURL)
+	}
+	manifest, err := url.Parse(ClientManifestURL)
+	if err != nil || manifest.Host == "" {
+		t.Fatalf("ClientManifestURL = %q", ClientManifestURL)
+	}
+	if !strings.EqualFold(skins.Host, manifest.Host) {
+		t.Fatalf("SkinsBaseURL is %q but the product is already published at %q: "+
+			"the API is a path on that address, not a host of its own", skins.Host, manifest.Host)
 	}
 }

@@ -160,13 +160,15 @@ var (
 	//	-ldflags "-X github.com/nebula-client/launcher/internal/config.ClientManifestURL=https://..."
 	ClientManifestURL = "https://installer.nebula.xyz.ci/client/stable/client-manifest.json"
 
-	// SkinsBaseURL is the Nebula Skins API this launcher connects to: the
-	// service that owns a player's skins, which is a separate process from the
-	// distribution server. It is https, and a build that overrides it must
-	// too (internal/skins refuses anything else).
+	// SkinsBaseURL is the Nebula Skins API this launcher connects to. The API
+	// is not a host of its own: it answers as a path on the distribution
+	// server that already publishes this product, so this address is that
+	// server's own address plus its prefix (/api/skins). It is https, and a
+	// build that overrides it must be too (internal/skins accepts plain http
+	// only on this machine, for a local run).
 	//
 	//	-ldflags "-X github.com/nebula-client/launcher/internal/config.SkinsBaseURL=https://..."
-	SkinsBaseURL = "https://skins.nebula.xyz.ci"
+	SkinsBaseURL = "https://installer.nebula.xyz.ci/api/skins"
 
 	// DevMode relaxes production guards. It is only ever true in builds that
 	// pass -X ...config.DevMode=true, never in a release build.

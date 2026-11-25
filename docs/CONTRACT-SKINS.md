@@ -1,9 +1,10 @@
 # Nebula Skins — contract
 
-The agreement between **Nebula Skins** (a new service and its website), **Nebula
-Launcher** and **Nebula Client** (the Forge 1.8.9 mod). This file is the canonical
-copy until the `Nebula-Skins` repository exists; it then moves there and this copy
-becomes a pointer.
+The agreement between **Nebula Skins** (the service in `Nebula-Installer/skins`,
+placed behind the existing distribution server, and the page on the existing
+website), **Nebula Launcher** and **Nebula Client** (the Forge 1.8.9 mod). This
+file is the canonical copy until the `Nebula-Skins` repository exists; it then
+moves there and this copy becomes a pointer.
 
 `docs/CONTRACT.md` remains the agreement between the installer, the launcher and
 the client for installing and launching. This document is only about identity and
@@ -20,8 +21,10 @@ skins, and it changes nothing in that agreement.
 * No server plugin, no server-side skin distribution, no license bypass. A skin
   is client-side cosmetics: the game is still launched as a real Microsoft
   account that owns Minecraft Java Edition.
-* The release server (`nebula-server`, ports 39079/39080/39081) is untouched.
-  Nebula Skins is a separate process on its own port.
+* The release server (`nebula-server`, ports 39079/39080/39081) already
+  publishes the product's public address. Nebula Skins is placed **behind** it
+  as a path, `/api/skins/…`, and its own process stays on the loopback: no
+  host, no port and no DNS record is added for it.
 
 ## 1. Terms
 
