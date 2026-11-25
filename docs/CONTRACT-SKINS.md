@@ -164,6 +164,7 @@ tokens, name history or email.
 | --- | --- |
 | `GET /v1/users/{nebula_uuid}`, `/skin.png`, `/v1/lookup/minecraft/{uuid}` | **public**, rate-limited (§5) |
 | `POST /v1/lookup/minecraft` | **public**, one batch a minute by address (§5) |
+| `POST /v1/cosmetics` | **public**, one batch a minute by address (§5) |
 | `POST /v1/link/start`, `GET /v1/link/{state}` | **public**, rate-limited, single use by `state` |
 | `POST /v1/auth/callback`, `POST /v1/link/confirm` | the **site session** (browser cookie), never the API |
 | `GET /v1/me`, `POST /v1/me/skin`, `DELETE /v1/me/skin`, `POST /v1/logout` | **Nebula access token** |
@@ -291,6 +292,7 @@ concatenation. `link_codes` and `oauth_states` are pruned by expiry.
 | public reads | 120/min per IP |
 | single lookup | 60/min per IP |
 | batch lookup | 1/min per IP, at most 64 UUIDs in it |
+| cosmetics batch | 1/min per IP, at most 64 UUIDs in it, `max-age=300` |
 | auth endpoints | 20 rps per IP |
 | skin cache | `max-age=31536000, immutable`, `ETag` = sha256 |
 | profile cache | `max-age=60`, `ETag` from `updatedAt` |
@@ -408,6 +410,44 @@ The results follow the request, one entry per distinct UUID, and a UUID that is
 not linked is simply absent: a tab list with one player who has no Nebula
 profile gets the rest.
 
+```http
+POST /v1/cosmetics
+{"nebulaUuids":["7c9e6679-7425-40de-944b-e07fc1f90ae7","…"]}
+200 {"players":[
+  {"nebulaUuid":"7c9e6679-7425-40de-944b-e07fc1f90ae7","accountType":"nebula","name":"Night",
+   "skin":{"url":"https://skins.nebula.xyz.ci/v1/users/7c9e6679-…/skin.png","sha256":"3f2c…",
+           "model":"classic","width":64,"height":64,"updatedAt":"2026-11-24T18:03:11Z"},
+   "cape":{"id":3,"slug":"game-cape","name":"Game","kind":"nebula",
+           "url":"https://skins.nebula.xyz.ci/v1/capes/3/image.png","sha256":"9d10…",
+           "width":64,"height":32,"available":true,"updatedAt":"2026-11-24T18:03:11Z"},
+   "version":"18f2c3d4e5f60718"}
+]}
+400 {"error":"invalid_request","message":"nebulaUuids must hold at least one UUID"}
+400 {"error":"invalid_request","message":"every nebulaUuids entry must be a UUID"}
+400 {"error":"too_many","message":"at most 64 UUIDs per request"}
+429 {"error":"rate_limited","message":"one batch per minute (a batch counts as 64 lookups)","retryAfter":60}
+```
+
+This is the batch the game itself asks for. A tab list and every rendered
+player are Minecraft identities, so the mod resolves them once through
+`POST /v1/lookup/minecraft` above (§2.4) and then asks here for the Nebula
+UUIDs it found. The answer is by **Nebula UUID**, and a name is never a key: two
+players with one display name are two players.
+
+`skin` and `cape` are `null` for a Microsoft account and for a type this service
+does not recognise: a Microsoft account shows Mojang's own cosmetics, and the
+two identities are never mixed in the game (§2.2). A UUID that is not an
+identity here is absent from `players`, duplicates are answered once, and
+`version` changes when the skin or the cape changes — a client that holds the
+same value draws the texture it already has (§8). A skin names its `model`, and
+the two models are `classic` and `slim` (§4).
+
+The batch is **public** and carries no token: a skin and a cape are public, as a
+profile is, and the mod holds no credential at all (§7). One batch is one
+request per address per minute, whatever its size (§5), and a rejected batch
+spends that window before its body is read — a client that sends a broken body
+cannot flood this service.
+
 ### 6.5 The caller's own account
 
 ```http
@@ -484,6 +524,7 @@ Authorization: Bearer nb_at_…
 | `/v1/users/{u}/skin.png` | `Cache-Control: public, max-age=31536000, immutable`, `ETag: "<sha256>"`, `Content-Length`, `Last-Modified` |
 | `/v1/users/{u}` | `Cache-Control: public, max-age=60`, `ETag` from `updatedAt` |
 | `/v1/lookup/minecraft/…` | `Cache-Control: public, max-age=300` |
+| `/v1/cosmetics` | `Cache-Control: public, max-age=300` |
 | errors | `Cache-Control: no-store` |
 
 The mod caches in memory for 10 minutes and on disk for 24 hours per Minecraft
