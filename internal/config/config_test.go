@@ -206,6 +206,11 @@ func TestTheSkinsAddressIsAPrefixOnTheDistributionHost(t *testing.T) {
 		t.Fatalf("SkinsBaseURL is %q but the product is already published at %q: "+
 			"the API is a path on that address, not a host of its own", skins.Host, manifest.Host)
 	}
+	if got := skins.Port(); got != manifest.Port() {
+		t.Fatalf("SkinsBaseURL uses port %q but the product is published on %q: the service "+
+			"renders image URLs from its own public base, so the launcher and the mod would "+
+			"refuse every skin and cape as a foreign origin", got, manifest.Port())
+	}
 }
 
 

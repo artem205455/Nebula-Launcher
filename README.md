@@ -250,7 +250,7 @@ wails build -ldflags "-X github.com/nebula-client/launcher/internal/config.Launc
 | `LauncherManifestURL`, `ClientManifestURL` | they point at the public releases host, not at the private repositories |
 | A public releases repository | the packages must be downloadable without a GitHub account |
 | Microsoft OAuth application | registered: `Nebula-Client`, client ID `ff21113e-815a-4837-bd33-5b32978c4e19`, public client, redirect `http://localhost`, no secret. The launcher signs in with it; the separate Minecraft Services approval (docs/AUTH.md) is not in the repository |
-| Nebula Skins: the service, its MySQL, its storage | the service is built (`skins/` in the installer repository) and this launcher is its client; `SkinsBaseURL` is the distribution server's own address plus `/api/skins`, so the API is a path on the product's existing address and needs no host, port or DNS record of its own. The site session that confirms a code does not exist yet (below) |
+| Nebula Skins: the service, its MySQL, its storage | the service is built (`skins/` in the installer repository) and this launcher is its client; `SkinsBaseURL` is the distribution server's own address and gateway port plus `/api/skins`, so the API is a path on the product's existing address and needs no host or DNS record of its own. The site session that confirms a code does not exist yet (below) |
 | Code signing certificate | otherwise SmartScreen warns |
 
 ## Tests
