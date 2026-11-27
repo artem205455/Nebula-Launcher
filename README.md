@@ -1,5 +1,18 @@
 # Nebula Launcher
 
+## Supported and tested operating systems
+
+**Supported:** Windows 10 x64, Windows 11 x64.
+
+**Tested:** Windows 11 x64 only.
+
+Windows 10 x86 (32-bit) is **not supported**: the launcher is a Wails v2
+application, and Wails v2 has no `windows/386` target. It also downloads an x64
+Java 8 runtime and starts the game with a 2048 MB default heap, which a 32-bit
+JVM cannot provide. For the full reasoning, see
+[docs/PLATFORMS.md](docs/PLATFORMS.md). The launcher itself refuses a hand-built
+32-bit binary at startup (`internal/platform`).
+
 The desktop application that **installs and updates Nebula Client**, prepares
 Minecraft **1.8.9 Forge 11.15.1.2318**, provides a **Java 8** runtime when the
 machine has none, and starts the game with the mod loaded.
@@ -38,7 +51,7 @@ Java, Minecraft, Forge, the libraries and the assets — is this application's j
 | Skips what is verified | `internal/client` | an installed client that already matches the manifest is not downloaded again |
 | Reads the record | `internal/client`, `internal/install` | `.nebula/client.json` in the game directory, and the installer's record in the install folder |
 | Updates the launcher | `internal/install/update.go` | the signed launcher manifest, same rules; nothing outside the install folder is touched |
-| Finds Java 8 | `internal/java` | a configured path, the managed runtime, `JAVA_HOME`, then `PATH`; a 17 is reported, not used |
+| Finds Java 8 | `internal/java` | a configured path, the managed runtime, `JAVA_HOME`, then `PATH`; a 17 or a 32-bit JVM is reported, not used |
 | Downloads Java when needed | `internal/java` | Eclipse Temurin 8 JRE from the Adoptium API, verified against the SHA-256 in the same document |
 | Prepares Minecraft | `internal/mc` | Mojang's 1.8.9 metadata, Forge's own launch profile, every library, native and asset — each checked against the digest its publisher states |
 | Builds the command line | `internal/mc/build.go` | the profile's own argument template, substituted per token so paths with spaces survive |

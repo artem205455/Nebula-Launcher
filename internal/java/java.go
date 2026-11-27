@@ -35,6 +35,9 @@ type Runtime struct {
 	Version string `json:"version"`
 	// Major is that version's major number: 8 for 1.8.x, 17 for 17.x.
 	Major int `json:"major"`
+	// Bits is 64 when java -version reported a 64-Bit VM, 0 when it did not
+	// say. A 32-bit VM cannot take the launcher's 2048 MB default heap.
+	Bits int `json:"bits"`
 	// Source says where it came from: "managed", "downloaded", "setting",
 	// "java_home" or "path".
 	Source string `json:"source"`
@@ -128,7 +131,15 @@ func Validate(executable string) (*Runtime, error) {
 	if parseErr != nil {
 		return nil, parseErr
 	}
-	return &Runtime{Path: path, Version: version, Major: major, Source: "unknown"}, nil
+	bits := 0
+	lower := strings.ToLower(text)
+	if strings.Contains(lower, "64-bit") {
+		bits = 64
+	} else if strings.Contains(lower, "32-bit") || runtime.GOARCH == "386" {
+		bits = 32
+	}
+	return &Runtime{Path: path, Version: version, Major: major, Bits: bits,
+		Source: "unknown"}, nil
 }
 
 // Discover finds a Java 8 runtime without a network.
@@ -152,6 +163,15 @@ func Discover(preferred string) (*Runtime, error) {
 		if rt.Major != RequiredMajor {
 			notes = append(notes, fmt.Sprintf("%s: Java %s is version %d, %d is required",
 				source, rt.Version, rt.Major, RequiredMajor))
+			return nil
+		}
+		if rt.Bits != 64 {
+			// The launcher's 2048 MB default heap needs a 64-bit JVM. A JVM
+			// that reports 32-Bit, or that does not say, is refused rather
+			// than started into "Could not reserve enough space for object
+			// heap". A user-supplied javaPath cannot bypass this.
+			notes = append(notes, fmt.Sprintf("%s: %s is not a 64-bit Java; a 64-bit Java 8 is required",
+				source, rt.Version))
 			return nil
 		}
 		rt.Source = source
