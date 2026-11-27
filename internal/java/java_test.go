@@ -1,7 +1,6 @@
 package java
 
 import (
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -51,42 +50,70 @@ func TestParseVersion(t *testing.T) {
 	}
 }
 
-// TestBitnessPredicate pins the rule that keeps a 32-bit JVM from being handed
-// the launcher's 2048 MB default heap. Validate applies the same predicate to
-// the text java -version printed.
-func TestBitnessPredicate(t *testing.T) {
+// TestBitnessReadsTheVMsOwnWords calls the production predicate. The earlier
+// version of this test re-implemented the rule inline, so it stayed green while
+// Validate could have disagreed with it.
+func TestBitnessReadsTheVMsOwnWords(t *testing.T) {
 	cases := []struct {
-		name string
-		out  string
-		bits int
+		name   string
+		out    string
+		goarch string
+		bits   int
 	}{
 		{
-			name: "64-bit JVM",
-			out:  "openjdk version \"1.8.0_402\"\nOpenJDK 64-Bit Server VM (build 25.402-b06, mixed mode)\n",
-			bits: 64,
+			name:   "64-bit JVM",
+			out:    "openjdk version \"1.8.0_402\"\nOpenJDK 64-Bit Server VM (build 25.402-b06, mixed mode)\n",
+			goarch: "amd64",
+			bits:   64,
 		},
 		{
-			name: "32-bit JVM",
-			out:  "java version \"1.8.0_402\"\nClient VM (build 25.402-b06, mixed mode)\n32-Bit VM\n",
-			bits: 32,
+			name:   "32-bit JVM",
+			out:    "java version \"1.8.0_402\"\nClient VM (build 25.402-b06, mixed mode)\n32-Bit VM\n",
+			goarch: "amd64",
+			bits:   32,
 		},
 		{
-			name: "bitness not stated",
-			out:  "java version \"1.8.0_402\"\nSome VM (build 25.402-b06)\n",
-			bits: 0,
+			name:   "bitness not stated",
+			out:    "java version \"1.8.0_402\"\nSome VM (build 25.402-b06)\n",
+			goarch: "amd64",
+			bits:   0,
+		},
+		{
+			name:   "a 32-bit build cannot trust a silent JVM",
+			out:    "java version \"1.8.0_402\"\nSome VM (build 25.402-b06)\n",
+			goarch: "386",
+			bits:   32,
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := 0
-			lower := strings.ToLower(tc.out)
-			if strings.Contains(lower, "64-bit") {
-				got = 64
-			} else if strings.Contains(lower, "32-bit") || runtime.GOARCH == "386" {
-				got = 32
+			if got := bitness(tc.out, tc.goarch); got != tc.bits {
+				t.Fatalf("bitness = %d, want %d", got, tc.bits)
 			}
-			if got != tc.bits {
-				t.Fatalf("bits = %d, want %d", got, tc.bits)
+		})
+	}
+}
+
+// TestUsableIsTheOneRuleForEveryCaller pins the requirement Discover and
+// Download share. Download used to check only the major version, so it could
+// accept a runtime that the next launch refused.
+func TestUsableIsTheOneRuleForEveryCaller(t *testing.T) {
+	cases := []struct {
+		name    string
+		rt      *Runtime
+		wantErr bool
+	}{
+		{name: "Java 8, 64-bit", rt: &Runtime{Version: "1.8.0_402", Major: 8, Bits: 64}},
+		{name: "Java 17", rt: &Runtime{Version: "17.0.9", Major: 17, Bits: 64}, wantErr: true},
+		{name: "32-bit Java 8", rt: &Runtime{Version: "1.8.0_402", Major: 8, Bits: 32}, wantErr: true},
+		{name: "bitness unknown", rt: &Runtime{Version: "1.8.0_402", Major: 8}, wantErr: true},
+		{name: "no runtime", rt: nil, wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := usable(tc.rt)
+			if tc.wantErr != (err != nil) {
+				t.Fatalf("usable = %v, want an error: %v", err, tc.wantErr)
 			}
 		})
 	}
