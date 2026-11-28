@@ -22,11 +22,15 @@ jobs:
   test:
     name: test
     runs-on: [self-hosted, linux, x64]
-    env:
-      TMPDIR: ${{ runner.temp }}/nebula-tmp
-      GOTMPDIR: ${{ runner.temp }}/nebula-go-tmp
     steps:
       - uses: actions/checkout@v4
+      - name: Configure runner temporary directories
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/nebula-tmp" "$RUNNER_TEMP/nebula-go-tmp"
+          printf 'TMPDIR=%s\nGOTMPDIR=%s\n' "$RUNNER_TEMP/nebula-tmp" "$RUNNER_TEMP/nebula-go-tmp" >> "$GITHUB_ENV"
+
 
       - name: Diagnose runner storage and prepare temporary space
         shell: bash
@@ -64,11 +68,15 @@ jobs:
   build:
     name: build
     runs-on: [self-hosted, linux, x64]
-    env:
-      TMPDIR: ${{ runner.temp }}/nebula-tmp
-      GOTMPDIR: ${{ runner.temp }}/nebula-go-tmp
     steps:
       - uses: actions/checkout@v4
+      - name: Configure runner temporary directories
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/nebula-tmp" "$RUNNER_TEMP/nebula-go-tmp"
+          printf 'TMPDIR=%s\nGOTMPDIR=%s\n' "$RUNNER_TEMP/nebula-tmp" "$RUNNER_TEMP/nebula-go-tmp" >> "$GITHUB_ENV"
+
 
       - name: Diagnose runner storage and prepare temporary space
         shell: bash
