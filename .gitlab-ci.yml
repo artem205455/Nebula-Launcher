@@ -11,7 +11,7 @@ stages:
 
 test:
   stage: test
-  image: golang:1.22
+  image: golang:1.25
   variables:
     GOFLAGS: "-buildvcs=false"
   script:
@@ -30,7 +30,13 @@ build:
       choco install -y golang --no-progress
       $env:PATH = "C:\Program Files\Go\bin;$env:PATH"
       go version
-      go install github.com/wailsapp/wails/v2/cmd/wails@v2.9.2
+      # The Wails CLI must be the release the library in go.mod is: a newer CLI
+      # refuses a project pinned to an older library, and an older one refuses a
+      # newer library. Both states of this repository therefore build.
+      $wailsVersion = (go list -m -f '{{.Version}}' github.com/wailsapp/wails/v2)
+      if (-not $wailsVersion) { throw 'go.mod does not pin github.com/wailsapp/wails/v2' }
+      Write-Host "wails CLI $wailsVersion"
+      go install "github.com/wailsapp/wails/v2/cmd/wails@$wailsVersion"
       $env:PATH = "$env:USERPROFILE\go\bin;$env:PATH"
       go mod tidy
 
