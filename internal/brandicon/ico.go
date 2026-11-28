@@ -181,7 +181,7 @@ func Read(icoPath string) ([]Frame, error) {
 		// for these PNG payloads; the decoded dimensions and pixels are checked
 		// below, so the header is not used as a substitute for image validation.
 		if !((gotPlanes == planes && gotBitsPerPixel == bitsPerPixel) ||
-			(gotPlanes == 0 && gotBitsPerPixel == 0)) {
+			(gotPlanes == 0 && (gotBitsPerPixel == 0 || gotBitsPerPixel == bitsPerPixel))) {
 			return nil, fmt.Errorf(
 				"frame %d has unsupported ICO colour metadata (%d planes, %d bits per pixel)",
 				i, gotPlanes, gotBitsPerPixel)
