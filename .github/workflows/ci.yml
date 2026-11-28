@@ -70,7 +70,6 @@ jobs:
           LAUNCHER_MANIFEST_URL: ${{ vars.LAUNCHER_MANIFEST_URL }}
           CLIENT_MANIFEST_URL: ${{ vars.CLIENT_MANIFEST_URL }}
           MICROSOFT_CLIENT_ID: ff21113e-815a-4837-bd33-5b32978c4e19
-        env:
           GOOS: windows
           GOARCH: amd64
           CGO_ENABLED: "1"
