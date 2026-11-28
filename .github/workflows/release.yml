@@ -35,7 +35,7 @@ concurrency:
 jobs:
   release:
     name: Build, sign and publish the launcher
-    runs-on: windows-latest
+    runs-on: [self-hosted, linux, x64]
     steps:
       - uses: actions/checkout@v4
 
