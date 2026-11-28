@@ -8,6 +8,7 @@ package brandicon
 
 import (
 	"bytes"
+	"encoding/binary"
 	"image"
 	"image/color"
 	"image/png"
@@ -170,5 +171,38 @@ func TestVerifyPEFindsTheFramesInsideAnExecutable(t *testing.T) {
 	}
 	if err := VerifyPE(bare, ico); err == nil {
 		t.Fatal("an executable without the icon's frames must be refused")
+	}
+}
+
+// Wails emits PNG-compressed ICO frames with the colour metadata unset. The
+// directory still points to PNG images whose sizes and pixels must be verified.
+func TestReadAcceptsPNGFramesWithUnspecifiedColourMetadata(t *testing.T) {
+	dir := t.TempDir()
+	src := writeLogo(t, dir, 512, 30)
+	ico := filepath.Join(dir, "icon.ico")
+	if err := Build(src, ico); err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+
+	data, err := os.ReadFile(ico)
+	if err != nil {
+		t.Fatalf("read the icon: %v", err)
+	}
+	count := int(binary.LittleEndian.Uint16(data[4:6]))
+	for i := 0; i < count; i++ {
+		entry := 6 + i*16
+		binary.LittleEndian.PutUint16(data[entry+4:entry+6], 0)
+		binary.LittleEndian.PutUint16(data[entry+6:entry+8], 0)
+	}
+	if err := os.WriteFile(ico, data, 0o644); err != nil {
+		t.Fatalf("write the PNG-style directory: %v", err)
+	}
+
+	frames, err := Read(ico)
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	if len(frames) != len(Sizes) {
+		t.Fatalf("Read returned %d frames, want %d", len(frames), len(Sizes))
 	}
 }
