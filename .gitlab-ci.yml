@@ -1,0 +1,78 @@
+# Nebula Launcher — GitLab CI.
+
+# Mirror of .github/workflows/ci.yml: `test` on Linux and `build` on Windows,
+# with the same commands and the same assertions. It runs only after the
+# repository is mirrored to GitLab and the mirror's pipelines are enabled; see
+# docs/CI.md for the free tier this uses and for what is not verified.
+
+stages:
+  - test
+  - build
+
+test:
+  stage: test
+  image: golang:1.22
+  variables:
+    GOFLAGS: "-buildvcs=false"
+  script:
+    - go version
+    - go mod tidy
+    - go vet ./internal/...
+    - go test -race -count=1 ./internal/...
+
+build:
+  stage: build
+  tags:
+    - saas-windows-medium-amd64
+  script:
+    - |
+      $ErrorActionPreference = 'Stop'
+      choco install -y golang --no-progress
+      $env:PATH = "C:\Program Files\Go\bin;$env:PATH"
+      go version
+      go install github.com/wailsapp/wails/v2/cmd/wails@v2.9.2
+      $env:PATH = "$env:USERPROFILE\go\bin;$env:PATH"
+      go mod tidy
+
+      # The two manifest URLs and the Microsoft application (client) ID are baked
+      # in at build time. The client ID is public, never a secret; a build
+      # without it offers no sign-in at all.
+      $clientId = 'ff21113e-815a-4837-bd33-5b32978c4e19'
+      $ldflags = '-s -w'
+      if ($env:LAUNCHER_MANIFEST_URL) {
+        $ldflags += " -X github.com/nebula-client/launcher/internal/config.LauncherManifestURL=$env:LAUNCHER_MANIFEST_URL"
+      } else {
+        Write-Host 'LAUNCHER_MANIFEST_URL is not set; the built-in default URL is used'
+      }
+      if ($env:CLIENT_MANIFEST_URL) {
+        $ldflags += " -X github.com/nebula-client/launcher/internal/config.ClientManifestURL=$env:CLIENT_MANIFEST_URL"
+      }
+      $ldflags += " -X github.com/nebula-client/launcher/internal/config.MicrosoftClientID=$clientId"
+
+      wails build -clean -platform windows/amd64 -ldflags "$ldflags"
+
+      if (-not (Test-Path -Path build/bin/Nebula.exe)) {
+        throw 'build/bin/Nebula.exe was not produced'
+      }
+      $size = (Get-Item build/bin/Nebula.exe).Length
+      Write-Host "Nebula.exe is $size bytes"
+      if ($size -lt 1000000) { throw "Nebula.exe is only $size bytes" }
+
+      # The registration reaches the binary: a build without it offers no sign-in.
+      $text = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes('build/bin/Nebula.exe'))
+      if (-not $text.Contains($clientId)) {
+        throw 'the executable does not carry the Microsoft client ID; the window would offer no sign-in'
+      }
+
+      go run ./cmd/nebula-icon -verify -src frontend/dist/logo.png -out build/windows/icon.ico
+      go run ./cmd/nebula-icon -verify-pe build/bin/Nebula.exe -ico build/windows/icon.ico
+
+      $hash = (Get-FileHash -Algorithm SHA256 -Path build/bin/Nebula.exe).Hash.ToLower()
+      "$hash  Nebula.exe" | Set-Content -Encoding ascii build/bin/Nebula.exe.sha256
+      Get-Content build/bin/Nebula.exe.sha256
+  artifacts:
+    when: always
+    expire_in: 2 weeks
+    paths:
+      - build/bin/Nebula.exe
+      - build/bin/Nebula.exe.sha256
