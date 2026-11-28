@@ -198,6 +198,10 @@ func TestTheSkinsAddressIsAPrefixOnTheDistributionHost(t *testing.T) {
 	if skins.Path != "/api/skins" {
 		t.Fatalf("SkinsBaseURL = %q, want the API's prefix /api/skins", SkinsBaseURL)
 	}
+	if SkinsBaseURL != "https://installer.nebula.xyz.ci:39079/api/skins" {
+		t.Fatalf("SkinsBaseURL = %q, want the distribution server's address, "+
+			"the gateway port and the API prefix", SkinsBaseURL)
+	}
 	manifest, err := url.Parse(ClientManifestURL)
 	if err != nil || manifest.Host == "" {
 		t.Fatalf("ClientManifestURL = %q", ClientManifestURL)
