@@ -7,7 +7,7 @@ name: CI
 #            it is a real binary and that its manifest URLs were baked in
 on:
   push:
-    branches: [main]
+    branches: [main, "ci/**"]
   pull_request:
   workflow_dispatch:
 
