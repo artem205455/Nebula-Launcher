@@ -21,7 +21,7 @@ concurrency:
 jobs:
   test:
     name: test
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64]
     steps:
       - uses: actions/checkout@v4
 
@@ -41,6 +41,11 @@ jobs:
       - name: Test
         run: go test -race -count=1 ./internal/...
 
+  # Windows-only: `wails build -platform windows/amd64` produces a Windows PE,
+  # the client ID is searched in that PE, and both icon checks read PE
+  # resources. The runners registered for this repository carry the linux/x64
+  # labels, so this job is the one that cannot move there; it is named here
+  # rather than switched silently.
   build:
     name: build
     runs-on: windows-latest

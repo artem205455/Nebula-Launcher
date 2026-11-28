@@ -35,6 +35,11 @@ concurrency:
 jobs:
   release:
     name: Build, sign and publish the launcher
+    # Windows-only: the launcher is a Windows PE built by `wails build`, and the
+    # icon inside it is verified against the project's own PNG. The runners
+    # registered for this repository carry the linux/x64 labels, so this job
+    # stays on the GitHub-hosted image and is named here rather than moved to a
+    # runner that cannot produce it.
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
