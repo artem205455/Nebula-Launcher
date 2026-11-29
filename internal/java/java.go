@@ -35,6 +35,9 @@ type Runtime struct {
 	Version string `json:"version"`
 	// Major is that version's major number: 8 for 1.8.x, 17 for 17.x.
 	Major int `json:"major"`
+	// Bits is 64 when java -version reported a 64-Bit VM, 0 when it did not
+	// say. A 32-bit VM cannot take the launcher's 2048 MB default heap.
+	Bits int `json:"bits"`
 	// Source says where it came from: "managed", "downloaded", "setting",
 	// "java_home" or "path".
 	Source string `json:"source"`
@@ -128,7 +131,46 @@ func Validate(executable string) (*Runtime, error) {
 	if parseErr != nil {
 		return nil, parseErr
 	}
-	return &Runtime{Path: path, Version: version, Major: major, Source: "unknown"}, nil
+	return &Runtime{Path: path, Version: version, Major: major, Bits: bitness(text, runtime.GOARCH),
+		Source: "unknown"}, nil
+}
+
+// bitness reads the virtual machine Java reported out of `java -version` output:
+// 64 for a "64-Bit" VM, 32 for a "32-Bit" one or for a 32-bit build of this
+// launcher, and 0 when the output did not say.
+//
+// It takes the output and the build's own architecture as arguments so the rule
+// can be exercised without a JVM. The earlier test for this re-implemented the
+// predicate inline instead of calling it, so it passed whatever this code did.
+func bitness(output, goarch string) int {
+	lower := strings.ToLower(output)
+	if strings.Contains(lower, "64-bit") {
+		return 64
+	}
+	if strings.Contains(lower, "32-bit") || goarch == "386" {
+		return 32
+	}
+	return 0
+}
+
+// usable is the one statement of what makes a runtime able to start Minecraft
+// 1.8.9 here: Java 8, and 64 bits for the launcher's 2048 MB default heap.
+//
+// Discover and Download both call it. Download used to check only the major
+// version, so it could accept a runtime that the next launch then refused: the
+// player paid for the download and still could not play.
+func usable(rt *Runtime) error {
+	if rt == nil {
+		return errors.New("no runtime")
+	}
+	if rt.Major != RequiredMajor {
+		return fmt.Errorf("Java %s is version %d, %d is required",
+			rt.Version, rt.Major, RequiredMajor)
+	}
+	if rt.Bits != 64 {
+		return fmt.Errorf("%s is not a 64-bit Java; a 64-bit Java 8 is required", rt.Version)
+	}
+	return nil
 }
 
 // Discover finds a Java 8 runtime without a network.
@@ -149,9 +191,11 @@ func Discover(preferred string) (*Runtime, error) {
 			notes = append(notes, fmt.Sprintf("%s: %v", source, err))
 			return nil
 		}
-		if rt.Major != RequiredMajor {
-			notes = append(notes, fmt.Sprintf("%s: Java %s is version %d, %d is required",
-				source, rt.Version, rt.Major, RequiredMajor))
+		if err := usable(rt); err != nil {
+			// The rejection is reported rather than swallowed: "you have Java
+			// 17" is the answer to a support question, and a user-supplied
+			// javaPath cannot bypass the 64-bit rule.
+			notes = append(notes, fmt.Sprintf("%s: %v", source, err))
 			return nil
 		}
 		rt.Source = source
@@ -281,8 +325,8 @@ func Download(ctx context.Context, progress func(InstallProgress)) (*Runtime, er
 	if err != nil {
 		return nil, err
 	}
-	if rt.Major != RequiredMajor {
-		return nil, fmt.Errorf("the downloaded runtime is Java %d, %d is required", rt.Major, RequiredMajor)
+	if err := usable(rt); err != nil {
+		return nil, fmt.Errorf("the downloaded runtime is unusable: %w", err)
 	}
 	rt.Source = "downloaded"
 	progress(InstallProgress{Stage: "java", Percent: 100, Detail: "Java " + rt.Version})

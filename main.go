@@ -12,6 +12,7 @@ import (
 	"log"
 
 	"github.com/nebula-client/launcher/internal/config"
+	"github.com/nebula-client/launcher/internal/platform"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
@@ -25,6 +26,12 @@ import (
 var assets embed.FS
 
 func main() {
+	// A hand-built 32-bit binary would start and then fail on the x64-only Java
+	// runtime. The shipped build is windows/amd64; this is the local-build net.
+	if err := platform.Supported(); err != nil {
+		log.Fatalf("nebula launcher: %v", err)
+	}
+
 	app := NewApp()
 
 	err := wails.Run(&options.App{
