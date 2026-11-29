@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -178,5 +179,62 @@ func TestVersionNamesAgree(t *testing.T) {
 	}
 	if !strings.HasSuffix(ClientModPrefix, "-") {
 		t.Fatalf("ClientModPrefix %q must end in a dash", ClientModPrefix)
+	}
+}
+
+
+// TestTheSkinsAddressIsAPrefixOnTheDistributionHost pins the address a build
+// carries: the Nebula Skins API answers as a path on the distribution server
+// that already publishes this product, so the launcher is not pointed at a
+// host of its own, and the address stays overridable with -ldflags.
+func TestTheSkinsAddressIsAPrefixOnTheDistributionHost(t *testing.T) {
+	skins, err := url.Parse(SkinsBaseURL)
+	if err != nil || skins.Host == "" {
+		t.Fatalf("SkinsBaseURL = %q", SkinsBaseURL)
+	}
+	if !strings.EqualFold(skins.Scheme, "https") {
+		t.Fatalf("SkinsBaseURL must be https: %q", SkinsBaseURL)
+	}
+	if skins.Path != "/api/skins" {
+		t.Fatalf("SkinsBaseURL = %q, want the API's prefix /api/skins", SkinsBaseURL)
+	}
+	if SkinsBaseURL != "https://installer.nebula.xyz.ci:39079/api/skins" {
+		t.Fatalf("SkinsBaseURL = %q, want the distribution server's address, "+
+			"the gateway port and the API prefix", SkinsBaseURL)
+	}
+	manifest, err := url.Parse(ClientManifestURL)
+	if err != nil || manifest.Host == "" {
+		t.Fatalf("ClientManifestURL = %q", ClientManifestURL)
+	}
+	if !strings.EqualFold(skins.Host, manifest.Host) {
+		t.Fatalf("SkinsBaseURL is %q but the product is already published at %q: "+
+			"the API is a path on that address, not a host of its own", skins.Host, manifest.Host)
+	}
+	if got := skins.Port(); got != "39079" {
+		t.Fatalf("SkinsBaseURL uses port %q, want the gateway's 39079: the service "+
+			"renders image URLs from its own public base, so the launcher and the mod would "+
+			"refuse every skin and cape as a foreign origin", got)
+	}
+	if !strings.EqualFold(skins.Hostname(), manifest.Hostname()) {
+		t.Fatalf("SkinsBaseURL names host %q but the product is published at %q",
+			skins.Hostname(), manifest.Hostname())
+	}
+}
+
+
+// TestTheNebulaPanelIsNotConfiguredWithoutABuildValue is the honest state of
+// the second sign-in: a build that names no panel cannot offer it, and says
+// not_configured rather than a session it does not have.
+func TestTheNebulaPanelIsNotConfiguredWithoutABuildValue(t *testing.T) {
+	saved := NebulaPanelURL
+	defer func() { NebulaPanelURL = saved }()
+
+	NebulaPanelURL = ""
+	if NebulaPanelConfigured() {
+		t.Fatal("an empty panel address is not a configuration")
+	}
+	NebulaPanelURL = "https://panel.example.test"
+	if !NebulaPanelConfigured() {
+		t.Fatal("a named panel address is a configuration")
 	}
 }
