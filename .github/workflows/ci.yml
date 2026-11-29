@@ -64,6 +64,15 @@ jobs:
       # in at build time: the launcher has to know where its own updates and the
       # client's releases come from, and which application the sign-in uses. The
       # client ID is public, never a secret.
+      - name: Generate the Windows icon from the logo
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f frontend/dist/logo.png || { echo "::error::frontend/dist/logo.png is missing"; exit 1; }
+          go run ./cmd/nebula-icon -src frontend/dist/logo.png -out build/windows/icon.ico
+          mkdir -p build
+          cp frontend/dist/logo.png build/appicon.png
+
       - name: Build the launcher
         shell: bash
         env:
