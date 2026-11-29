@@ -104,12 +104,6 @@ jobs:
           LAUNCHER_MANIFEST_URL: https://installer.nebula.xyz.ci:39079/launcher/stable/launcher-manifest.json
           CLIENT_MANIFEST_URL: https://installer.nebula.xyz.ci:39079/client/stable/client-manifest.json
           MICROSOFT_CLIENT_ID: ff21113e-815a-4837-bd33-5b32978c4e19
-        env:
-          GOOS: windows
-          GOARCH: amd64
-          CGO_ENABLED: "1"
-          CC: x86_64-w64-mingw32-gcc
-          CXX: x86_64-w64-mingw32-g++
         run: |
           set -euo pipefail
           ldflags="-s -w"

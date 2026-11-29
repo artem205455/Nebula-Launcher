@@ -174,11 +174,17 @@ func Read(icoPath string) ([]Frame, error) {
 		if width != height {
 			return nil, fmt.Errorf("frame %d is %dx%d; the Nebula mark is square", i, width, height)
 		}
-		if got := binary.LittleEndian.Uint16(entry[4:]); got != planes {
-			return nil, fmt.Errorf("frame %d has %d colour planes, want %d", i, got, planes)
-		}
-		if got := binary.LittleEndian.Uint16(entry[6:]); got != bitsPerPixel {
-			return nil, fmt.Errorf("frame %d is %d bits per pixel, want %d", i, got, bitsPerPixel)
+		gotPlanes := binary.LittleEndian.Uint16(entry[4:])
+		gotBitsPerPixel := binary.LittleEndian.Uint16(entry[6:])
+		// Wails may emit PNG-compressed ICO entries with both fields unset
+		// (0/0). Our own writer uses the explicit 1/32 form. Both are valid
+		// for these PNG payloads; the decoded dimensions and pixels are checked
+		// below, so the header is not used as a substitute for image validation.
+		if !((gotPlanes == planes && gotBitsPerPixel == bitsPerPixel) ||
+			(gotPlanes == 0 && (gotBitsPerPixel == 0 || gotBitsPerPixel == bitsPerPixel))) {
+			return nil, fmt.Errorf(
+				"frame %d has unsupported ICO colour metadata (%d planes, %d bits per pixel)",
+				i, gotPlanes, gotBitsPerPixel)
 		}
 		size := int(binary.LittleEndian.Uint32(entry[8:]))
 		offset := int(binary.LittleEndian.Uint32(entry[12:]))

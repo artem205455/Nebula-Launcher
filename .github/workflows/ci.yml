@@ -22,11 +22,15 @@ jobs:
   test:
     name: test
     runs-on: [self-hosted, linux, x64]
-    env:
-      TMPDIR: ${{ runner.temp }}/nebula-tmp
-      GOTMPDIR: ${{ runner.temp }}/nebula-go-tmp
     steps:
       - uses: actions/checkout@v4
+      - name: Configure runner temporary directories
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/nebula-tmp" "$RUNNER_TEMP/nebula-go-tmp"
+          printf 'TMPDIR=%s\nGOTMPDIR=%s\n' "$RUNNER_TEMP/nebula-tmp" "$RUNNER_TEMP/nebula-go-tmp" >> "$GITHUB_ENV"
+
 
       - name: Diagnose runner storage and prepare temporary space
         shell: bash
@@ -64,11 +68,15 @@ jobs:
   build:
     name: build
     runs-on: [self-hosted, linux, x64]
-    env:
-      TMPDIR: ${{ runner.temp }}/nebula-tmp
-      GOTMPDIR: ${{ runner.temp }}/nebula-go-tmp
     steps:
       - uses: actions/checkout@v4
+      - name: Configure runner temporary directories
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/nebula-tmp" "$RUNNER_TEMP/nebula-go-tmp"
+          printf 'TMPDIR=%s\nGOTMPDIR=%s\n' "$RUNNER_TEMP/nebula-tmp" "$RUNNER_TEMP/nebula-go-tmp" >> "$GITHUB_ENV"
+
 
       - name: Diagnose runner storage and prepare temporary space
         shell: bash
@@ -119,11 +127,6 @@ jobs:
           LAUNCHER_MANIFEST_URL: ${{ vars.LAUNCHER_MANIFEST_URL }}
           CLIENT_MANIFEST_URL: ${{ vars.CLIENT_MANIFEST_URL }}
           MICROSOFT_CLIENT_ID: ff21113e-815a-4837-bd33-5b32978c4e19
-          GOOS: windows
-          GOARCH: amd64
-          CGO_ENABLED: "1"
-          CC: x86_64-w64-mingw32-gcc
-          CXX: x86_64-w64-mingw32-g++
         run: |
           set -euo pipefail
           ldflags="-s -w"
