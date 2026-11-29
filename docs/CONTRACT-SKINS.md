@@ -131,7 +131,7 @@ GET /v1/lookup/minecraft/069a79f4-44e9-4726-a5be-fca90e38aaf5
 {
   "nebulaUuid": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
   "skin": {
-    "url": "https://skins.nebula.xyz.ci/v1/users/7c9e6679-7425-40de-944b-e07fc1f90ae7/skin.png",
+    "url": "https://installer.nebula.xyz.ci:39079/api/skins/v1/users/7c9e6679-7425-40de-944b-e07fc1f90ae7/skin.png",
     "sha256": "3f2c…",
     "model": "slim",
     "updatedAt": "2026-11-24T18:03:11Z"
@@ -282,8 +282,9 @@ concatenation. `link_codes` and `oauth_states` are pruned by expiry.
 
 | Setting | Default |
 | --- | --- |
-| API base | `https://skins.nebula.xyz.ci` |
-| listen | `127.0.0.1:39082` (TLS terminates in nginx/caddy) |
+| API base | `https://installer.nebula.xyz.ci:39079/api/skins` |
+| linking page | `https://nebula.xyz.ci/link`, the website's own page |
+| listen | `127.0.0.1:39083`, loopback only: the distribution server answers the API under `/api/skins/...` on its own address, and 39082 is that server's website |
 | access token | 1 hour, opaque, `nb_at_…` |
 | refresh token | 30 days, opaque, `nb_rt_…`, rotated on every use |
 | site session | 12 hours, `kind='site'`, cookie `HttpOnly; Secure; SameSite=Lax` |
@@ -300,7 +301,9 @@ concatenation. `link_codes` and `oauth_states` are pruned by expiry.
 
 ## 6. REST API
 
-Base: `https://skins.nebula.xyz.ci`. All bodies are `application/json` unless
+Base: `https://installer.nebula.xyz.ci:39079/api/skins` — the distribution
+server's own address, its gateway port and the prefix it publishes the API
+under. All bodies are `application/json` unless
 stated. All IDs are lowercase UUIDs with dashes. Errors are
 `{"error":"code","message":"text"}`.
 
@@ -326,7 +329,7 @@ Content-Type: application/json
 {
   "state": "q3J0…32-bytes-base64url",
   "code": "NBL-7K2Q-4F9D",
-  "url": "https://skins.nebula.xyz.ci/link?code=NBL-7K2Q-4F9D",
+  "url": "https://nebula.xyz.ci/link?code=NBL-7K2Q-4F9D",
   "expiresIn": 600
 }
 ```
@@ -373,7 +376,7 @@ GET /v1/users/7c9e6679-7425-40de-944b-e07fc1f90ae7
   "name": "Kirill",
   "accountType": "microsoft",
   "skin": {
-    "url": "https://skins.nebula.xyz.ci/v1/users/7c9e6679-…/skin.png",
+    "url": "https://installer.nebula.xyz.ci:39079/api/skins/v1/users/7c9e6679-…/skin.png",
     "sha256": "3f2c…",
     "model": "slim",
     "width": 64, "height": 64,
@@ -415,10 +418,10 @@ POST /v1/cosmetics
 {"nebulaUuids":["7c9e6679-7425-40de-944b-e07fc1f90ae7","…"]}
 200 {"players":[
   {"nebulaUuid":"7c9e6679-7425-40de-944b-e07fc1f90ae7","accountType":"nebula","name":"Night",
-   "skin":{"url":"https://skins.nebula.xyz.ci/v1/users/7c9e6679-…/skin.png","sha256":"3f2c…",
+   "skin":{"url":"https://installer.nebula.xyz.ci:39079/api/skins/v1/users/7c9e6679-…/skin.png","sha256":"3f2c…",
            "model":"classic","width":64,"height":64,"updatedAt":"2026-11-24T18:03:11Z"},
    "cape":{"id":3,"slug":"game-cape","name":"Game","kind":"nebula",
-           "url":"https://skins.nebula.xyz.ci/v1/capes/3/image.png","sha256":"9d10…",
+           "url":"https://installer.nebula.xyz.ci:39079/api/skins/v1/capes/3/image.png","sha256":"9d10…",
            "width":64,"height":32,"available":true,"updatedAt":"2026-11-24T18:03:11Z"},
    "version":"18f2c3d4e5f60718.14.3"}
 ]}
@@ -548,8 +551,9 @@ with it.
 6. **Rate limits** per IP and per user (§5); `429` with `Retry-After`.
 7. **No enumeration.** There is no "list users" endpoint; public reads are by
    UUID; the batch lookup is capped at 64 and rate-limited.
-8. **TLS only.** The process listens on `127.0.0.1`; nginx/caddy publishes
-   `skins.nebula.xyz.ci` with HSTS; no token is accepted over plain HTTP.
+8. **TLS only.** The process listens on `127.0.0.1:39083`; the distribution
+   server publishes it under `/api/skins` on its own HTTPS address, and the
+   website publishes the linking page. No token is accepted over plain HTTP.
 9. **No secrets in logs.** `Authorization`, `Cookie`, `Set-Cookie` and any
    `refresh` field are redacted; a test asserts that a token never appears in
    the server's output.
@@ -582,10 +586,10 @@ with it.
 | # | Decision | Recommendation |
 | --- | --- | --- |
 | 1 | Linking mechanism: **site chain + code** (no Microsoft token reaches Nebula Skins) or **direct verification** (one token, no site needed) | site chain; direct verification only if the site is delayed |
-| 2 | A **web redirect URI** `https://skins.nebula.xyz.ci/v1/auth/callback` added to the `Nebula-Client` registration, or a second registration for the site | the same registration, one more redirect URI |
+| 2 | A **web redirect URI** `https://nebula.xyz.ci/v1/auth/callback` added to the `Nebula-Client` registration, or a second registration for the site | the same registration, one more redirect URI |
 | 3 | The site backend: **PKCE, no client secret**, or a secret | PKCE; no secret anywhere |
 | 4 | Minecraft Services approval for the client ID (still unknown) | confirm with a real sign-in before the linking flow is claimed to work |
-| 5 | Host and port: `skins.nebula.xyz.ci` → `127.0.0.1:39082`, TLS in nginx/caddy | that host and port; the existing 39079–39081 stay |
+| 5 | Address: the API is a path, `/api/skins`, on the existing distribution server (`https://installer.nebula.xyz.ci:39079`), passed on to the service's loopback `127.0.0.1:39083` | that path and that port; no host, port or DNS record is added |
 | 6 | MySQL: version, database name, user, password, backup policy | MariaDB, `nebula_skins`, one user, daily `mysqldump` + skins directory |
 | 7 | Storage path and quota | `/var/lib/nebula-skins/skins`, 2 GB soft quota |
 | 8 | Guests: whether they exist, and how a guest proves who they are | decide before §2.3 is implemented; nothing is created now |

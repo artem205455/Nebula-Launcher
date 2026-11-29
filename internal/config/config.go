@@ -163,12 +163,15 @@ var (
 	// SkinsBaseURL is the Nebula Skins API this launcher connects to. The API
 	// is not a host of its own: it answers as a path on the distribution
 	// server that already publishes this product, so this address is that
-	// server's own address plus its prefix (/api/skins). It is https, and a
-	// build that overrides it must be too (internal/skins accepts plain http
-	// only on this machine, for a local run).
+	// server's own address and gateway port (39079) plus its prefix
+	// (/api/skins). The port is not optional: the service renders every skin
+	// and cape URL from the same base, and the launcher and the mod refuse
+	// an image whose origin differs from the base they were given. A build
+	// that overrides this value must keep the port and be https (internal/skins
+	// accepts plain http only on this machine, for a local run).
 	//
 	//	-ldflags "-X github.com/nebula-client/launcher/internal/config.SkinsBaseURL=https://..."
-	SkinsBaseURL = "https://installer.nebula.xyz.ci/api/skins"
+	SkinsBaseURL = "https://installer.nebula.xyz.ci:39079/api/skins"
 
 	// NebulaPanelURL is the Nebula Account panel this build would use for the
 	// second sign-in. It is empty in every build today: the panel's adapter
