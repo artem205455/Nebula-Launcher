@@ -206,7 +206,7 @@ func TestTheSkinsAddressIsAPrefixOnTheDistributionHost(t *testing.T) {
 	if err != nil || manifest.Host == "" {
 		t.Fatalf("ClientManifestURL = %q", ClientManifestURL)
 	}
-	if !strings.EqualFold(skins.Host, manifest.Host) {
+	if !strings.EqualFold(skins.Hostname(), manifest.Hostname()) {
 		t.Fatalf("SkinsBaseURL is %q but the product is already published at %q: "+
 			"the API is a path on that address, not a host of its own", skins.Host, manifest.Host)
 	}
