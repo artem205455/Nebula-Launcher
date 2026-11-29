@@ -24,7 +24,9 @@ func TestSupportedWindowsIsX64Only(t *testing.T) {
 }
 
 func TestThisBuildIsSupported(t *testing.T) {
-	if runtime.GOOS == "windows" && err := Supported(); err != nil {
-		t.Fatalf("this Windows build is not one the product supports: %v", err)
+	if runtime.GOOS == "windows" {
+		if err := Supported(); err != nil {
+			t.Fatalf("this Windows build is not one the product supports: %v", err)
+		}
 	}
 }

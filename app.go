@@ -28,6 +28,7 @@ import (
 	"github.com/nebula-client/launcher/internal/release"
 	"github.com/nebula-client/launcher/internal/settings"
 	"github.com/nebula-client/launcher/internal/shell"
+	"github.com/nebula-client/launcher/internal/skins"
 	"github.com/nebula-client/launcher/internal/version"
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -39,6 +40,7 @@ const (
 	eventError    = "launcher:error"
 	eventExit     = "launcher:exit"
 	eventUpdate   = "launcher:update"
+	eventSkins    = "launcher:skins"
 )
 
 // State is everything the UI renders, in one object, so a reload rebuilds the
@@ -95,6 +97,59 @@ type State struct {
 	ClientIDConfigured bool           `json:"clientIdConfigured"`
 	SignInState        string         `json:"signInState"`
 	SignInDetail       string         `json:"signInDetail"`
+
+	// Nebula Skins: the launcher's own connection to the Skins service, the
+	// skin the player shows, and the last skins of the history. It carries no
+	// token: the pair lives in its own protected vault.
+	Skins SkinsState `json:"skins"`
+
+	// NebulaAccount is the state of the second sign-in, the one a Nebula
+	// Account uses. No build has a provider for it yet, so it says
+	// not_configured instead of a session it does not have.
+	NebulaAccount NebulaAccountState `json:"nebulaAccount"`
+}
+
+// SkinsState is what the window shows about Nebula Skins.
+type SkinsState struct {
+	Configured bool   `json:"configured"`
+	Linked     bool   `json:"linked"`
+	UUID       string `json:"uuid"`
+	Name       string `json:"name"`
+	Model      string `json:"model"`
+	// Skin is the current skin, with its preview as a data URL.
+	Skin *SkinsSkin `json:"skin"`
+	// History is the last skins, newest first, without previews: a list of
+	// twenty images would be a megabyte in one event.
+	History []SkinsSkin `json:"history"`
+	// Status is idle, waiting, linked or error.
+	Status string `json:"status"`
+	Detail string `json:"detail"`
+	// Code and URL are the linking attempt the player finishes on the site.
+	Code string `json:"code"`
+	URL  string `json:"url"`
+}
+
+// SkinsSkin is one skin in the window.
+type SkinsSkin struct {
+	Preview   string `json:"preview"`
+	SHA256    string `json:"sha256"`
+	Model     string `json:"model"`
+	Width     int    `json:"width"`
+	Height    int    `json:"height"`
+	UpdatedAt string `json:"updatedAt"`
+	Current   bool   `json:"current"`
+}
+
+// NebulaAccountState is what the window shows about the second sign-in: the one
+// a Nebula Account uses, with no Minecraft licence and its own cosmetics.
+//
+// It is not configured in any build today. The panel's adapter
+// (docs/NEBULA-ACCOUNT-INTEGRATION.md) does not exist, and the window says so
+// rather than showing a session, a token or an account it does not have.
+type NebulaAccountState struct {
+	Configured bool   `json:"configured"`
+	Status     string `json:"status"`
+	Detail     string `json:"detail"`
 }
 
 // AccountInfo is what the window shows about the signed-in account. It carries
@@ -180,6 +235,16 @@ type App struct {
 	store        *account.Store
 	session      *account.Session
 	signInCancel context.CancelFunc
+
+	// Nebula Skins: the launcher's own client of the Skins API, the vault its
+	// pair lives in, and the one attempt that may be waiting. The pair never
+	// reaches the window, and no two calls on the vault run at once: two
+	// rotations of the same refresh token would end the session.
+	skins       *skins.Service
+	skinsCancel context.CancelFunc
+	skinsMu     sync.Mutex
+	previews    map[string]string
+	previewsMu  sync.Mutex
 }
 
 // NewApp constructs the application object.
@@ -199,6 +264,7 @@ func NewApp() *App {
 			ClientStatus:     "missing",
 			ClientIDConfigured: strings.TrimSpace(config.MicrosoftClientID) != "",
 			SignInState:      "idle",
+			NebulaAccount:    nebulaAccountState(),
 		},
 	}
 }
@@ -246,6 +312,8 @@ func (a *App) startup(ctx context.Context) {
 
 	a.openAccounts()
 	a.restoreAccount()
+	a.openSkins()
+	a.restoreSkins()
 
 	a.refresh()
 	go a.discoverJava()
@@ -257,10 +325,17 @@ func (a *App) shutdown(context.Context) {
 	a.closing = true
 	cancel := a.cancel
 	process := a.process
+	skinsCancel := a.skinsCancel
 	a.mu.Unlock()
 
 	if cancel != nil {
 		cancel()
+	}
+	// A linking attempt that is waiting for the site is a goroutine with a
+	// listener of its own: it is cancelled here, so the process can exit
+	// without one left behind.
+	if skinsCancel != nil {
+		skinsCancel()
 	}
 	// The game is not stopped: closing the launcher leaves Minecraft
 	// running. Only the work this process owns is cancelled, and copying its
@@ -881,6 +956,601 @@ func (a *App) QuitApp() {
 // Settings returns the current settings, for the settings panel.
 func (a *App) Settings() settings.Settings {
 	return *a.prefs()
+}
+
+// ---------- Nebula Skins ----------
+
+// The launcher's own connection to Nebula Skins.
+//
+// The Microsoft sign-in stays exactly where it is: this section never sees a
+// Microsoft token and never sends one anywhere. What it holds is the Skins
+// service's own pair (nb_at_… and nb_rt_…), in its own protected vault next
+// to accounts.dat and separate from it — forgetting one never touches the
+// other. No pair, no code and no address of the service ever reaches the
+// window, and the page loads nothing: every skin arrives as a data URL.
+var (
+	// errSkinsBusy is a call that arrived while another one holds the vault.
+	errSkinsBusy = errors.New("another Nebula Skins operation is already running")
+	// errSkinsExpired is an attempt whose code the site never confirmed.
+	errSkinsExpired = errors.New("the Nebula Skins linking code expired: connect again")
+	// errSkinsCancelled is an attempt the player stopped.
+	errSkinsCancelled = errors.New("the Nebula Skins connection was cancelled")
+)
+
+// SkinsConnect starts one attempt to connect the launcher to Nebula Skins.
+//
+// The identity is the one the launcher's own Microsoft chain proved — the
+// Minecraft UUID and the name in the session — never anything the window
+// sends. The call returns at once with the code the player types on the site;
+// the attempt itself is polled from a goroutine every two seconds.
+func (a *App) SkinsConnect() (State, error) {
+	service := a.currentSkins()
+	if service == nil || !service.Available() {
+		return a.snapshot(), fmt.Errorf("%w: build with -X github.com/nebula-client/launcher/internal/config.SkinsBaseURL=https://...", skins.ErrNotConfigured)
+	}
+	session := a.currentSession()
+	if session == nil || strings.TrimSpace(session.Profile.ID) == "" {
+		return a.snapshot(), fmt.Errorf("%w: sign in with Microsoft first", account.ErrUnauthorized)
+	}
+	a.mu.Lock()
+	if a.skinsCancel != nil {
+		a.mu.Unlock()
+		return a.snapshot(), errors.New("a Nebula Skins connection is already waiting")
+	}
+	ctx, cancel := context.WithCancel(a.ctx)
+	a.skinsCancel = cancel
+	a.state.Skins.Configured = true
+	a.state.Skins.Status = "waiting"
+	a.state.Skins.Detail = ""
+	a.state.Skins.Code = ""
+	a.state.Skins.URL = ""
+	a.mu.Unlock()
+	a.emitSkins()
+
+	go a.runSkinsLink(ctx, cancel, service, session.Profile.ID, session.Profile.Name)
+	return a.snapshot(), nil
+}
+
+// SkinsCancel stops an attempt that is waiting for the site. Its listener is
+// closed, so a code confirmed afterwards has nowhere to come back to, and the
+// poll ends on its next tick.
+func (a *App) SkinsCancel() (State, error) {
+	a.mu.Lock()
+	cancel := a.skinsCancel
+	a.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	return a.snapshot(), nil
+}
+
+// SkinsDisconnect forgets the Skins pair and its file. The Microsoft account
+// is untouched: this is not a sign-out of the launcher, and the game still
+// launches as the same player.
+func (a *App) SkinsDisconnect() (State, error) {
+	a.mu.Lock()
+	cancel := a.skinsCancel
+	a.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	service := a.currentSkins()
+	if service == nil {
+		return a.snapshot(), nil
+	}
+	// The vault's calls are serialised with the poll's own: a poll that is
+	// still in flight finishes first, so a pair it just saved cannot be
+	// written back after the file is removed.
+	a.skinsMu.Lock()
+	err := service.SignOut()
+	a.skinsMu.Unlock()
+	if err != nil {
+		a.skinsFailure(err)
+		return a.snapshot(), err
+	}
+	a.mu.Lock()
+	a.state.Skins = SkinsState{Configured: service.Available(), Status: "idle"}
+	if !service.Available() {
+		a.state.Skins.Status = "missing"
+	}
+	a.mu.Unlock()
+	a.clearPreviews()
+	// The game directory no longer names an identity the launcher holds: the
+	// mod draws the game's own skins again (§2.2, step 5).
+	if err := skins.RemoveClientSettings(a.snapshot().GameDir); err != nil {
+		a.logger.Printf("skins: the client's settings could not be removed: %v", err)
+	}
+	a.emitSkins()
+	a.logger.Printf("skins: the launcher is disconnected from Nebula Skins")
+	return a.snapshot(), nil
+}
+
+// SkinsRefresh re-reads the launcher's own profile, its current skin and the
+// last skins, so the page shows what the service holds now rather than what
+// was there when the connection finished.
+func (a *App) SkinsRefresh() (State, error) {
+	if _, _, linked := a.skinsIdentity(); !linked {
+		return a.snapshot(), fmt.Errorf("%w: connect to Nebula Skins first", skins.ErrNoSession)
+	}
+	err := a.skinsOperation(a.ctx, true, func(ctx context.Context, service *skins.Service) error {
+		return a.syncSkins(ctx, service)
+	})
+	if err != nil {
+		a.skinsFailure(err)
+		return a.snapshot(), err
+	}
+	return a.snapshot(), nil
+}
+
+// UploadSkin sets one skin: the model is classic or slim, and the file is the
+// PNG itself, as a data URL the window read from the player's disk.
+//
+// The model and the bytes are checked before the service sees them, so a wrong
+// file is a sentence at once rather than a round trip and a refusal. The
+// window's model and the file it picked are never trusted as identity: the
+// answer the service gives is what the page then shows.
+func (a *App) UploadSkin(model, dataURL string) (State, error) {
+	file, err := skins.DecodeDataURL(dataURL)
+	if err != nil {
+		return a.snapshot(), err
+	}
+	service := a.currentSkins()
+	if service == nil || !service.Available() {
+		return a.snapshot(), fmt.Errorf("%w: this build has no Nebula Skins address", skins.ErrNotConfigured)
+	}
+	a.mu.Lock()
+	a.state.Skins.Status = "uploading"
+	a.mu.Unlock()
+	a.emitSkins()
+
+	err = a.skinsOperation(a.ctx, true, func(ctx context.Context, service *skins.Service) error {
+		skin, changed, uploadErr := service.Upload(ctx, model, file)
+		if uploadErr != nil {
+			return uploadErr
+		}
+		a.logger.Printf("skins: %s is the current skin (%s, %dx%d, changed=%t)",
+			skin.SHA256, skin.Model, skin.Width, skin.Height, changed)
+		return a.syncSkins(ctx, service)
+	})
+	if err != nil {
+		a.skinsFailure(err)
+		return a.snapshot(), err
+	}
+	return a.snapshot(), nil
+}
+
+// DeleteSkin clears the current skin on the service. Every file stays in the
+// history, so what the player showed before is still there.
+func (a *App) DeleteSkin() (State, error) {
+	service := a.currentSkins()
+	if service == nil || !service.Available() {
+		return a.snapshot(), fmt.Errorf("%w: this build has no Nebula Skins address", skins.ErrNotConfigured)
+	}
+	a.mu.Lock()
+	a.state.Skins.Status = "removing"
+	a.mu.Unlock()
+	a.emitSkins()
+
+	err := a.skinsOperation(a.ctx, true, func(ctx context.Context, service *skins.Service) error {
+		if deleteErr := service.Delete(ctx); deleteErr != nil {
+			return deleteErr
+		}
+		a.logger.Printf("skins: the current skin was removed")
+		return a.syncSkins(ctx, service)
+	})
+	if err != nil {
+		a.skinsFailure(err)
+		return a.snapshot(), err
+	}
+	return a.snapshot(), nil
+}
+
+// openSkins opens the Skins vault: one file, encrypted with the same Windows
+// protector as accounts.dat, and a vault of its own.
+func (a *App) openSkins() {
+	store, err := skins.OpenStore(filepath.Join(paths.DataDir(), "skins.dat"), account.DefaultProtector())
+	if err != nil {
+		// A vault this user cannot read is not a reason to refuse to start:
+		// connecting again replaces it.
+		a.logger.Printf("skins: %v", err)
+	}
+	service := skins.New(skins.Config{Store: store})
+	configured := service.Available()
+	uuid, name, linked := service.Identity()
+
+	a.mu.Lock()
+	a.skins = service
+	a.state.Skins = SkinsState{Configured: configured, Status: "idle"}
+	if !configured {
+		a.state.Skins.Status = "missing"
+		a.state.Skins.Detail = "this build has no Nebula Skins address"
+	}
+	if linked {
+		a.state.Skins.Linked = true
+		a.state.Skins.UUID = uuid
+		a.state.Skins.Name = name
+		a.state.Skins.Status = "linked"
+	}
+	a.mu.Unlock()
+	a.logger.Printf("skins: configured=%t linked=%t", configured, linked)
+}
+
+// restoreSkins reads what the vault already holds without waiting for the
+// player, so a launcher that is connected shows its current skin at once.
+//
+// A service that cannot be reached is a line in the log and a sentence on the
+// Skins page, not a failure banner: nothing was launched, and the attempt to
+// read a skin must not look like a broken launcher.
+func (a *App) restoreSkins() {
+	if _, _, linked := a.skinsIdentity(); !linked {
+		return
+	}
+	go func() {
+		err := a.skinsOperation(a.ctx, true, func(ctx context.Context, service *skins.Service) error {
+			return a.syncSkins(ctx, service)
+		})
+		if err == nil {
+			return
+		}
+		a.logger.Printf("skins: the stored session could not be read: %v", err)
+		a.mu.Lock()
+		if a.state.Skins.Status != "error" {
+			a.state.Skins.Detail = err.Error()
+		}
+		a.mu.Unlock()
+		a.emitSkins()
+	}()
+}
+
+// skinsOperation runs one call to Nebula Skins with the vault's calls
+// serialised. Two calls at once would rotate the same refresh token twice, and
+// the service's reuse detection would end the session (§7), so one runs at a
+// time; the poll — which is idempotent and repeats — is skipped instead of
+// waiting behind an upload the player just pressed.
+func (a *App) skinsOperation(parent context.Context, wait bool, run func(ctx context.Context, service *skins.Service) error) error {
+	service := a.currentSkins()
+	if service == nil || !service.Available() {
+		return skins.ErrNotConfigured
+	}
+	if wait {
+		a.skinsMu.Lock()
+	} else if !a.skinsMu.TryLock() {
+		return errSkinsBusy
+	}
+	defer a.skinsMu.Unlock()
+
+	if parent == nil {
+		parent = a.ctx
+	}
+	ctx, cancel := context.WithTimeout(parent, config.SkinsOpTimeout)
+	defer cancel()
+	return run(ctx, service)
+}
+
+// runSkinsLink is the goroutine behind SkinsConnect: one attempt, one code,
+// and a poll every two seconds until the site confirms it, the code expires,
+// or the player cancels.
+func (a *App) runSkinsLink(ctx context.Context, cancel context.CancelFunc, service *skins.Service, uuid, name string) {
+	defer cancel()
+	defer a.settleSkinsLink()
+
+	attempt, stop := context.WithTimeout(ctx, config.SkinsLinkTimeout)
+	defer stop()
+
+	callback, err := skins.OpenCallback()
+	if err != nil {
+		a.skinsFailure(err)
+		return
+	}
+	defer callback.Close()
+
+	link, err := service.StartLink(attempt, uuid, name, callback.URL())
+	if err != nil {
+		a.skinsFailure(err)
+		return
+	}
+	a.mu.Lock()
+	a.state.Skins.Status = "waiting"
+	a.state.Skins.Code = link.Code
+	a.state.Skins.URL = link.URL
+	a.state.Skins.Detail = ""
+	a.mu.Unlock()
+	a.emitSkins()
+	a.logger.Printf("skins: the code %s is waiting for the site", link.Code)
+
+	ticker := time.NewTicker(config.SkinsPollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-attempt.Done():
+			if ctx.Err() != nil {
+				a.logger.Printf("skins: the connection was cancelled")
+				a.skinsFailure(errSkinsCancelled)
+			} else {
+				a.skinsFailure(errSkinsExpired)
+			}
+			return
+		case <-ticker.C:
+		}
+
+		poll, err := a.pollSkinsLink(attempt, link.State)
+		if err != nil {
+			switch {
+			case errors.Is(err, errSkinsBusy):
+				// An upload holds the vault: the next tick asks again.
+				continue
+			case errors.Is(err, skins.ErrNetwork):
+				// A blip is not the end of the attempt: the code is
+				// still good, and the next tick asks again.
+				a.logger.Printf("skins: the poll did not reach the service: %v", err)
+				continue
+			}
+			a.skinsFailure(err)
+			return
+		}
+		switch poll.Status {
+		case "pending":
+			continue
+		case "confirmed":
+			a.logger.Printf("skins: the site confirmed the connection")
+			a.linkConfirmed()
+			return
+		case "expired":
+			a.skinsFailure(errSkinsExpired)
+			return
+		default:
+			a.skinsFailure(fmt.Errorf("%w: the link answered %q", skins.ErrBadAnswer, poll.Status))
+			return
+		}
+	}
+}
+
+// pollSkinsLink asks where the attempt stands. A poll that arrives while
+// another call holds the vault is skipped, and the next tick asks again.
+func (a *App) pollSkinsLink(parent context.Context, state string) (skins.Poll, error) {
+	var poll skins.Poll
+	err := a.skinsOperation(parent, false, func(ctx context.Context, service *skins.Service) error {
+		answer, pollErr := service.PollLink(ctx, state)
+		if pollErr != nil {
+			return pollErr
+		}
+		poll = answer
+		return nil
+	})
+	return poll, err
+}
+
+// linkConfirmed finishes an attempt the site confirmed: the pair is already in
+// the vault, and the profile and the history follow it.
+func (a *App) linkConfirmed() {
+	a.mu.Lock()
+	a.state.Skins.Status = "linked"
+	a.state.Skins.Detail = ""
+	a.mu.Unlock()
+	a.emitSkins()
+
+	err := a.skinsOperation(a.ctx, true, func(ctx context.Context, service *skins.Service) error {
+		return a.syncSkins(ctx, service)
+	})
+	if err != nil {
+		a.skinsFailure(err)
+	}
+}
+
+// settleSkinsLink clears the attempt's slot, its code and its address. What
+// happened is the status the caller already set; this says nothing itself.
+func (a *App) settleSkinsLink() {
+	a.mu.Lock()
+	a.skinsCancel = nil
+	a.state.Skins.Code = ""
+	a.state.Skins.URL = ""
+	a.mu.Unlock()
+	a.emitSkins()
+}
+
+// skinsFailure publishes a refusal or a cancellation on the Skins page. It is
+// not the launch banner: nothing was launched, and the page the player is on
+// explains it where the connection is.
+func (a *App) skinsFailure(err error) {
+	message := "the connection to Nebula Skins failed"
+	if err != nil && strings.TrimSpace(err.Error()) != "" {
+		message = err.Error()
+	}
+	a.logger.Printf("skins: %s", message)
+
+	a.mu.Lock()
+	if errors.Is(err, errSkinsCancelled) {
+		a.state.Skins.Status = "idle"
+		a.state.Skins.Detail = ""
+	} else {
+		a.state.Skins.Status = "error"
+		a.state.Skins.Detail = message
+	}
+	// A pair the service no longer accepts is not a session the page can
+	// use: it offers Connect again, and the vault keeps its file until the
+	// player disconnects.
+	if errors.Is(err, skins.ErrNoSession) || errors.Is(err, skins.ErrExpired) {
+		a.state.Skins.Linked = false
+	}
+	a.mu.Unlock()
+	a.emitSkins()
+}
+
+// syncSkins reads the profile, the current skin and the last skins, and
+// publishes them. It never invents a skin: an answer it cannot read is an
+// error the caller explains, not a blank picture.
+func (a *App) syncSkins(ctx context.Context, service *skins.Service) error {
+	profile, err := service.Me(ctx)
+	if err != nil {
+		return err
+	}
+
+	current := describeSkinsSkin(profile.Skin, true)
+	if profile.Skin != nil {
+		current.Preview = a.skinPreview(ctx, service, *profile.Skin)
+	}
+
+	// The history is the last skins the service kept. A history that cannot
+	// be read is a logged refusal: the current skin is already known, and the
+	// page shows it without the list rather than nothing at all.
+	entries := make([]SkinsSkin, 0, skins.HistoryLimit)
+	history, historyErr := service.History(ctx)
+	if historyErr != nil {
+		a.logger.Printf("skins: the history could not be read: %v", historyErr)
+	}
+	for i := range history {
+		entry := describeSkinsSkin(&history[i], history[i].Current)
+		entry.Preview = a.skinPreview(ctx, service, history[i])
+		entries = append(entries, entry)
+	}
+
+	model := ""
+	if profile.Skin != nil {
+		model = strings.ToLower(strings.TrimSpace(profile.Skin.Model))
+	}
+
+	a.mu.Lock()
+	a.state.Skins.Configured = service.Available()
+	a.state.Skins.Linked = true
+	a.state.Skins.UUID = profile.UUID
+	a.state.Skins.Name = profile.Name
+	a.state.Skins.Model = model
+	a.state.Skins.Status = "linked"
+	a.state.Skins.Detail = ""
+	a.state.Skins.Code = ""
+	a.state.Skins.URL = ""
+	a.state.Skins.Skin = nil
+	if profile.Skin != nil {
+		a.state.Skins.Skin = &current
+	}
+	a.state.Skins.History = entries
+	a.mu.Unlock()
+	a.emitSkins()
+
+	// The mod reads this one file and nothing else of the launcher's
+	// (§2.2, step 5): the game draws the skins of the players who are
+	// Nebula users, so it needs the Nebula UUID of its own player and the
+	// API's address. A launcher that cannot write it is a logged refusal —
+	// the page it just filled is not the mod's business.
+	if err := skins.WriteClientSettings(a.snapshot().GameDir, profile.UUID, service.BaseURL()); err != nil {
+		a.logger.Printf("skins: the client's settings could not be written: %v", err)
+	}
+	return nil
+}
+
+// describeSkinsSkin is one skin as the window draws it, without a preview: a
+// preview is fetched for the skin on screen and for each of the history's own,
+// and one that cannot be read is a hole the row shows.
+func describeSkinsSkin(skin *skins.Skin, current bool) SkinsSkin {
+	if skin == nil {
+		return SkinsSkin{}
+	}
+	return SkinsSkin{
+		SHA256:    skin.SHA256,
+		Model:     skin.Model,
+		Width:     skin.Width,
+		Height:    skin.Height,
+		UpdatedAt: skin.UpdatedAt,
+		Current:   current,
+	}
+}
+
+// skinPreview is one skin file as a data URL: from the cache when its digest
+// is known, and fetched once when it is not. The fetch is bounded by its own
+// short timeout, so a page the player is waiting for never waits a minute for
+// one picture that a broken host will never answer.
+func (a *App) skinPreview(ctx context.Context, service *skins.Service, skin skins.Skin) string {
+	sha := strings.ToLower(strings.TrimSpace(skin.SHA256))
+	if sha != "" {
+		a.previewsMu.Lock()
+		cached, ok := a.previews[sha]
+		a.previewsMu.Unlock()
+		if ok {
+			return cached
+		}
+	}
+	if sha == "" {
+		// A file is read with the digest the answer named, and an answer
+		// without one is not a picture this launcher can verify: no fetch,
+		// and the page shows the row without a preview.
+		a.logger.Printf("skins: a preview was skipped, because the answer named no digest")
+		return ""
+	}
+	fetchCtx, cancel := context.WithTimeout(ctx, config.SkinsPreviewTimeout)
+	defer cancel()
+	file, err := service.SkinPNG(fetchCtx, skin.URL, sha)
+	if err != nil {
+		a.logger.Printf("skins: the file of %s could not be read: %v", sha, err)
+		return ""
+	}
+	data := skins.DataURL(file)
+	if data == "" || sha == "" {
+		return data
+	}
+	a.previewsMu.Lock()
+	if a.previews == nil {
+		a.previews = map[string]string{}
+	}
+	a.previews[sha] = data
+	a.previewsMu.Unlock()
+	return data
+}
+
+// clearPreviews drops the cached pictures: another player's skins are not
+// this player's, and a disconnected launcher shows none.
+func (a *App) clearPreviews() {
+	a.previewsMu.Lock()
+	a.previews = map[string]string{}
+	a.previewsMu.Unlock()
+}
+
+// emitSkins publishes the Skins state on its own event. It is the one channel
+// that changes while an attempt waits, so a tick of the poll reaches the
+// window through it and not through a whole state event.
+func (a *App) emitSkins() {
+	state := a.snapshot()
+	a.emit(eventSkins, state.Skins)
+}
+
+func (a *App) currentSkins() *skins.Service {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.skins
+}
+
+// skinsIdentity is who the launcher is connected to Nebula Skins as, from the
+// vault alone: no network, no token in the answer.
+func (a *App) skinsIdentity() (string, string, bool) {
+	service := a.currentSkins()
+	if service == nil {
+		return "", "", false
+	}
+	return service.Identity()
+}
+
+// NebulaAccount is the state of the second sign-in.
+//
+// A build with no panel address, and a build with one and no adapter, answer
+// not_configured: nothing here invents a session, a token or an account, and
+// the Microsoft sign-in is untouched.
+func (a *App) NebulaAccount() (NebulaAccountState, error) {
+	return nebulaAccountState(), nil
+}
+
+// nebulaAccountState is what the window shows: the address a build carries, and
+// whether this build can use it at all.
+func nebulaAccountState() NebulaAccountState {
+	if !config.NebulaPanelConfigured() {
+		return NebulaAccountState{
+			Status: "not_configured",
+			Detail: "this build has no Nebula Account panel address",
+		}
+	}
+	return NebulaAccountState{
+		Configured: true,
+		Status:     "not_configured",
+		Detail:     "this build has no Nebula Account provider yet",
+	}
 }
 
 // ---------- internals ----------

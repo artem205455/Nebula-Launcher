@@ -1,9 +1,10 @@
 # Nebula Skins — contract
 
-The agreement between **Nebula Skins** (a new service and its website), **Nebula
-Launcher** and **Nebula Client** (the Forge 1.8.9 mod). This file is the canonical
-copy until the `Nebula-Skins` repository exists; it then moves there and this copy
-becomes a pointer.
+The agreement between **Nebula Skins** (the service in `Nebula-Installer/skins`,
+placed behind the existing distribution server, and the page on the existing
+website), **Nebula Launcher** and **Nebula Client** (the Forge 1.8.9 mod). This
+file is the canonical copy until the `Nebula-Skins` repository exists; it then
+moves there and this copy becomes a pointer.
 
 `docs/CONTRACT.md` remains the agreement between the installer, the launcher and
 the client for installing and launching. This document is only about identity and
@@ -20,8 +21,10 @@ skins, and it changes nothing in that agreement.
 * No server plugin, no server-side skin distribution, no license bypass. A skin
   is client-side cosmetics: the game is still launched as a real Microsoft
   account that owns Minecraft Java Edition.
-* The release server (`nebula-server`, ports 39079/39080/39081) is untouched.
-  Nebula Skins is a separate process on its own port.
+* The release server (`nebula-server`, ports 39079/39080/39081) already
+  publishes the product's public address. Nebula Skins is placed **behind** it
+  as a path, `/api/skins/…`, and its own process stays on the loopback: no
+  host, no port and no DNS record is added for it.
 
 ## 1. Terms
 
@@ -128,7 +131,7 @@ GET /v1/lookup/minecraft/069a79f4-44e9-4726-a5be-fca90e38aaf5
 {
   "nebulaUuid": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
   "skin": {
-    "url": "https://skins.nebula.xyz.ci/v1/users/7c9e6679-7425-40de-944b-e07fc1f90ae7/skin.png",
+    "url": "https://installer.nebula.xyz.ci:39079/api/skins/v1/users/7c9e6679-7425-40de-944b-e07fc1f90ae7/skin.png",
     "sha256": "3f2c…",
     "model": "slim",
     "updatedAt": "2026-11-24T18:03:11Z"
@@ -161,6 +164,7 @@ tokens, name history or email.
 | --- | --- |
 | `GET /v1/users/{nebula_uuid}`, `/skin.png`, `/v1/lookup/minecraft/{uuid}` | **public**, rate-limited (§5) |
 | `POST /v1/lookup/minecraft` | **public**, one batch a minute by address (§5) |
+| `POST /v1/cosmetics` | **public**, one batch a minute by address (§5) |
 | `POST /v1/link/start`, `GET /v1/link/{state}` | **public**, rate-limited, single use by `state` |
 | `POST /v1/auth/callback`, `POST /v1/link/confirm` | the **site session** (browser cookie), never the API |
 | `GET /v1/me`, `POST /v1/me/skin`, `DELETE /v1/me/skin`, `POST /v1/logout` | **Nebula access token** |
@@ -278,8 +282,9 @@ concatenation. `link_codes` and `oauth_states` are pruned by expiry.
 
 | Setting | Default |
 | --- | --- |
-| API base | `https://skins.nebula.xyz.ci` |
-| listen | `127.0.0.1:39082` (TLS terminates in nginx/caddy) |
+| API base | `https://installer.nebula.xyz.ci:39079/api/skins` |
+| linking page | `https://nebula.xyz.ci/link`, the website's own page |
+| listen | `127.0.0.1:39083`, loopback only: the distribution server answers the API under `/api/skins/...` on its own address, and 39082 is that server's website |
 | access token | 1 hour, opaque, `nb_at_…` |
 | refresh token | 30 days, opaque, `nb_rt_…`, rotated on every use |
 | site session | 12 hours, `kind='site'`, cookie `HttpOnly; Secure; SameSite=Lax` |
@@ -288,6 +293,7 @@ concatenation. `link_codes` and `oauth_states` are pruned by expiry.
 | public reads | 120/min per IP |
 | single lookup | 60/min per IP |
 | batch lookup | 1/min per IP, at most 64 UUIDs in it |
+| cosmetics batch | 1/min per IP, at most 64 UUIDs in it, `max-age=300` |
 | auth endpoints | 20 rps per IP |
 | skin cache | `max-age=31536000, immutable`, `ETag` = sha256 |
 | profile cache | `max-age=60`, `ETag` from `updatedAt` |
@@ -295,7 +301,9 @@ concatenation. `link_codes` and `oauth_states` are pruned by expiry.
 
 ## 6. REST API
 
-Base: `https://skins.nebula.xyz.ci`. All bodies are `application/json` unless
+Base: `https://installer.nebula.xyz.ci:39079/api/skins` — the distribution
+server's own address, its gateway port and the prefix it publishes the API
+under. All bodies are `application/json` unless
 stated. All IDs are lowercase UUIDs with dashes. Errors are
 `{"error":"code","message":"text"}`.
 
@@ -321,7 +329,7 @@ Content-Type: application/json
 {
   "state": "q3J0…32-bytes-base64url",
   "code": "NBL-7K2Q-4F9D",
-  "url": "https://skins.nebula.xyz.ci/link?code=NBL-7K2Q-4F9D",
+  "url": "https://nebula.xyz.ci/link?code=NBL-7K2Q-4F9D",
   "expiresIn": 600
 }
 ```
@@ -368,7 +376,7 @@ GET /v1/users/7c9e6679-7425-40de-944b-e07fc1f90ae7
   "name": "Kirill",
   "accountType": "microsoft",
   "skin": {
-    "url": "https://skins.nebula.xyz.ci/v1/users/7c9e6679-…/skin.png",
+    "url": "https://installer.nebula.xyz.ci:39079/api/skins/v1/users/7c9e6679-…/skin.png",
     "sha256": "3f2c…",
     "model": "slim",
     "width": 64, "height": 64,
@@ -404,6 +412,46 @@ POST /v1/lookup/minecraft
 The results follow the request, one entry per distinct UUID, and a UUID that is
 not linked is simply absent: a tab list with one player who has no Nebula
 profile gets the rest.
+
+```http
+POST /v1/cosmetics
+{"nebulaUuids":["7c9e6679-7425-40de-944b-e07fc1f90ae7","…"]}
+200 {"players":[
+  {"nebulaUuid":"7c9e6679-7425-40de-944b-e07fc1f90ae7","accountType":"nebula","name":"Night",
+   "skin":{"url":"https://installer.nebula.xyz.ci:39079/api/skins/v1/users/7c9e6679-…/skin.png","sha256":"3f2c…",
+           "model":"classic","width":64,"height":64,"updatedAt":"2026-11-24T18:03:11Z"},
+   "cape":{"id":3,"slug":"game-cape","name":"Game","kind":"nebula",
+           "url":"https://installer.nebula.xyz.ci:39079/api/skins/v1/capes/3/image.png","sha256":"9d10…",
+           "width":64,"height":32,"available":true,"updatedAt":"2026-11-24T18:03:11Z"},
+   "version":"18f2c3d4e5f60718.14.3"}
+]}
+400 {"error":"invalid_request","message":"nebulaUuids must hold at least one UUID"}
+400 {"error":"invalid_request","message":"every nebulaUuids entry must be a UUID"}
+400 {"error":"too_many","message":"at most 64 UUIDs per request"}
+429 {"error":"rate_limited","message":"one batch per minute (a batch counts as 64 lookups)","retryAfter":60}
+```
+
+This is the batch the game itself asks for. A tab list and every rendered
+player are Minecraft identities, so the mod resolves them once through
+`POST /v1/lookup/minecraft` above (§2.4) and then asks here for the Nebula
+UUIDs it found. The answer is by **Nebula UUID**, and a name is never a key: two
+players with one display name are two players.
+
+`skin` and `cape` are `null` for a Microsoft account and for a type this service
+does not recognise: a Microsoft account shows Mojang's own cosmetics, and the
+two identities are never mixed in the game (§2.2). A UUID that is not an
+identity here is absent from `players`, duplicates are answered once, and
+`version` changes when the skin or the cape changes — it names the row's own
+timestamp and the two entries it shows, because the timestamp counts whole
+seconds — so a client that holds the same value draws the texture it already
+has (§8). A skin names its `model`, and the two models are `classic` and
+`slim` (§4).
+
+The batch is **public** and carries no token: a skin and a cape are public, as a
+profile is, and the mod holds no credential at all (§7). One batch is one
+request per address per minute, whatever its size (§5), and a rejected batch
+spends that window before its body is read — a client that sends a broken body
+cannot flood this service.
 
 ### 6.5 The caller's own account
 
@@ -481,6 +529,7 @@ Authorization: Bearer nb_at_…
 | `/v1/users/{u}/skin.png` | `Cache-Control: public, max-age=31536000, immutable`, `ETag: "<sha256>"`, `Content-Length`, `Last-Modified` |
 | `/v1/users/{u}` | `Cache-Control: public, max-age=60`, `ETag` from `updatedAt` |
 | `/v1/lookup/minecraft/…` | `Cache-Control: public, max-age=300` |
+| `/v1/cosmetics` | `Cache-Control: public, max-age=300` |
 | errors | `Cache-Control: no-store` |
 
 The mod caches in memory for 10 minutes and on disk for 24 hours per Minecraft
@@ -502,8 +551,9 @@ with it.
 6. **Rate limits** per IP and per user (§5); `429` with `Retry-After`.
 7. **No enumeration.** There is no "list users" endpoint; public reads are by
    UUID; the batch lookup is capped at 64 and rate-limited.
-8. **TLS only.** The process listens on `127.0.0.1`; nginx/caddy publishes
-   `skins.nebula.xyz.ci` with HSTS; no token is accepted over plain HTTP.
+8. **TLS only.** The process listens on `127.0.0.1:39083`; the distribution
+   server publishes it under `/api/skins` on its own HTTPS address, and the
+   website publishes the linking page. No token is accepted over plain HTTP.
 9. **No secrets in logs.** `Authorization`, `Cookie`, `Set-Cookie` and any
    `refresh` field are redacted; a test asserts that a token never appears in
    the server's output.
@@ -536,10 +586,10 @@ with it.
 | # | Decision | Recommendation |
 | --- | --- | --- |
 | 1 | Linking mechanism: **site chain + code** (no Microsoft token reaches Nebula Skins) or **direct verification** (one token, no site needed) | site chain; direct verification only if the site is delayed |
-| 2 | A **web redirect URI** `https://skins.nebula.xyz.ci/v1/auth/callback` added to the `Nebula-Client` registration, or a second registration for the site | the same registration, one more redirect URI |
+| 2 | A **web redirect URI** `https://nebula.xyz.ci/v1/auth/callback` added to the `Nebula-Client` registration, or a second registration for the site | the same registration, one more redirect URI |
 | 3 | The site backend: **PKCE, no client secret**, or a secret | PKCE; no secret anywhere |
 | 4 | Minecraft Services approval for the client ID (still unknown) | confirm with a real sign-in before the linking flow is claimed to work |
-| 5 | Host and port: `skins.nebula.xyz.ci` → `127.0.0.1:39082`, TLS in nginx/caddy | that host and port; the existing 39079–39081 stay |
+| 5 | Address: the API is a path, `/api/skins`, on the existing distribution server (`https://installer.nebula.xyz.ci:39079`), passed on to the service's loopback `127.0.0.1:39083` | that path and that port; no host, port or DNS record is added |
 | 6 | MySQL: version, database name, user, password, backup policy | MariaDB, `nebula_skins`, one user, daily `mysqldump` + skins directory |
 | 7 | Storage path and quota | `/var/lib/nebula-skins/skins`, 2 GB soft quota |
 | 8 | Guests: whether they exist, and how a guest proves who they are | decide before §2.3 is implemented; nothing is created now |
@@ -561,8 +611,8 @@ repositories working:
 | 4 | Nebula-Skins | Skins: upload, validation, disk, dedup, history, `DELETE` | every rule of §4 is refused or accepted correctly | tests: not PNG, 65×64, >64 KiB, slim strip, dedup | — |
 | 5 | Nebula-Skins | Public reads, lookup, batch, cache, rate limits | `ETag`/`304`, `max-age`, `404`, `429` hold | tests for each | — |
 | 6 | Launcher | Link flow and Skins section: `internal/skins` (client, `skins.dat` via DPAPI), `app.go` (`SignInSkins`, `SkinsStatus`, `UploadSkin`), `frontend/dist/*`, `.nebula/nebula.json` | linking ends with a Nebula UUID and a token; no token in state or logs | the window test, the DPAPI test, `test` + `build` | excluding a real site sign-in |
-| 7 | Nebula-Client | Mod, phase 1: `skins/SkinApi`, `SkinCache`, `SkinTextures`, `SkinSettings`, world render, `.nebula/nebula.json` | a skin from the API is drawn on a player in the world | `nebulaVerify` | two accounts seeing each other on Windows |
-| 8 | Nebula-Client | Mod, phase 2: a coremod transformer for `getLocationSkin`/`getSkinType` | tab list, inventory and head show the same skin, slim included | `nebulaVerify` | the same manual check with the transformer |
+| 7 | Nebula-Client | Mod, phase 1: `cosmetics/CosmeticsApi`, `CosmeticsCache`, `CosmeticsTextures`, `NebulaSettings`, `.nebula/nebula.json`, the answers and the images | a skin from the API is drawn on a player in the world and in the tab list | `nebulaVerify`, the `test` and `build` jobs | two accounts seeing each other on Windows |
+| 8 | Nebula-Client | Mod, phase 2: `cosmetics/SkinApplier` and `CosmeticsManager` — the game's skin, cape and model fields are found by what its own getters answer and replaced for every rendered player and for the tab list, with what the game showed remembered and put back. No coremod and no transformer: a release jar's names are not these, so nothing matches a name | the tab list, the inventory and the head show the same skin, slim included | `nebulaVerify`, the `test` and `build` jobs | the same manual check with the fields found (`cosmetics: … is the skin …` in the log) |
 | 9 | Nebula-Skins | Site (later): pages of §13 of the report, the same API, the Nebula style | the pages use the contract only | `go test`, a static check | the browser |
 | 10 | Nebula-Skins | Guests (later, after §11.8) | a guest exists without a Minecraft UUID | tests | — |
 
