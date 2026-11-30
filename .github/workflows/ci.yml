@@ -23,35 +23,11 @@ jobs:
     name: test
     runs-on: [self-hosted, linux, x64]
     steps:
-      - uses: actions/checkout@v4
-      - name: Configure runner temporary directories
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/nebula-tmp" "$RUNNER_TEMP/nebula-go-tmp"
-          printf 'TMPDIR=%s\nGOTMPDIR=%s\n' "$RUNNER_TEMP/nebula-tmp" "$RUNNER_TEMP/nebula-go-tmp" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-
-      - name: Diagnose runner storage and prepare temporary space
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo "===== Filesystem capacity ====="
-          df -hT
-          echo "===== Inode capacity ====="
-          df -i
-          echo "===== Relevant directory usage ====="
-          for path in /home/container /home/container/.nebula-runners /home/container/.tools /home/container/.cache /home/container/go /home/container/.gradle /tmp "$RUNNER_TEMP" "$GITHUB_WORKSPACE"; do
-            if [ -e "$path" ]; then du -xsh "$path" 2>/dev/null || true; fi
-          done
-          echo "===== Home directory breakdown ====="
-          du -x -h --max-depth=1 /home/container 2>/dev/null | sort -h | tail -n 25 || true
-          mkdir -p "$TMPDIR" "$GOTMPDIR"
-
-
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.22"
+          go-version: "1.25.x"
           cache: true
 
       # The root package is the Wails GUI and needs GTK/WebKit headers to link
@@ -69,40 +45,16 @@ jobs:
     name: build
     runs-on: [self-hosted, linux, x64]
     steps:
-      - uses: actions/checkout@v4
-      - name: Configure runner temporary directories
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/nebula-tmp" "$RUNNER_TEMP/nebula-go-tmp"
-          printf 'TMPDIR=%s\nGOTMPDIR=%s\n' "$RUNNER_TEMP/nebula-tmp" "$RUNNER_TEMP/nebula-go-tmp" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-
-      - name: Diagnose runner storage and prepare temporary space
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo "===== Filesystem capacity ====="
-          df -hT
-          echo "===== Inode capacity ====="
-          df -i
-          echo "===== Relevant directory usage ====="
-          for path in /home/container /home/container/.nebula-runners /home/container/.tools /home/container/.cache /home/container/go /home/container/.gradle /tmp "$RUNNER_TEMP" "$GITHUB_WORKSPACE"; do
-            if [ -e "$path" ]; then du -xsh "$path" 2>/dev/null || true; fi
-          done
-          echo "===== Home directory breakdown ====="
-          du -x -h --max-depth=1 /home/container 2>/dev/null | sort -h | tail -n 25 || true
-          mkdir -p "$TMPDIR" "$GOTMPDIR"
-
-
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.22"
+          go-version: "1.25.x"
           cache: true
 
       - name: Install Wails
         shell: bash
-        run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.9.2
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
 
       - name: Resolve modules
         shell: bash
@@ -176,7 +128,7 @@ jobs:
           go run ./cmd/nebula-icon -verify -src frontend/dist/logo.png -out build/windows/icon.ico
           go run ./cmd/nebula-icon -verify-pe build/bin/Nebula.exe -ico build/windows/icon.ico
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: nebula-launcher
           path: |

@@ -110,6 +110,17 @@ const (
 	LibraryWorkers = 4
 	// VerifyWorkers is how many files the integrity pass hashes at once.
 	VerifyWorkers = 4
+
+	// The Nebula Skins connection (docs/CONTRACT-SKINS.md §6.2–6.3). One
+	// attempt lives long enough for a person to finish it in the browser; the
+	// launcher then polls it every two seconds. One call on the service is
+	// bounded here rather than by the service's own timeout, and one skin's
+	// file is fetched with a shorter bound of its own, so a preview the
+	// player is waiting for never holds up a whole page for a minute.
+	SkinsPollInterval   = 2 * time.Second
+	SkinsLinkTimeout    = 10 * time.Minute
+	SkinsOpTimeout      = 2 * time.Minute
+	SkinsPreviewTimeout = 5 * time.Second
 )
 
 // URLs used to prepare the game. All of them are official, public and HTTPS.
@@ -149,6 +160,27 @@ var (
 	//	-ldflags "-X github.com/nebula-client/launcher/internal/config.ClientManifestURL=https://..."
 	ClientManifestURL = "https://installer.nebula.xyz.ci/client/stable/client-manifest.json"
 
+	// SkinsBaseURL is the Nebula Skins API this launcher connects to. The API
+	// is not a host of its own: it answers as a path on the distribution
+	// server that already publishes this product, so this address is that
+	// server's own address and gateway port (39079) plus its prefix
+	// (/api/skins). The port is not optional: the service renders every skin
+	// and cape URL from the same base, and the launcher and the mod refuse
+	// an image whose origin differs from the base they were given. A build
+	// that overrides this value must keep the port and be https (internal/skins
+	// accepts plain http only on this machine, for a local run).
+	//
+	//	-ldflags "-X github.com/nebula-client/launcher/internal/config.SkinsBaseURL=https://..."
+	SkinsBaseURL = "https://installer.nebula.xyz.ci:39079/api/skins"
+
+	// NebulaPanelURL is the Nebula Account panel this build would use for the
+	// second sign-in. It is empty in every build today: the panel's adapter
+	// does not exist yet, so the window reports not_configured instead of a
+	// session it does not have.
+	//
+	//	-ldflags "-X github.com/nebula-client/launcher/internal/config.NebulaPanelURL=https://..."
+	NebulaPanelURL = ""
+
 	// DevMode relaxes production guards. It is only ever true in builds that
 	// pass -X ...config.DevMode=true, never in a release build.
 	DevMode = false
@@ -175,6 +207,13 @@ var (
 	// from the binary (docs/AUTH.md).
 	MicrosoftTenantID = "5907b0b9-1bec-40b3-bfdd-403f8a8e1764"
 )
+
+// NebulaPanelConfigured reports whether this build names a Nebula Account
+// panel at all. A build that names none cannot offer the second sign-in, and the
+// window says so rather than showing an account it does not have.
+func NebulaPanelConfigured() bool {
+	return strings.TrimSpace(NebulaPanelURL) != ""
+}
 
 // UserAgent identifies the launcher to every host it talks to.
 func UserAgent() string {
