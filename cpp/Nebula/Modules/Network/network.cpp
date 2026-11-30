@@ -653,12 +653,12 @@ class Network final : public nebula::Module {
     const std::string url = args.string_or("url");
     const std::string destination = args.string_or("dest");
     const std::string expected = nebula::lower(args.string_or("sha256"));
-    const int64_t size = args.integer_or("size", 0);
     if (url.empty() || destination.empty()) {
       error = "download needs a URL and a destination";
       return NEBULA_E_ARGUMENT;
     }
 #ifdef _WIN32
+    const int64_t size = args.integer_or("size", 0);
     const std::string partial = destination + ".part";
     uint64_t already = 0;
     {
@@ -721,12 +721,12 @@ class Network final : public nebula::Module {
 
   static int32_t ping(const JsonValue& args, std::string& out, std::string& error) {
     const std::string address = args.string_or("address");
-    const int64_t timeout = args.integer_or("timeoutMs", 3000);
     if (address.empty()) {
       error = "ping needs an address";
       return NEBULA_E_ARGUMENT;
     }
 #ifdef _WIN32
+    const int64_t timeout = args.integer_or("timeoutMs", 3000);
     if (!ping_server(address, static_cast<int>(timeout), out, error)) return NEBULA_E_NETWORK;
     return NEBULA_OK;
 #else

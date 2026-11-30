@@ -740,16 +740,16 @@ class Minecraft final : public nebula::Module {
     // A version profile and an installer profile, merged the way the game is
     // started: the Forge tweaker has to be in the argument line afterwards, and
     // both libraries have to be there exactly once.
-    JsonValue version;
-    version.kind = JsonValue::Kind::Object;
-    version.object.emplace_back("id", string_value("1.8.9"));
+    JsonValue version_profile;
+    version_profile.kind = JsonValue::Kind::Object;
+    version_profile.object.emplace_back("id", string_value("1.8.9"));
     JsonValue base_libraries;
     base_libraries.kind = JsonValue::Kind::Array;
     JsonValue base_library;
     base_library.kind = JsonValue::Kind::Object;
     base_library.object.emplace_back("name", string_value("org.lwjgl.lwjgl:lwjgl:2.9.4"));
     base_libraries.array.push_back(base_library);
-    version.object.emplace_back("libraries", std::move(base_libraries));
+    version_profile.object.emplace_back("libraries", std::move(base_libraries));
 
     JsonValue installer;
     installer.kind = JsonValue::Kind::Object;
@@ -766,7 +766,7 @@ class Minecraft final : public nebula::Module {
 
     JsonValue merge_args;
     merge_args.kind = JsonValue::Kind::Object;
-    merge_args.object.emplace_back("version", std::move(version));
+    merge_args.object.emplace_back("version", std::move(version_profile));
     merge_args.object.emplace_back("install", std::move(installer));
     merge_args.object.emplace_back("id", string_value("1.8.9-forge"));
     std::string merged_text;
