@@ -118,3 +118,60 @@ five ABI symbols and no C++ symbol, and that no DLL is a stub.
   module lands, because it changes the runner's packages.
 * Nebula Account panel endpoints. Without them `Nebula.Auth` can only answer
   `not_configured`, and I will not invent the API.
+
+
+## Handoff (read this first)
+
+Branch `feature/cpp20-modular-rewrite`, PR #31. Last pushed commit: `f02d492`
+(Nebula.Network). CI for it was **queued, not reported** when this note was
+written: check `test` and `build` first, read the failing log, fix it, and only
+then add the next module.
+
+Built and committed:
+
+* `Nebula.exe` — bootstrap, manifest + digest + dependency checks, secure load,
+  `--selftest`, UTF-8 paths.
+* `Nebula.Security.dll` — digests, Ed25519 (RFC 8032 vector in CTest), DPAPI
+  vault, path checks.
+* `Nebula.Network.dll` — ZIP via `puff` (CRC, limits, traversal), WinHTTP
+  HTTPS, resumed `.part` downloads with SHA-256, Server List Ping 1.8.9.
+
+Not built yet, in this order:
+
+1. `Nebula.Storage.dll` — `launcher.json`, records, cache, atomic writes,
+   vault through Security. Needs one ABI addition: `host->call(module,
+   command, args, sink, user)` so a module can use another module without the
+   engine in the middle; add it to `abi.h`, `abi.hpp` and `Engine` together.
+2. `Nebula.Minecraft.dll` — Java 8 discovery/download (Adoptium + SHA-256),
+   client install/verify (`nebula-files.json`), 1.8.9 Forge prepare (Mojang
+   metadata + `install_profile.json`), launch (`--width/--height`, `-Xmx`,
+   JVM args), OptiFine install/remove.
+3. `Nebula.Auth.dll` — Microsoft OAuth (loopback + PKCE), XBL/XSTS/Minecraft
+   chain, session renewal, vault through Storage.
+4. `Nebula.Core.dll` — state, settings, the five-step runner (java, client,
+   integrity, prepare, launch; shares 20/22/6/46/6), release manifest
+   (Ed25519), install record, launcher self-update.
+5. `Nebula.Skins.dll` — link start/poll, `/v1/me`, history, upload/delete,
+   `nebula.json` for the mod.
+6. `Nebula.UI.dll` — Qt 6 Widgets, QSS, the seven pages of
+   `frontend/dist/index.html` and its palette; every control calls Core.
+7. `NebulaUpdater.exe` in `Nebula-Installer` — version/manifest check,
+   download with progress, SHA-256 + signature before replacing, backup and
+   rollback, repair, uninstall confirmation.
+
+Notes for the next session:
+
+* Add each module to `cpp/CMakeLists.txt` as a SHARED target with hidden
+  visibility and no import library, copy the Linux build to the `.dll` name the
+  manifest uses, and add its entry to `Resources/manifest.src.json` in the same
+  commit. CI refuses a DLL that does not export the five ABI symbols or that is
+  smaller than 10 KB, and `nebula-selftest` runs every module's `selftest`.
+* No module may answer with an invented success: on a platform where a facility
+  is absent (DPAPI, WinHTTP, Winsock) the command returns
+  `NEBULA_E_UNSUPPORTED` with a sentence.
+* Qt for Windows on the Debian runner is unresolved. The Linux build can use
+  `qt6-base-dev`; linking a Windows Qt needs a Windows Qt tree (aqtinstall).
+  Do not delete the Go launcher until that is decided and the C++ build passes
+  the manual Windows checks.
+* Nebula Account stays `not_configured` until the panel endpoints exist. Do not
+  invent them; the documents in `docs/` are the only source of truth.
