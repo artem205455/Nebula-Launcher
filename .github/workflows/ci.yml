@@ -1,14 +1,21 @@
 name: CI
 
-# Two required checks, on GitHub-hosted runners:
+# Two required checks:
 #   test   — go vet, the unit tests, and the icon the build is made of
-#   build  — the Windows launcher, built by wails build on a Windows x64 runner,
-#            with the icon generated from frontend/dist/logo.png, checked before
-#            the build and then found inside the executable
+#   build  — the Windows launcher, built by wails build, with the icon generated
+#            from frontend/dist/logo.png, checked before the build and then
+#            found inside the executable
 #
 # The icon is never a committed artefact and never a manual step: the same
 # command that wails.json's preBuildHook runs is run here first, so a local
 # build and this one produce the same picture from the same PNG.
+#
+# Both jobs run on the repository's own Linux x64 runner, where
+# `wails build -platform windows/amd64` cross-compiles Nebula.exe. No icon step
+# depends on the platform: cmd/nebula-icon is pure Go and writes the same bytes
+# everywhere. The steps are written to run unchanged on GitHub-hosted runners,
+# so `runs-on: windows-latest` for build and `ubuntu-latest` for test is the
+# whole switch once hosted runners are available for the account.
 on:
   push:
     branches: [main]
@@ -25,7 +32,7 @@ concurrency:
 jobs:
   test:
     name: test
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -48,7 +55,7 @@ jobs:
       # The icon the build embeds is generated here as well, by the same command
       # and from the same PNG the Windows job uses. A logo that cannot produce a
       # Windows icon, or a generator that stopped writing the canvas Wails reads,
-      # stops the pull request before a Windows runner is spent on it.
+      # stops the pull request before a build is spent on it.
       - name: Generate and check the icon from the logo
         shell: bash
         run: |
@@ -60,7 +67,7 @@ jobs:
 
   build:
     name: build
-    runs-on: windows-latest
+    runs-on: [self-hosted, linux, x64]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -102,6 +109,10 @@ jobs:
           go run ./cmd/nebula-icon -verify -src frontend/dist/logo.png -out build/windows/icon.ico
           go run ./cmd/nebula-icon -verify-appicon -src frontend/dist/logo.png -out build/appicon.png
 
+      # The two manifest URLs and the Microsoft application (client) ID are baked
+      # in at build time: the launcher has to know where its own updates and the
+      # client's releases come from, and which application the sign-in uses. The
+      # client ID is public, never a secret.
       - name: Build the launcher
         shell: bash
         env:

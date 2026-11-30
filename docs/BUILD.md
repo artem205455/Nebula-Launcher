@@ -9,9 +9,13 @@
 | The tests | anywhere, no network | `go test ./internal/...` |
 
 The root package is the Wails application, which is why CI runs
-`go vet ./internal/...` and the tests on an Ubuntu runner (`ubuntu-latest`) and
-compiles the executable on a Windows x64 runner (`windows-latest`). Both are
-GitHub-hosted; no self-hosted runner is involved.
+`go vet ./internal/...` and the tests in one job and compiles the executable in
+another. Both jobs run on the repository's own Linux x64 runner, where
+`wails build -platform windows/amd64` cross-compiles `Nebula.exe`. No icon step
+depends on the platform: `cmd/nebula-icon` is pure Go and writes the same bytes
+everywhere. The steps are written to run unchanged on GitHub-hosted runners —
+`runs-on: windows-latest` for the build job and `ubuntu-latest` for the test job
+is the whole switch.
 
 ## The icon
 
