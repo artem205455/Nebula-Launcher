@@ -141,16 +141,17 @@ Each of those is a command to add, not a change to the ones that exist.
 
 ## Handoff (read this first)
 
-Branch `feature/cpp20-modular-rewrite`, PR #31. Last pushed commit: `8221751`.
+Branch `feature/cpp20-modular-rewrite`, PR #31. Last pushed commit: `46d23dc`.
 
-**Read this first:** the `cpp` workflow's Linux job failed at `dafd0ad` with
-exit code 2 in the *Build* step after 18 s, which is a compiler error rather
-than a failing test. The Windows cross-build never ran, because it `needs` the
-Linux job. The job log could not be fetched from the session that wrote this
-note (GitHub answered the log request with a TLS error while `/status` worked),
-so the failing file and line are still unknown — **read that log before
-anything else**, fix the cause, and push. Everything below the failure is
-unverified for the same reason.
+**Read this first:** commit `46d23dc` is green on the Linux job — the native
+build with `-Werror`, the shared vectors, the manifest the release tool writes,
+and `Nebula.exe --selftest`, which loads Nebula.Security, Nebula.Network,
+Nebula.Storage and Nebula.Minecraft through the C ABI and runs each module's own
+`selftest`. The Windows cross-build job (mingw-w64 build, the objdump export
+check, the manifest against the Windows files, the size checks) had not reported
+when this note was written: **read its result first**, fix what it reports, and
+keep the annotations the workflow now emits (`::error title=compile::…`) as the
+way to see a build failure whose log cannot be fetched.
 
 Built and committed:
 
@@ -188,10 +189,18 @@ Not built yet, in this order:
 
 Notes for the next session:
 
+* The build treats warnings as errors on both platforms, so an unused helper in
+  a `#ifdef _WIN32` branch is a Linux-runner problem and an unused helper in the
+  Linux branch is a Windows-build problem. `::error title=compile::` annotations
+  are the fastest way to see a failure; the job log may not be fetchable.
+* A module reaches its own host only from a non-static member. `host()` in a
+  `static` member function does not compile, which is what `Network::selftest`
+  and `Minecraft::client_check` had to be turned into const members for.
 * Add each module to `cpp/CMakeLists.txt` as a SHARED target with hidden
   visibility and no import library, copy the Linux build to the `.dll` name the
   manifest uses, and add its entry to `Resources/manifest.src.json` in the same
-  commit. CI refuses a DLL that does not export the five ABI symbols or that is
+  commit. A dependency entry is `{ "name": …, "minVersion": … }`, not a bare
+  string. CI refuses a DLL that does not export the five ABI symbols or that is
   smaller than 10 KB, and `nebula-selftest` runs every module's `selftest`.
 * No module may answer with an invented success: on a platform where a facility
   is absent (DPAPI, WinHTTP, Winsock) the command returns
