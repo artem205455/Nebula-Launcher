@@ -20,7 +20,11 @@ import (
 
 var (
 	htmlID        = regexp.MustCompile(`id="([^"]+)"`)
-	jsLookup      = regexp.MustCompile(`\$\("#([^"]+)"\)`)
+	// jsLookup is a bare id and only a bare id. The script also selects groups
+	// of controls with $$("#container [data-x]"); the id in such a selector is
+	// the container, which the same test checks by itself, and the rest of the
+	// selector is not one.
+	jsLookup      = regexp.MustCompile(`\$\("#([A-Za-z0-9_.-]+)"\)`)
 	htmlIconUse   = regexp.MustCompile(`href="#i-([a-z-]+)"`)
 	jsIcon        = regexp.MustCompile(`icon\("([a-z-]+)"\)`)
 	jsRowIcon     = regexp.MustCompile(`versionsRow\("([a-z-]+)"`)
