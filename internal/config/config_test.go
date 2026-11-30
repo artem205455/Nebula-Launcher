@@ -102,6 +102,27 @@ func TestManifestURLsAreSeparateAndHTTPS(t *testing.T) {
 	}
 }
 
+// TestTheDefaultManifestURLsCarryTheGatewayPort pins the address a build gets
+// when it is assembled without -ldflags: the distribution server answers both
+// manifests on its gateway port, 39079. The same host on :443 serves the
+// download page, so a fallback that dropped the port asked a page for a release
+// document — which is how an older launcher ended up unable to fetch the
+// client's zip.
+func TestTheDefaultManifestURLsCarryTheGatewayPort(t *testing.T) {
+	for _, raw := range []string{LauncherManifestURL, ClientManifestURL} {
+		parsed, err := url.Parse(raw)
+		if err != nil || parsed.Host == "" {
+			t.Fatalf("%q is not a URL", raw)
+		}
+		if got := parsed.Port(); got != "39079" {
+			t.Fatalf("%q uses port %q, want the distribution gateway's 39079", raw, got)
+		}
+		if !strings.HasSuffix(parsed.Path, "-manifest.json") {
+			t.Fatalf("%q does not name a signed manifest", raw)
+		}
+	}
+}
+
 // TestPlainHTTPHostsFollowsTheBuildURLs pins the one place a build may accept a
 // plain http release URL: the hosts its own manifest URLs name. A build with
 // https URLs allows nothing, so a manifest cannot talk it into plain http.

@@ -149,8 +149,14 @@ var (
 	// updates, served by the Nebula distribution server (cmd/nebula-server in the
 	// installer repository). The installer reads the same document.
 	//
+	// The fallback carries the distribution server's gateway port, 39079,
+	// because that is where both manifests are. The same host on :443 serves
+	// the website, so a build assembled without -ldflags that used it asked a
+	// page for a release document — which is exactly the stale-address failure
+	// an old launcher showed when it could not fetch the client's zip.
+	//
 	//	-ldflags "-X github.com/nebula-client/launcher/internal/config.LauncherManifestURL=https://..."
-	LauncherManifestURL = "https://installer.nebula.xyz.ci/launcher/stable/launcher-manifest.json"
+	LauncherManifestURL = "https://installer.nebula.xyz.ci:39079/launcher/stable/launcher-manifest.json"
 
 	// ClientManifestURL is the signed manifest for the Minecraft mod, on the same
 	// server under the client's own route. It is a separate document with its own
@@ -158,7 +164,7 @@ var (
 	// launcher and the other way round.
 	//
 	//	-ldflags "-X github.com/nebula-client/launcher/internal/config.ClientManifestURL=https://..."
-	ClientManifestURL = "https://installer.nebula.xyz.ci/client/stable/client-manifest.json"
+	ClientManifestURL = "https://installer.nebula.xyz.ci:39079/client/stable/client-manifest.json"
 
 	// SkinsBaseURL is the Nebula Skins API this launcher connects to. The API
 	// is not a host of its own: it answers as a path on the distribution
@@ -263,7 +269,7 @@ func invisibleRune(r rune) bool {
 // It is derived from the two manifest URLs this build carries — never from an
 // environment variable, never from a manifest. A build published over https
 // allows no plain http at all; the deployed build, whose two manifests are at
-// https://installer.nebula.xyz.ci, allows those two hosts and no others. A
+// https://installer.nebula.xyz.ci:39079, allows those two hosts and no others. A
 // signed manifest that names a third http host is refused even though its
 // signature is valid, which is the whole point of deriving the list here.
 func PlainHTTPHosts() []string {

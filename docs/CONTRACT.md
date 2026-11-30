@@ -68,11 +68,17 @@ runs as two instances of one binary; each serves one component and refuses the
 other:
 
 ```
-https://installer.nebula.xyz.ci/client/stable/client-manifest.json
-https://installer.nebula.xyz.ci/client/stable/nebula-client-<version>.zip
-https://installer.nebula.xyz.ci/launcher/stable/launcher-manifest.json
-https://installer.nebula.xyz.ci/launcher/stable/nebula-launcher-<version>.zip
+https://installer.nebula.xyz.ci:39079/client/stable/client-manifest.json
+https://installer.nebula.xyz.ci:39079/client/stable/nebula-client-<version>.zip
+https://installer.nebula.xyz.ci:39079/launcher/stable/launcher-manifest.json
+https://installer.nebula.xyz.ci:39079/launcher/stable/nebula-launcher-<version>.zip
 ```
+
+The gateway port is part of every one of them: `installer.nebula.xyz.ci` on :443
+is the download page the same binary serves, and a release document is not there.
+The launcher's own fallbacks — the values a build assembled without `-ldflags`
+gets — carry the same port, so a missing flag costs the right address rather
+than a stale one.
 
 The server holds the only GitHub token in the system, streams the assets out of the
 private releases (with Range support) and stores nothing. It never re-signs: the
