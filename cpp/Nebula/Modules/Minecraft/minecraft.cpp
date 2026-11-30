@@ -530,7 +530,7 @@ class Minecraft final : public nebula::Module {
   // The installed client jar, hashed by Nebula.Security: this module never keeps
   // a second digest implementation, and never trusts a record without checking
   // the file it names.
-  static int32_t client_check(const JsonValue& args, std::string& out, std::string& error) {
+  int32_t client_check(const JsonValue& args, std::string& out, std::string& error) const {
     const std::string game_dir = args.string_or("gameDir");
     const std::string version = nebula::trim(args.string_or("version"));
     const std::string expected = nebula::lower(args.string_or("sha256"));

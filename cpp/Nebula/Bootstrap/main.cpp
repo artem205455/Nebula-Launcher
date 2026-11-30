@@ -20,6 +20,7 @@
 #include <string>
 
 #ifdef _WIN32
+#  include <cwchar>
 #  include <shellapi.h>
 #  include <windows.h>
 #endif

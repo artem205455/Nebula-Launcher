@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 
 namespace nebula {
 namespace {
