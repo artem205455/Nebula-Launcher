@@ -16,7 +16,7 @@ two can be compared until the migration is finished.
 | Module ABI | done: C ABI, command entry point, version/core/dependency checks |
 | `Nebula.Security.dll` | **implemented**: SHA-1/256/512, Ed25519, DPAPI vault, path checks |
 | `Nebula.Network.dll` | **implemented**: ZIP via `puff` (+CRC, limits, path checks), HTTPS via WinHTTP, resumed `.part` downloads with SHA-256, Server List Ping; `selftest` writes and reads a real ZIP |
-| `Nebula.Storage.dll` | not started |
+| `Nebula.Storage.dll` | **implemented**: `launcher.json`, `servers.json`, both records, confined file commands, atomic `.tmp`+rename, cache clear, vault through Security |
 | `Nebula.Minecraft.dll` | not started |
 | `Nebula.Auth.dll` | not started |
 | `Nebula.Core.dll` | not started |

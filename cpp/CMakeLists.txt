@@ -135,6 +135,27 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
+# Nebula.Storage.dll — launcher.json, records, servers, atomic writes, the cache
+# ---------------------------------------------------------------------------
+add_library(Nebula.Storage SHARED Nebula/Modules/Storage/storage.cpp)
+target_link_libraries(Nebula.Storage PRIVATE nebula_shared)
+set_target_properties(Nebula.Storage PROPERTIES
+  PREFIX ""
+  OUTPUT_NAME "Nebula.Storage"
+  CXX_VISIBILITY_PRESET hidden
+  VISIBILITY_INLINES_HIDDEN ON
+)
+if(WIN32)
+  set_target_properties(Nebula.Storage PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+else()
+  add_custom_command(TARGET Nebula.Storage POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:Nebula.Storage>
+            ${CMAKE_BINARY_DIR}/Nebula.Storage.dll
+    COMMENT "Naming the module as the manifest does"
+  )
+endif()
+
+# ---------------------------------------------------------------------------
 # Tools and tests
 # ---------------------------------------------------------------------------
 add_executable(nebula-manifest tools/nebula-manifest/main.cpp)

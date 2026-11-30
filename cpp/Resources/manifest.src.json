@@ -17,6 +17,14 @@
       "required": true,
       "iface": "Nebula.Network",
       "dependencies": []
+    },
+    {
+      "name": "Nebula.Storage",
+      "file": "Nebula.Storage.dll",
+      "version": "1.0.0",
+      "required": true,
+      "iface": "Nebula.Storage",
+      "dependencies": [{ "name": "Nebula.Security", "minVersion": "1.0.0" }]
     }
   ]
 }
