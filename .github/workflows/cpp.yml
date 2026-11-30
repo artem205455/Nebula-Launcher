@@ -61,22 +61,45 @@ jobs:
         shell: bash
         run: cmake -S cpp -B build/linux -DCMAKE_BUILD_TYPE=Release -DNEBULA_BUILD_TESTS=ON -DNEBULA_WARNINGS_AS_ERRORS=ON
 
+      # The log of this step is not always reachable from the pull request, so
+      # every compile error is also emitted as an annotation: a failure stays
+      # readable in the checks list, on the file and line that caused it.
       - name: Build
         shell: bash
-        run: cmake --build build/linux --parallel "$(nproc)"
+        run: |
+          set -euo pipefail
+          if ! cmake --build build/linux --parallel "$(nproc)" > build-linux.log 2>&1; then
+            cat build-linux.log
+            grep -m 10 -E "error:|Error [0-9]" build-linux.log | while IFS= read -r line; do
+              echo "::error title=compile::$line"
+            done || true
+            exit 1
+          fi
+          tail -5 build-linux.log
 
       # Every check the rewrite has: the shared vectors, the manifest the
       # release tool writes from the built files, and the bootstrap loading
       # the module through the C ABI.
       - name: Test
         shell: bash
-        run: ctest --test-dir build/linux --output-on-failure
+        run: |
+          set -euo pipefail
+          if ! ctest --test-dir build/linux --output-on-failure > build-test.log 2>&1; then
+            cat build-test.log
+            grep -m 10 -E "Failed|\*\*\*|error" build-test.log | while IFS= read -r line; do
+              echo "::error title=ctest::$line"
+            done || true
+            exit 1
+          fi
+          tail -20 build-test.log
 
       - name: Show the launcher's own log
         if: always()
         shell: bash
         run: |
           set -euo pipefail
+          cat build-linux.log 2>/dev/null | tail -80 || true
+          cat build-test.log 2>/dev/null || true
           find build/linux -name 'manifest.json' -maxdepth 1 -print -exec cat {} \; || true
           find "${HOME}/.local/share/nebula/logs" -name 'launcher.log' -print -exec cat {} \; 2>/dev/null || true
 
@@ -123,7 +146,16 @@ jobs:
 
       - name: Build for Windows x64
         shell: bash
-        run: cmake --build build/windows --parallel "$(nproc)"
+        run: |
+          set -euo pipefail
+          if ! cmake --build build/windows --parallel "$(nproc)" > build-windows.log 2>&1; then
+            cat build-windows.log
+            grep -m 10 -E "error:|Error [0-9]" build-windows.log | while IFS= read -r line; do
+              echo "::error title=cross-compile::$line"
+            done || true
+            exit 1
+          fi
+          tail -5 build-windows.log
 
       - name: Write the manifest against the Windows files
         shell: bash

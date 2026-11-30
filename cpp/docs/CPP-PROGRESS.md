@@ -96,19 +96,38 @@ five ABI symbols and no C++ symbol, and that no DLL is a stub.
 
 ## Next stages, in order
 
-1. `Nebula.Network.dll`: HTTPS, resumed downloads with digest, ZIP via `puff`,
-   server list ping. Windows uses WinHTTP; the Linux build answers
-   `NEBULA_E_UNSUPPORTED` for network commands and still runs its ZIP tests.
-2. `Nebula.Storage.dll`: `launcher.json`, records, cache, atomic writes, the
-   vault through `Nebula.Security` (needs the host `call` command, which is
-   the next ABI addition).
-3. `Nebula.Minecraft.dll`: Java 8 discovery and download, client install and
-   verify, 1.8.9 Forge prepare, launch.
-4. `Nebula.Auth.dll`: Microsoft OAuth + XBL/XSTS/Minecraft chain, DPAPI.
-5. `Nebula.Core.dll`: state, settings, the five-step runner, release manifest.
-6. `Nebula.UI.dll`: Qt 6 Widgets, seven pages, the existing palette.
-7. `NebulaUpdater.exe` in `Nebula-Installer`, repair and uninstall.
-8. Only then remove Go/Wails.
+1. `Nebula.Auth.dll` — Microsoft OAuth (loopback + PKCE), XBL/XSTS/Minecraft
+   chain, session renewal, vault through Storage. It needs one more command in
+   `Nebula.Network`: the OAuth token endpoints are POSTs with a form body and
+   Network only speaks GET, so `http.request {method,url,headers,body,maxBytes}`
+   comes with this stage.
+2. `Nebula.Core.dll` — state, settings, the five-step runner (java, client,
+   integrity, prepare, launch; shares 20/22/6/46/6), release manifest
+   (Ed25519), install record, launcher self-update.
+3. `Nebula.Skins.dll` — link start/poll, `/v1/me`, history, upload/delete,
+   `nebula.json` for the mod.
+4. `Nebula.UI.dll` — Qt 6 Widgets, the seven pages, the existing palette.
+5. `NebulaUpdater.exe` in `Nebula-Installer`, repair and uninstall.
+6. Only then remove Go/Wails.
+
+### What `Nebula.Minecraft.dll` does not do yet
+
+The module answers exactly the commands listed at the top of
+`Nebula/Modules/Minecraft/minecraft.cpp`; nothing else, and an unknown command
+is `NEBULA_E_NOT_FOUND` rather than a false success. Still to be built, in this
+order:
+
+* downloading and unpacking a Java 8 runtime (Adoptium asset list + SHA-256)
+  through `Nebula.Network`;
+* installing the client package from a signed release manifest (staging,
+  `nebula-files.json`, `mods/NebulaClient-<version>.jar`, the record) and the
+  integrity pass over it;
+* preparing 1.8.9 Forge: Mojang version manifest, the version json, the Forge
+  installer jar, `install_profile.json`, the libraries, the natives, the asset
+  index and its objects, and writing `versions/1.8.9-forge/1.8.9-forge.json`;
+* installing and removing OptiFine from a jar the player picks.
+
+Each of those is a command to add, not a change to the ones that exist.
 
 ## Open questions for the owner
 
@@ -122,10 +141,16 @@ five ABI symbols and no C++ symbol, and that no DLL is a stub.
 
 ## Handoff (read this first)
 
-Branch `feature/cpp20-modular-rewrite`, PR #31. Last pushed commit: `f02d492`
-(Nebula.Network). CI for it was **queued, not reported** when this note was
-written: check `test` and `build` first, read the failing log, fix it, and only
-then add the next module.
+Branch `feature/cpp20-modular-rewrite`, PR #31. Last pushed commit: `8221751`.
+
+**Read this first:** the `cpp` workflow's Linux job failed at `dafd0ad` with
+exit code 2 in the *Build* step after 18 s, which is a compiler error rather
+than a failing test. The Windows cross-build never ran, because it `needs` the
+Linux job. The job log could not be fetched from the session that wrote this
+note (GitHub answered the log request with a TLS error while `/status` worked),
+so the failing file and line are still unknown — **read that log before
+anything else**, fix the cause, and push. Everything below the failure is
+unverified for the same reason.
 
 Built and committed:
 
@@ -135,27 +160,29 @@ Built and committed:
   vault, path checks.
 * `Nebula.Network.dll` — ZIP via `puff` (CRC, limits, traversal), WinHTTP
   HTTPS, resumed `.part` downloads with SHA-256, Server List Ping 1.8.9.
+* `Nebula.Storage.dll` — `launcher.json`, `servers.json`, both records, the
+  confined file commands, atomic writes, cache clear, the vault forwarded to
+  Security through `host->call`.
+* `Nebula.Minecraft.dll` — Java 8 discovery (starts the runtime and reads
+  `java -version`), Maven coordinate paths, argument templates, the 1.8.9 Forge
+  profile merge with the tweak class, the launch command line with the token
+  redacted for the log, and the installed client jar hashed by Security. The
+  commands it does not have yet are listed above under "What
+  `Nebula.Minecraft.dll` does not do yet".
 
 Not built yet, in this order:
 
-1. `Nebula.Storage.dll` — `launcher.json`, records, cache, atomic writes,
-   vault through Security. Needs one ABI addition: `host->call(module,
-   command, args, sink, user)` so a module can use another module without the
-   engine in the middle; add it to `abi.h`, `abi.hpp` and `Engine` together.
-2. `Nebula.Minecraft.dll` — Java 8 discovery/download (Adoptium + SHA-256),
-   client install/verify (`nebula-files.json`), 1.8.9 Forge prepare (Mojang
-   metadata + `install_profile.json`), launch (`--width/--height`, `-Xmx`,
-   JVM args), OptiFine install/remove.
-3. `Nebula.Auth.dll` — Microsoft OAuth (loopback + PKCE), XBL/XSTS/Minecraft
-   chain, session renewal, vault through Storage.
-4. `Nebula.Core.dll` — state, settings, the five-step runner (java, client,
+1. `Nebula.Auth.dll` — Microsoft OAuth (loopback + PKCE), XBL/XSTS/Minecraft
+   chain, session renewal, vault through Storage. Needs `http.request` in
+   Network for the POST token endpoints.
+2. `Nebula.Core.dll` — state, settings, the five-step runner (java, client,
    integrity, prepare, launch; shares 20/22/6/46/6), release manifest
    (Ed25519), install record, launcher self-update.
-5. `Nebula.Skins.dll` — link start/poll, `/v1/me`, history, upload/delete,
+3. `Nebula.Skins.dll` — link start/poll, `/v1/me`, history, upload/delete,
    `nebula.json` for the mod.
-6. `Nebula.UI.dll` — Qt 6 Widgets, QSS, the seven pages of
+4. `Nebula.UI.dll` — Qt 6 Widgets, QSS, the seven pages of
    `frontend/dist/index.html` and its palette; every control calls Core.
-7. `NebulaUpdater.exe` in `Nebula-Installer` — version/manifest check,
+5. `NebulaUpdater.exe` in `Nebula-Installer` — version/manifest check,
    download with progress, SHA-256 + signature before replacing, backup and
    rollback, repair, uninstall confirmation.
 
