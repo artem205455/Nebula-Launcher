@@ -38,12 +38,12 @@ func main() {
 	icoPath := flag.String("ico", filepath.Join("build", "windows", "icon.ico"), "the ICO -verify-pe checks")
 	flag.Parse()
 
-	if verifyPE != "" {
-		if err := brandicon.VerifyPE(verifyPE, *icoPath); err != nil {
+	if *verifyPE != "" {
+		if err := brandicon.VerifyPE(*verifyPE, *icoPath); err != nil {
 			fmt.Fprintf(os.Stderr, "nebula-icon: %v\n", err)
 			os.Exit(1)
 		}
-		fmt.Printf("nebula-icon: %s carries every frame of %s\n", verifyPE, *icoPath)
+		fmt.Printf("nebula-icon: %s carries every frame of %s\n", *verifyPE, *icoPath)
 		return
 	}
 	if err := run(*src, *out, *appIcon, *verify); err != nil {

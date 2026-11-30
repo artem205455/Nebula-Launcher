@@ -8,10 +8,10 @@ func TestTheTwoModesAreDistinct(t *testing.T) {
 	forge := ModeForge
 	both := ModeForgeOptiFine
 
-	if forge.Optifine() {
+	if forge.OptiFine() {
 		t.Fatal("Forge alone must not install OptiFine")
 	}
-	if !both.Optifine() {
+	if !both.OptiFine() {
 		t.Fatal("Forge + OptiFine must install OptiFine")
 	}
 	if forge.Label() != "Forge" || both.Label() != "Forge + OptiFine" {
