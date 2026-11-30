@@ -18,6 +18,8 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <memory>
@@ -177,7 +179,9 @@ class Engine {
 
   // --- log ----------------------------------------------------------------
   mutable std::mutex log_mutex_;
-  std::FILE* log_file_ = nullptr;
+  // A stream, not a FILE*: a log file next to a folder with a Cyrillic name is
+  // opened through std::filesystem, which is the one UTF-16 path on Windows.
+  std::ofstream log_file_;
   uint64_t log_bytes_ = 0;
 
   // --- events -------------------------------------------------------------

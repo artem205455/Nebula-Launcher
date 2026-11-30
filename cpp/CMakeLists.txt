@@ -1,17 +1,17 @@
-# Nebula Launcher — C++20, stage 1 of the rewrite.
+# Nebula Launcher — C++20. One executable, real modules, one C ABI.
 #
-# What is built here is the layer the rest of the rewrite stands on:
-#   nebula_shared    the C module ABI, version compare, hashes, JSON, paths
-#   nebula_engine    the host: log, events, tasks, settings, manifest,
-#                    integrity, secure module loading, lifecycle
-#   Nebula.exe       the bootstrap: verify, load, hand over to Nebula.UI, or say
-#                    which component is missing
-#   nebula-manifest  writes manifest.json from the modules just built
-#   nebula-tests     the CTest suite over the shared layer
+#   Nebula.exe          the bootstrap: verify, load, hand over, or say why not
+#   Nebula.Security.dll the first real module: digests, Ed25519, DPAPI, paths
+#   nebula-manifest     writes manifest.json from the modules just built
+#   nebula-tests        CTest over the shared layer
 #
-# The Qt modules (Core, UI, Security, Network, Storage, Minecraft, Auth, Skins)
-# are the next stage. Their C ABI and their place in manifest.src.json are
-# already fixed here, so adding one is adding a target, not changing a contract.
+# The shared code is statically linked into the executable and into every
+# module, so the launcher has no runtime of its own to ship and no module can
+# be broken by another module's runtime. What crosses a DLL boundary is the C
+# ABI in Nebula/shared/abi.h, and nothing else.
+#
+# The remaining modules (Core, UI, Network, Storage, Minecraft, Auth, Skins)
+# are added the same way: one target, one source, one entry in manifest.src.json.
 cmake_minimum_required(VERSION 3.21)
 
 project(NebulaLauncher VERSION 1.0.0 LANGUAGES C CXX)
@@ -30,6 +30,9 @@ endif()
 if(MSVC)
   add_compile_options(/W4 /permissive- /EHsc /utf-8 /Zc:__cplusplus)
 else()
+  # -Wpedantic stays on. The one compiler extension the launcher needs
+  # (128-bit arithmetic for Ed25519) is marked __extension__ where it is used,
+  # so an accidental second extension still fails the build.
   add_compile_options(-Wall -Wextra -Wpedantic -Wno-unused-parameter)
 endif()
 
@@ -43,6 +46,10 @@ if(NEBULA_WARNINGS_AS_ERRORS)
   endif()
 endif()
 
+# ---------------------------------------------------------------------------
+# Shared: the ABI, version compare, hashes, JSON, paths, and the inflate.
+# Linked statically into the executable and into every module.
+# ---------------------------------------------------------------------------
 add_library(nebula_shared STATIC
   Nebula/shared/text.cpp
   Nebula/shared/hash.cpp
@@ -54,6 +61,10 @@ target_include_directories(nebula_shared
 )
 target_compile_definitions(nebula_shared PUBLIC NEBULA_CORE_VERSION="1.0.0")
 
+# ---------------------------------------------------------------------------
+# Engine: the host. Linked into Nebula.exe, because the manifest and digest
+# checks have to work before any module exists.
+# ---------------------------------------------------------------------------
 add_library(nebula_engine STATIC Nebula/Engine/engine.cpp)
 target_link_libraries(nebula_engine PUBLIC nebula_shared)
 target_include_directories(nebula_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/Nebula/Engine)
@@ -61,23 +72,74 @@ if(WIN32)
   target_link_libraries(nebula_engine PUBLIC user32 shell32 advapi32)
 endif()
 
+# ---------------------------------------------------------------------------
+# Nebula.exe
+# ---------------------------------------------------------------------------
 add_executable(Nebula WIN32 Nebula/Bootstrap/main.cpp)
 target_link_libraries(Nebula PRIVATE nebula_engine)
 if(WIN32)
   target_link_libraries(Nebula PRIVATE shell32)
+  if(NOT MSVC)
+    # wWinMain, not WinMain: mingw needs -municode for the wide entry point.
+    target_link_options(Nebula PRIVATE -municode)
+  endif()
 endif()
 set_target_properties(Nebula PROPERTIES OUTPUT_NAME "Nebula")
 
+# ---------------------------------------------------------------------------
+# Nebula.Security.dll
+# ---------------------------------------------------------------------------
+add_library(Nebula.Security SHARED Nebula/Modules/Security/security.cpp)
+target_link_libraries(Nebula.Security PRIVATE nebula_shared)
+set_target_properties(Nebula.Security PROPERTIES
+  PREFIX ""
+  OUTPUT_NAME "Nebula.Security"
+  CXX_VISIBILITY_PRESET hidden
+  VISIBILITY_INLINES_HIDDEN ON
+)
+if(WIN32)
+  target_link_libraries(Nebula.Security PRIVATE crypt32)
+  # No import library is handed out: the module is reached by GetProcAddress.
+  set_target_properties(Nebula.Security PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+else()
+  # The loader asks for the same file name on every platform, so the manifest
+  # is one document. On Linux the copy is an ELF that dlopen() reads happily.
+  add_custom_command(TARGET Nebula.Security POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:Nebula.Security>
+            ${CMAKE_BINARY_DIR}/Nebula.Security.dll
+    COMMENT "Naming the module as the manifest does"
+  )
+endif()
+
+# ---------------------------------------------------------------------------
+# Tools and tests
+# ---------------------------------------------------------------------------
 add_executable(nebula-manifest tools/nebula-manifest/main.cpp)
 target_link_libraries(nebula-manifest PRIVATE nebula_shared)
+set_target_properties(nebula-manifest PROPERTIES OUTPUT_NAME "nebula-manifest")
 
 if(NEBULA_BUILD_TESTS)
   enable_testing()
   add_executable(nebula-tests Nebula/Tests/tests.cpp)
   target_link_libraries(nebula-tests PRIVATE nebula_shared)
-  add_test(NAME nebula-tests COMMAND nebula-tests)
+  add_test(NAME nebula-tests COMMAND $<TARGET_FILE:nebula-tests>)
+
+  # The manifest is written by the same tool a release uses, from the modules
+  # that were just built, and the bootstrap then has to accept it: a fixture
+  # rather than a hand-written file.
+  add_test(NAME nebula-manifest
+    COMMAND $<TARGET_FILE:nebula-manifest>
+            --src ${CMAKE_CURRENT_SOURCE_DIR}/Resources/manifest.src.json
+            --dir ${CMAKE_BINARY_DIR}
+            --out ${CMAKE_BINARY_DIR}/manifest.json)
+  set_tests_properties(nebula-manifest PROPERTIES FIXTURES_SETUP nebula_manifest)
+  add_test(NAME nebula-selftest COMMAND $<TARGET_FILE:Nebula> --selftest)
+  set_tests_properties(nebula-selftest PROPERTIES
+    FIXTURES_REQUIRED nebula_manifest
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 endif()
 
 install(TARGETS Nebula RUNTIME DESTINATION .)
+install(TARGETS Nebula.Security LIBRARY DESTINATION . RUNTIME DESTINATION .)
 install(TARGETS nebula-manifest RUNTIME DESTINATION tools)
 install(FILES Resources/manifest.src.json DESTINATION .)

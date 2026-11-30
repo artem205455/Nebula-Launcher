@@ -8,6 +8,7 @@
 #define NEBULA_TEXT_HPP
 
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -71,6 +72,14 @@ std::string path_join(std::string_view a, std::string_view b);
 std::string base_name(std::string_view path);
 std::string parent_path(std::string_view path);
 std::string file_name_stem(std::string_view path);
+
+// The one conversion between the launcher's UTF-8 paths and the filesystem.
+// On Windows the narrow form of a path is the machine's ANSI code page, which
+// cannot represent every name a player has; every std::filesystem call goes
+// through this, so a Cyrillic or Japanese folder name is opened correctly.
+std::filesystem::path fs_path(std::string_view utf8);
+// The UTF-8 text of a filesystem path, for the log, the settings and events.
+std::string utf8_path(const std::filesystem::path& path);
 
 // ---------------------------------------------------------------------------
 // JSON: just enough to read a manifest, a version profile and a settings file.

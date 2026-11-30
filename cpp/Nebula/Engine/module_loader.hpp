@@ -151,10 +151,15 @@ class ModuleLoader {
 
 #ifdef _WIN32
   static std::wstring widen(const std::string& text) {
+    // The engine's paths are UTF-8; Windows wants UTF-16. The ANSI code page is
+    // never used: it cannot name a folder called "Игры" on a machine whose
+    // system locale is not Russian.
     if (text.empty()) return {};
-    const int size = MultiByteToWideChar(CP_ACP, 0, text.c_str(), static_cast<int>(text.size()), nullptr, 0);
+    const int size =
+        MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+    if (size <= 0) return {};
     std::wstring wide(static_cast<size_t>(size), L'\0');
-    MultiByteToWideChar(CP_ACP, 0, text.c_str(), static_cast<int>(text.size()), wide.data(), size);
+    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), size);
     return wide;
   }
   std::string added_;

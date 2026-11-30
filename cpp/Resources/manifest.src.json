@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "comment": "The template nebula-manifest fills in: versions, dependencies and whether a module is required live here, the digest and the size are written by the tool from the files it just built.",
+  "comment": "The template nebula-manifest fills in. Only modules that exist are listed: a manifest that names a DLL nobody built is a launcher that refuses to start. The rest of the target set (Core, UI, Network, Storage, Minecraft, Auth, Skins) is recorded in docs/CPP-PROGRESS.md and joins this file with its own target.",
   "modules": [
     {
       "name": "Nebula.Security",
@@ -9,82 +9,6 @@
       "required": true,
       "iface": "Nebula.Security",
       "dependencies": []
-    },
-    {
-      "name": "Nebula.Network",
-      "file": "Nebula.Network.dll",
-      "version": "1.0.0",
-      "required": true,
-      "iface": "Nebula.Network",
-      "dependencies": []
-    },
-    {
-      "name": "Nebula.Storage",
-      "file": "Nebula.Storage.dll",
-      "version": "1.0.0",
-      "required": true,
-      "iface": "Nebula.Storage",
-      "dependencies": [
-        { "name": "Nebula.Security", "minVersion": "1.0.0" }
-      ]
-    },
-    {
-      "name": "Nebula.Minecraft",
-      "file": "Nebula.Minecraft.dll",
-      "version": "1.0.0",
-      "required": true,
-      "iface": "Nebula.Minecraft",
-      "dependencies": [
-        { "name": "Nebula.Network", "minVersion": "1.0.0" },
-        { "name": "Nebula.Storage", "minVersion": "1.0.0" },
-        { "name": "Nebula.Security", "minVersion": "1.0.0" }
-      ]
-    },
-    {
-      "name": "Nebula.Auth",
-      "file": "Nebula.Auth.dll",
-      "version": "1.0.0",
-      "required": true,
-      "iface": "Nebula.Auth",
-      "dependencies": [
-        { "name": "Nebula.Network", "minVersion": "1.0.0" },
-        { "name": "Nebula.Storage", "minVersion": "1.0.0" }
-      ]
-    },
-    {
-      "name": "Nebula.Core",
-      "file": "Nebula.Core.dll",
-      "version": "1.0.0",
-      "required": true,
-      "iface": "Nebula.Core",
-      "dependencies": [
-        { "name": "Nebula.Security", "minVersion": "1.0.0" },
-        { "name": "Nebula.Network", "minVersion": "1.0.0" },
-        { "name": "Nebula.Storage", "minVersion": "1.0.0" },
-        { "name": "Nebula.Minecraft", "minVersion": "1.0.0" },
-        { "name": "Nebula.Auth", "minVersion": "1.0.0" }
-      ]
-    },
-    {
-      "name": "Nebula.Skins",
-      "file": "Nebula.Skins.dll",
-      "version": "1.0.0",
-      "required": false,
-      "iface": "Nebula.Skins",
-      "dependencies": [
-        { "name": "Nebula.Network", "minVersion": "1.0.0" },
-        { "name": "Nebula.Storage", "minVersion": "1.0.0" }
-      ]
-    },
-    {
-      "name": "Nebula.UI",
-      "file": "Nebula.UI.dll",
-      "version": "1.0.0",
-      "required": true,
-      "iface": "Nebula.UI",
-      "dependencies": [
-        { "name": "Nebula.Core", "minVersion": "1.0.0" }
-      ]
     }
   ]
 }

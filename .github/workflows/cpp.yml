@@ -2,16 +2,15 @@ name: cpp
 
 # The C++ rewrite, built and tested on the project's own Debian 13 x64 runner.
 #
-# Two jobs, no GitHub-hosted runner:
-#   test  native build with GCC + CTest, and the digest/signature/manifest
-#         primitives checked against published vectors
-#   build the same tree cross-compiled to Windows x64 with mingw-w64, which is
-#         how Nebula.exe is produced without a Windows machine in CI
+#   test   native GCC build, CTest, the manifest the release tool writes, and
+#          `Nebula --selftest`, which loads Nebula.Security through the C ABI
+#          and runs its own published vectors
+#   build  the same tree cross-compiled to Windows x64 with mingw-w64, with the
+#          exports of every DLL checked by objdump and the manifest written
+#          against the Windows files
 #
-# Qt is not needed yet: this stage is the bootstrap, the engine and the shared
-# layer, and none of them links Qt on purpose (the window is loaded, never
-# linked). When the Qt modules land, their packages are added to the runner
-# once, and this workflow gains a third job rather than a new runner.
+# No GitHub-hosted runner, and no Qt yet: this stage is the bootstrap, the
+# engine, the shared layer and the first module, none of which links Qt.
 on:
   push:
     branches: [main]
@@ -41,6 +40,7 @@ jobs:
           uname -a
           cat /etc/os-release || true
           test "$(uname -s)" = "Linux" || { echo "::error::this job needs the Linux runner"; exit 1; }
+          test "$(uname -m)" = "x86_64" || { echo "::error::this job needs x86_64"; exit 1; }
 
       - name: Ensure a toolchain
         shell: bash
@@ -48,7 +48,8 @@ jobs:
           set -euo pipefail
           need=""
           command -v cmake >/dev/null || need="$need cmake"
-          command -v g++ >/dev/null || need="$need build-essential"
+          command -v g++ >/dev/null || need="$need g++"
+          command -v make >/dev/null || need="$need make"
           if [ -n "$need" ]; then
             sudo apt-get update -qq
             sudo apt-get install -y -qq $need
@@ -64,9 +65,20 @@ jobs:
         shell: bash
         run: cmake --build build/linux --parallel "$(nproc)"
 
+      # Every check the rewrite has: the shared vectors, the manifest the
+      # release tool writes from the built files, and the bootstrap loading
+      # the module through the C ABI.
       - name: Test
         shell: bash
         run: ctest --test-dir build/linux --output-on-failure
+
+      - name: Show the launcher's own log
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          find build/linux -name 'manifest.json' -maxdepth 1 -print -exec cat {} \; || true
+          find "${HOME}/.local/share/nebula/logs" -name 'launcher.log' -print -exec cat {} \; 2>/dev/null || true
 
   build:
     name: build
@@ -79,11 +91,24 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if ! command -v x86_64-w64-mingw32-g++ >/dev/null; then
+          need=""
+          command -v x86_64-w64-mingw32-g++ >/dev/null || need="$need mingw-w64"
+          command -v cmake >/dev/null || need="$need cmake"
+          command -v g++ >/dev/null || need="$need g++"
+          if [ -n "$need" ]; then
             sudo apt-get update -qq
-            sudo apt-get install -y -qq mingw-w64
+            sudo apt-get install -y -qq $need
           fi
           x86_64-w64-mingw32-g++ --version | head -1
+
+      # The manifest tool is a build tool: it runs on the runner, not on the
+      # player's machine, so the Windows build needs a native copy of it.
+      - name: Build the manifest tool natively
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S cpp -B build/tools -DCMAKE_BUILD_TYPE=Release -DNEBULA_BUILD_TESTS=OFF
+          cmake --build build/tools --target nebula-manifest --parallel "$(nproc)"
 
       - name: Configure for Windows x64
         shell: bash
@@ -100,9 +125,20 @@ jobs:
         shell: bash
         run: cmake --build build/windows --parallel "$(nproc)"
 
-      # The executable the installer records, and the only name a shortcut
-      # points at. A build that produced another name is stopped here.
-      - name: Check the executable
+      - name: Write the manifest against the Windows files
+        shell: bash
+        run: |
+          set -euo pipefail
+          build/tools/nebula-manifest \
+            --src cpp/Resources/manifest.src.json \
+            --dir build/windows \
+            --out build/windows/manifest.json
+          cat build/windows/manifest.json
+
+      # A DLL that exports nothing is not a module. Each one must carry the
+      # five C symbols of the ABI and real code behind them, which is what the
+      # size check and objdump together say.
+      - name: Check every module's exports
         shell: bash
         run: |
           set -euo pipefail
@@ -110,19 +146,45 @@ jobs:
           test -f "$exe" || { echo "::error::$exe was not produced"; exit 1; }
           size=$(wc -c < "$exe")
           echo "Nebula.exe is $size bytes"
-          # It must carry the version of the engine it was built with, because
-          # the window and the log both report it.
+          test "$size" -gt 40000 || { echo "::error::Nebula.exe is too small to be the launcher"; exit 1; }
           if ! grep -qa "1.0.0" "$exe"; then
             echo "::error::$exe does not carry the launcher version"
             exit 1
           fi
-          sha256sum "$exe" | tee "$exe.sha256"
+
+          for dll in build/windows/*.dll; do
+            name=$(basename "$dll")
+            bytes=$(wc -c < "$dll")
+            echo "$name is $bytes bytes"
+            test "$bytes" -gt 10000 || { echo "::error::$name is too small to carry any code"; exit 1; }
+            exports=$(x86_64-w64-mingw32-objdump -p "$dll")
+            for symbol in nebula_module_abi nebula_module_info nebula_module_create nebula_module_get nebula_module_destroy; do
+              if ! grep -q " $symbol$" <<<"$exports"; then
+                echo "::error::$name does not export $symbol"
+                exit 1
+              fi
+            done
+            # Nothing else leaves a module: an exported C++ symbol would tie
+            # the launcher to one compiler.
+            extra=$(grep -E '^\s+\[[0-9]+\] ' <<<"$exports" | grep -v 'nebula_module_' | wc -l)
+            echo "$name exports $extra other symbol(s)"
+            test "$extra" -eq 0 || { echo "::error::$name exports symbols beyond the C ABI"; exit 1; }
+          done
+
+      - name: Checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd build/windows
+          sha256sum Nebula.exe manifest.json *.dll | tee SHA256SUMS
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: nebula-cpp-windows
           path: |
             build/windows/Nebula.exe
-            build/windows/Nebula.exe.sha256
+            build/windows/*.dll
+            build/windows/manifest.json
+            build/windows/SHA256SUMS
           if-no-files-found: error
           retention-days: 14

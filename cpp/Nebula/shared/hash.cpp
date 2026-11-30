@@ -201,45 +201,75 @@ std::string Sha1::hex(std::string_view data) {
 // ---------------------------------------------------------------------------
 // SHA-512
 // ---------------------------------------------------------------------------
-void sha512(const void* data, size_t size, uint8_t out[64]) {
-  uint64_t h[8] = {0x6a09e667f3bcc908ull, 0xbb67ae8584caa73bull, 0x3c6ef372fe94f82bull,
-                   0xa54ff53a5f1d36f1ull, 0x510e527fade682d1ull, 0x9b05688c2b3e6c1full,
-                   0x1f83d9abfb41bd6bull, 0x5be0cd19137e2179ull};
-  const auto* bytes = static_cast<const uint8_t*>(data);
-  const uint64_t total_bits = static_cast<uint64_t>(size) * 8;
-  std::vector<uint8_t> padded;
-  padded.reserve(size + 160);
-  padded.insert(padded.end(), bytes, bytes + size);
-  padded.push_back(0x80);
-  while (padded.size() % 128 != 112) padded.push_back(0);
-  for (int i = 0; i < 8; ++i) padded.push_back(0);  // high half of the length is zero
-  for (int i = 0; i < 8; ++i) padded.push_back(static_cast<uint8_t>(total_bits >> (56 - i * 8)));
+// SHA-512 streams exactly like the other two: one 128-byte block buffer, no
+// heap allocation and no vector. A digest of a 200 MB package therefore needs
+// 128 bytes of working memory, and there is no buffer whose lifetime a compiler
+// could mistake for something it may not free.
+Sha512::Sha512() {
+  state_[0] = 0x6a09e667f3bcc908ull; state_[1] = 0xbb67ae8584caa73bull;
+  state_[2] = 0x3c6ef372fe94f82bull; state_[3] = 0xa54ff53a5f1d36f1ull;
+  state_[4] = 0x510e527fade682d1ull; state_[5] = 0x9b05688c2b3e6c1full;
+  state_[6] = 0x1f83d9abfb41bd6bull; state_[7] = 0x5be0cd19137e2179ull;
+}
 
-  for (size_t offset = 0; offset < padded.size(); offset += 128) {
-    uint64_t w[80];
-    for (int i = 0; i < 16; ++i) w[i] = be64(padded.data() + offset + i * 8);
-    for (int i = 16; i < 80; ++i) {
-      const uint64_t s0 = rotr64(w[i - 15], 1) ^ rotr64(w[i - 15], 8) ^ (w[i - 15] >> 7);
-      const uint64_t s1 = rotr64(w[i - 2], 19) ^ rotr64(w[i - 2], 61) ^ (w[i - 2] >> 6);
-      w[i] = w[i - 16] + s0 + w[i - 7] + s1;
-    }
-    uint64_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7];
-    for (int i = 0; i < 80; ++i) {
-      const uint64_t s1 = rotr64(e, 14) ^ rotr64(e, 18) ^ rotr64(e, 41);
-      const uint64_t ch = (e & f) ^ (~e & g);
-      const uint64_t t1 = hh + s1 + ch + kSha512K[i] + w[i];
-      const uint64_t s0 = rotr64(a, 28) ^ rotr64(a, 34) ^ rotr64(a, 39);
-      const uint64_t maj = (a & b) ^ (a & c) ^ (b & c);
-      const uint64_t t2 = s0 + maj;
-      hh = g; g = f; f = e; e = d + t1;
-      d = c; c = b; b = a; a = t1 + t2;
-    }
-    h[0] += a; h[1] += b; h[2] += c; h[3] += d;
-    h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
+void Sha512::block(const uint8_t* data) {
+  uint64_t w[80];
+  for (int i = 0; i < 16; ++i) w[i] = be64(data + i * 8);
+  for (int i = 16; i < 80; ++i) {
+    const uint64_t s0 = rotr64(w[i - 15], 1) ^ rotr64(w[i - 15], 8) ^ (w[i - 15] >> 7);
+    const uint64_t s1 = rotr64(w[i - 2], 19) ^ rotr64(w[i - 2], 61) ^ (w[i - 2] >> 6);
+    w[i] = w[i - 16] + s0 + w[i - 7] + s1;
   }
+  uint64_t a = state_[0], b = state_[1], c = state_[2], d = state_[3];
+  uint64_t e = state_[4], f = state_[5], g = state_[6], h = state_[7];
+  for (int i = 0; i < 80; ++i) {
+    const uint64_t s1 = rotr64(e, 14) ^ rotr64(e, 18) ^ rotr64(e, 41);
+    const uint64_t ch = (e & f) ^ (~e & g);
+    const uint64_t t1 = h + s1 + ch + kSha512K[i] + w[i];
+    const uint64_t s0 = rotr64(a, 28) ^ rotr64(a, 34) ^ rotr64(a, 39);
+    const uint64_t maj = (a & b) ^ (a & c) ^ (b & c);
+    const uint64_t t2 = s0 + maj;
+    h = g; g = f; f = e; e = d + t1;
+    d = c; c = b; b = a; a = t1 + t2;
+  }
+  state_[0] += a; state_[1] += b; state_[2] += c; state_[3] += d;
+  state_[4] += e; state_[5] += f; state_[6] += g; state_[7] += h;
+}
+
+void Sha512::update(const void* data, size_t size) {
+  const auto* bytes = static_cast<const uint8_t*>(data);
+  length_ += size;
+  while (size > 0) {
+    const size_t take = size < (128 - buffered_) ? size : (128 - buffered_);
+    std::memcpy(buffer_ + buffered_, bytes, take);
+    buffered_ += take;
+    bytes += take;
+    size -= take;
+    if (buffered_ == 128) {
+      block(buffer_);
+      buffered_ = 0;
+    }
+  }
+}
+
+void Sha512::final(uint8_t out[64]) {
+  const uint64_t total_bits = length_ * 8;
+  const uint8_t pad = 0x80;
+  update(&pad, 1);
+  const uint8_t zero = 0;
+  while (buffered_ != 112) update(&zero, 1);
+  uint8_t tail[16] = {0};
+  for (int i = 0; i < 8; ++i) tail[i] = static_cast<uint8_t>(total_bits >> (56 - i * 8));
+  update(tail, sizeof(tail));
   for (int i = 0; i < 8; ++i) {
-    for (int k = 0; k < 8; ++k) out[i * 8 + k] = static_cast<uint8_t>(h[i] >> (56 - k * 8));
+    for (int k = 0; k < 8; ++k) out[i * 8 + k] = static_cast<uint8_t>(state_[i] >> (56 - k * 8));
   }
+}
+
+void sha512(const void* data, size_t size, uint8_t out[64]) {
+  Sha512 hash;
+  hash.update(data, size);
+  hash.final(out);
 }
 
 std::string sha512_hex(std::string_view data) {
@@ -273,49 +303,53 @@ uint32_t crc32(const void* data, size_t size) {
 // ---------------------------------------------------------------------------
 // Files
 // ---------------------------------------------------------------------------
-bool file_digest(const std::string& path, int kind, std::string& hex_out, uint64_t* size_out) {
-  std::FILE* file = std::fopen(path.c_str(), "rb");
-  if (file == nullptr) return false;
+// A file is hashed by streaming it through one 64 KiB buffer, opened through
+// std::filesystem so a folder name outside the ANSI code page still opens.
+std::string file_digest(const std::string& path, DigestKind kind, uint64_t* size_out) {
+  std::ifstream stream(fs_path(path), std::ios::binary);
+  if (!stream) return {};
   Sha1 sha1;
   Sha256 sha256;
+  Sha512 sha512_hash;
   std::vector<uint8_t> chunk(64 * 1024);
   uint64_t total = 0;
   for (;;) {
-    const size_t read = std::fread(chunk.data(), 1, chunk.size(), file);
-    if (read == 0) break;
-    total += read;
-    if (kind == 0) sha1.update(chunk.data(), read);
-    if (kind == 1) sha256.update(chunk.data(), read);
+    stream.read(reinterpret_cast<char*>(chunk.data()), static_cast<std::streamsize>(chunk.size()));
+    const std::streamsize read = stream.gcount();
+    if (read <= 0) break;
+    total += static_cast<uint64_t>(read);
+    const auto size = static_cast<size_t>(read);
+    if (kind == DigestKind::Sha1) sha1.update(chunk.data(), size);
+    else if (kind == DigestKind::Sha256) sha256.update(chunk.data(), size);
+    else sha512_hash.update(chunk.data(), size);
   }
-  const bool good = std::ferror(file) == 0;
-  std::fclose(file);
-  if (!good) return false;
-  if (kind == 0) {
-    uint8_t digest[20];
-    sha1.final(digest);
-    hex_out = hex_encode(digest, sizeof(digest));
-  } else if (kind == 1) {
-    uint8_t digest[32];
-    sha256.final(digest);
-    hex_out = hex_encode(digest, sizeof(digest));
-  } else {
-    hex_out.clear();
-    return false;
-  }
+  if (stream.bad()) return {};
   if (size_out != nullptr) *size_out = total;
-  return true;
+  uint8_t digest[64];
+  size_t length = 0;
+  switch (kind) {
+    case DigestKind::Sha1:
+      sha1.final(digest);
+      length = 20;
+      break;
+    case DigestKind::Sha256:
+      sha256.final(digest);
+      length = 32;
+      break;
+    case DigestKind::Sha512:
+      sha512_hash.final(digest);
+      length = 64;
+      break;
+  }
+  return hex_encode(digest, length);
 }
 
 std::string sha1_hex_file(const std::string& path) {
-  std::string hex;
-  if (!file_digest(path, 0, hex, nullptr)) return {};
-  return hex;
+  return file_digest(path, DigestKind::Sha1);
 }
 
 std::string sha256_hex_file(const std::string& path) {
-  std::string hex;
-  if (!file_digest(path, 1, hex, nullptr)) return {};
-  return hex;
+  return file_digest(path, DigestKind::Sha256);
 }
 
 // ---------------------------------------------------------------------------
@@ -338,9 +372,11 @@ std::string sha256_hex_file(const std::string& path) {
 namespace {
 
 using u64 = uint64_t;
-using i64 = int64_t;
-using u128 = unsigned __int128;
-using i128 = __int128;
+// 128-bit arithmetic is a compiler extension, not standard C++. It is marked
+// with __extension__ where it is introduced, so -Wpedantic stays on for the
+// rest of the file and a second, accidental extension still fails the build.
+__extension__ typedef unsigned __int128 u128;
+__extension__ typedef __int128 i128;
 
 constexpr u64 kMask51 = (1ull << 51) - 1;
 
@@ -422,36 +458,38 @@ inline void fe_mul_small(Fe& h, const Fe& f, u64 s) {
   h.v[0] = r0; h.v[1] = r1; h.v[2] = r2; h.v[3] = r3; h.v[4] = r4;
 }
 
+inline u64 load64_le(const uint8_t* p) {
+  u64 value = 0;
+  for (int i = 0; i < 8; ++i) value |= static_cast<u64>(p[i]) << (8 * i);
+  return value;
+}
+
 void fe_from_bytes(Fe& h, const uint8_t s[32]) {
-  u64 t0 = 0, t1 = 0, t2 = 0, t3 = 0;
-  for (int i = 0; i < 6; ++i) t0 |= static_cast<u64>(s[i]) << (8 * i);
-  for (int i = 6; i < 12; ++i) t1 |= static_cast<u64>(s[i]) << (8 * (i - 6));
-  for (int i = 12; i < 19; ++i) t2 |= static_cast<u64>(s[i]) << (8 * (i - 12));
-  for (int i = 19; i < 25; ++i) t3 |= static_cast<u64>(s[i]) << (8 * (i - 19));
-  u64 t4 = 0;
-  for (int i = 25; i < 32; ++i) t4 |= static_cast<u64>(s[i]) << (8 * (i - 25));
-  h.v[0] = t0 & kMask51;
-  h.v[1] = ((t0 >> 51) | (t1 << 3)) & kMask51;
-  h.v[2] = ((t1 >> 48) | (t2 << 10)) & kMask51;
-  h.v[3] = ((t2 >> 38) | (t3 << 18)) & kMask51;
-  h.v[4] = ((t3 >> 26) | (t4 << 26)) & kMask51;
+  // The standard 51-bit unpack: each limb is read from the 8 bytes it starts in.
+  h.v[0] = load64_le(s + 0) & kMask51;
+  h.v[1] = (load64_le(s + 6) >> 3) & kMask51;
+  h.v[2] = (load64_le(s + 12) >> 6) & kMask51;
+  h.v[3] = (load64_le(s + 19) >> 1) & kMask51;
+  h.v[4] = (load64_le(s + 24) >> 12) & kMask51;
 }
 
 void fe_to_bytes(uint8_t out[32], const Fe& in) {
   Fe h = in;
   fe_carry(h);
-  // Now h < 2p; compute whether it is >= p and subtract it once.
-  const u64 p[5] = {0xFFFFFFFFFFFEDull, 0xFFFFFFFFFFFFFull, 0xFFFFFFFFFFFFFull,
-                    0xFFFFFFFFFFFFFull, 0xFFFFFFFFFFFFFull};
-  const u64 q = (h.v[0] + 19) >> 51;
-  const u64 carry = (h.v[4] + ((h.v[3] + ((h.v[2] + ((h.v[1] + q) >> 51)) >> 51)) >> 51)) >> 51;
-  h.v[0] += 19 * carry;
-  h.v[1] += h.v[0] >> 51; h.v[0] &= kMask51;
-  h.v[2] += h.v[1] >> 51; h.v[1] &= kMask51;
-  h.v[3] += h.v[2] >> 51; h.v[2] &= kMask51;
-  h.v[4] += h.v[3] >> 51; h.v[3] &= kMask51;
+  // h is below 2p. q is 1 exactly when h >= p, and adding 19*q then carrying
+  // subtracts p in the 2^255 - 19 sense, which is what makes the encoding
+  // canonical: one value has exactly one representation.
+  u64 q = (h.v[0] + 19) >> 51;
+  q = (h.v[1] + q) >> 51;
+  q = (h.v[2] + q) >> 51;
+  q = (h.v[3] + q) >> 51;
+  q = (h.v[4] + q) >> 51;
+  h.v[0] += 19 * q;
+  u64 c = h.v[0] >> 51; h.v[0] &= kMask51; h.v[1] += c;
+  c = h.v[1] >> 51; h.v[1] &= kMask51; h.v[2] += c;
+  c = h.v[2] >> 51; h.v[2] &= kMask51; h.v[3] += c;
+  c = h.v[3] >> 51; h.v[3] &= kMask51; h.v[4] += c;
   h.v[4] &= kMask51;
-  (void)p;
   out[0] = static_cast<uint8_t>(h.v[0]);
   out[1] = static_cast<uint8_t>(h.v[0] >> 8);
   out[2] = static_cast<uint8_t>(h.v[0] >> 16);
@@ -723,8 +761,6 @@ bool ed25519_verify(const uint8_t signature[64], const uint8_t public_key[32], c
   if (!ge_from_bytes(r, signature)) return false;
 
   // h = SHA-512(R || A || M)
-  Sha256 unused;
-  (void)unused;
   std::vector<uint8_t> input;
   input.reserve(64 + message_size);
   input.insert(input.end(), signature, signature + 32);

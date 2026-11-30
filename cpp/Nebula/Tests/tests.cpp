@@ -126,6 +126,26 @@ void test_digests() {
   check_equal(hex_encode(digest, 32), Sha256::hex(big), "a streamed SHA-256 matches a one-shot one");
 }
 
+void test_ed25519() {
+  using namespace nebula;
+  // RFC 8032, section 7.1, TEST 1: the empty message. The values are the
+  // published ones, not a value this repository produced and compared with
+  // itself, so a broken field or group operation fails here.
+  const std::string public_key =
+      "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+  const std::string signature =
+      "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e397"
+      "01cf9b46bd25bf5f0595bbe24655141438e7a100b";
+  check(ed25519_verify_hex(signature, public_key, ""), "RFC 8032 TEST 1 verifies");
+
+  std::string tampered = signature;
+  tampered[0] = tampered[0] == 'e' ? 'f' : 'e';
+  check(!ed25519_verify_hex(tampered, public_key, ""), "a changed signature is refused");
+  check(!ed25519_verify_hex(signature, public_key, "x"), "a changed message is refused");
+  check(!ed25519_verify_hex("00", public_key, ""), "a short signature is refused");
+  check(!keyring_configured(""), "an empty keyring is not configured");
+}
+
 }  // namespace
 
 int main() {
@@ -134,6 +154,7 @@ int main() {
   test_paths();
   test_json();
   test_digests();
+  test_ed25519();
   if (failures == 0) {
     std::printf("nebula-tests: every check passed\n");
     return 0;

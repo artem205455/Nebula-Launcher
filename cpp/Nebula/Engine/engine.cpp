@@ -36,6 +36,21 @@ std::string now_stamp() {
   return buffer;
 }
 
+#ifdef _WIN32
+// UTF-16 -> UTF-8. Every path the launcher keeps is UTF-8, and every Windows
+// call converts back; the ANSI code page is never part of a path here.
+std::string to_utf8(std::wstring_view wide) {
+  if (wide.empty()) return {};
+  const int size = WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()),
+                                      nullptr, 0, nullptr, nullptr);
+  if (size <= 0) return {};
+  std::string utf8(static_cast<size_t>(size), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), utf8.data(), size,
+                      nullptr, nullptr);
+  return utf8;
+}
+#endif
+
 const char* level_name(int level) {
   switch (level) {
     case NEBULA_LOG_DEBUG: return "debug";
@@ -46,7 +61,7 @@ const char* level_name(int level) {
 }
 
 bool read_file(const std::string& path, std::string& out) {
-  std::ifstream stream(path, std::ios::binary);
+  std::ifstream stream(fs_path(path), std::ios::binary);
   if (!stream) return false;
   std::ostringstream buffer;
   buffer << stream.rdbuf();
@@ -74,17 +89,8 @@ std::string executable_dir() {
     buffer.resize(buffer.size() * 2);
   }
   const size_t slash = buffer.find_last_of(L"\\/");
-  std::wstring dir = slash == std::wstring::npos ? buffer : buffer.substr(0, slash);
-  // Narrow with the ANSI code page: the launcher's paths are Windows paths, and
-  // a UTF-8 conversion here would be wrong for a folder with Cyrillic letters
-  // on a machine whose code page is not UTF-8. The wide API is used everywhere
-  // a path is opened; this is only the identity of the folder.
-  int size = WideCharToMultiByte(CP_ACP, 0, dir.c_str(), static_cast<int>(dir.size()), nullptr, 0,
-                                 nullptr, nullptr);
-  std::string narrow(static_cast<size_t>(size), '\0');
-  WideCharToMultiByte(CP_ACP, 0, dir.c_str(), static_cast<int>(dir.size()), narrow.data(), size,
-                      nullptr, nullptr);
-  return narrow;
+  const std::wstring dir = slash == std::wstring::npos ? buffer : buffer.substr(0, slash);
+  return to_utf8(dir);
 #else
   std::error_code error;
   const auto path = std::filesystem::read_symlink("/proc/self/exe", error);
@@ -103,12 +109,7 @@ std::string default_data_dir() {
     if (home > 0) base = std::wstring(buffer, home);
   }
   base += L"\\Nebula";
-  int size = WideCharToMultiByte(CP_ACP, 0, base.c_str(), static_cast<int>(base.size()), nullptr, 0,
-                                 nullptr, nullptr);
-  std::string narrow(static_cast<size_t>(size), '\0');
-  WideCharToMultiByte(CP_ACP, 0, base.c_str(), static_cast<int>(base.size()), narrow.data(), size,
-                      nullptr, nullptr);
-  return narrow;
+  return to_utf8(base);
 #else
   const char* xdg = std::getenv("XDG_DATA_HOME");
   if (xdg != nullptr && *xdg != '\0') return std::string(xdg) + "/nebula";
@@ -268,7 +269,7 @@ bool Engine::resolve_paths(std::string& failure) {
   log_path_ = path_join(log_dir_, "launcher.log");
   std::error_code error;
   for (const std::string& dir : {data_dir_, log_dir_, cache_dir_}) {
-    std::filesystem::create_directories(dir, error);
+    std::filesystem::create_directories(fs_path(dir), error);
     if (error) {
       failure = "the launcher cannot create " + dir + ": " + error.message();
       return false;
@@ -283,45 +284,39 @@ bool Engine::resolve_paths(std::string& failure) {
 void Engine::open_log() {
   std::lock_guard<std::mutex> lock(log_mutex_);
   rotate_log();
-  log_file_ = std::fopen(log_path_.c_str(), "ab");
-  if (log_file_ != nullptr) {
-    std::fseek(log_file_, 0, SEEK_END);
-    const long size = std::ftell(log_file_);
-    log_bytes_ = size > 0 ? static_cast<uint64_t>(size) : 0;
-  }
+  log_file_.open(fs_path(log_path_), std::ios::app | std::ios::binary);
+  std::error_code error;
+  const auto size = std::filesystem::file_size(fs_path(log_path_), error);
+  log_bytes_ = error ? 0 : static_cast<uint64_t>(size);
 }
 
 void Engine::rotate_log() {
   std::error_code error;
   const std::string previous = log_path_ + ".1";
-  const auto size = std::filesystem::file_size(log_path_, error);
+  const auto size = std::filesystem::file_size(fs_path(log_path_), error);
   if (error || size < (4u << 20)) return;
-  std::filesystem::remove(previous, error);
-  std::filesystem::rename(log_path_, previous, error);
+  std::filesystem::remove(fs_path(previous), error);
+  std::filesystem::rename(fs_path(log_path_), fs_path(previous), error);
 }
 
 void Engine::close_log() {
   std::lock_guard<std::mutex> lock(log_mutex_);
-  if (log_file_ != nullptr) {
-    std::fclose(log_file_);
-    log_file_ = nullptr;
-  }
+  if (log_file_.is_open()) log_file_.close();
 }
 
 void Engine::log(int level, std::string_view text) {
   const std::string line = now_stamp() + " [" + level_name(level) + "] " + std::string(text) + "\n";
   std::lock_guard<std::mutex> lock(log_mutex_);
-  if (log_file_ == nullptr) return;
+  if (!log_file_.is_open()) return;
   if (log_bytes_ + line.size() > (4u << 20)) {
-    std::fclose(log_file_);
-    log_file_ = nullptr;
+    log_file_.close();
     rotate_log();
-    log_file_ = std::fopen(log_path_.c_str(), "ab");
+    log_file_.open(fs_path(log_path_), std::ios::app | std::ios::binary);
     log_bytes_ = 0;
-    if (log_file_ == nullptr) return;
+    if (!log_file_.is_open()) return;
   }
-  std::fwrite(line.data(), 1, line.size(), log_file_);
-  std::fflush(log_file_);
+  log_file_.write(line.data(), static_cast<std::streamsize>(line.size()));
+  log_file_.flush();
   log_bytes_ += line.size();
 }
 
@@ -474,7 +469,7 @@ bool Engine::read_manifest(const std::string& path, std::string& failure) {
 bool Engine::verify_module(ModuleEntry& entry, bool& missing, bool& corrupt) {
   const std::string path = path_join(install_dir_, entry.file);
   std::error_code error;
-  const auto size = std::filesystem::file_size(path, error);
+  const auto size = std::filesystem::file_size(fs_path(path), error);
   if (error) {
     entry.problem = "the file is missing";
     missing = true;

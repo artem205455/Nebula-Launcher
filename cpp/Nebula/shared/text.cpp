@@ -643,4 +643,29 @@ std::string json_escape(std::string_view text) {
 
 std::string json_quote(std::string_view text) { return "\"" + json_escape(text) + "\""; }
 
+// ---------------------------------------------------------------------------
+// UTF-8 <-> filesystem
+// ---------------------------------------------------------------------------
+std::filesystem::path fs_path(std::string_view utf8) {
+  // A UTF-8 string is a u8string, not a narrow string: on Windows the narrow
+  // form of a path is the ANSI code page, which cannot name every folder a
+  // player has, and on Linux the bytes are the path.
+  std::u8string text;
+  text.resize(utf8.size());
+  for (size_t i = 0; i < utf8.size(); ++i) {
+    text[i] = static_cast<char8_t>(static_cast<unsigned char>(utf8[i]));
+  }
+  return std::filesystem::path(text);
+}
+
+std::string utf8_path(const std::filesystem::path& path) {
+  const std::u8string text = path.u8string();
+  std::string out;
+  out.resize(text.size());
+  for (size_t i = 0; i < text.size(); ++i) {
+    out[i] = static_cast<char>(static_cast<unsigned char>(text[i]));
+  }
+  return out;
+}
+
 }  // namespace nebula
