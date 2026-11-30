@@ -193,10 +193,10 @@ class Module {
     return status;
   }
 
-  static void NEBULA_CALL trampoline(void* instance, NebulaStr command, NebulaStr args,
-                                     NebulaSink out, void* user) {
-    if (instance == nullptr) return;
-    static_cast<Module*>(instance)->dispatch(view(command), view(args), out, user);
+  static int32_t NEBULA_CALL trampoline(void* instance, NebulaStr command, NebulaStr args,
+                                        NebulaSink out, void* user) {
+    if (instance == nullptr) return NEBULA_E_ARGUMENT;
+    return static_cast<Module*>(instance)->dispatch(view(command), view(args), out, user);
   }
 
   static std::string json_escape(std::string_view raw) {

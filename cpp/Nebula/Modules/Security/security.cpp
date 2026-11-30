@@ -39,6 +39,7 @@ using nebula::JsonValue;
 // ---------------------------------------------------------------------------
 // base64, for the small documents that cross the ABI
 // ---------------------------------------------------------------------------
+#ifdef _WIN32
 std::string base64_encode(const std::string& bytes) {
   static const char* table = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
   std::string out;
@@ -69,33 +70,7 @@ std::string base64_encode(const std::string& bytes) {
   }
   return out;
 }
-
-int base64_value(char c) {
-  if (c >= 'A' && c <= 'Z') return c - 'A';
-  if (c >= 'a' && c <= 'z') return c - 'a' + 26;
-  if (c >= '0' && c <= '9') return c - '0' + 52;
-  if (c == '+') return 62;
-  if (c == '/') return 63;
-  return -1;
-}
-
-bool base64_decode(std::string_view text, std::string& out) {
-  out.clear();
-  uint32_t buffer = 0;
-  int bits = 0;
-  for (char c : text) {
-    if (c == '=' || c == '\n' || c == '\r') continue;
-    const int value = base64_value(c);
-    if (value < 0) return false;
-    buffer = (buffer << 6) | static_cast<uint32_t>(value);
-    bits += 6;
-    if (bits >= 8) {
-      bits -= 8;
-      out += static_cast<char>((buffer >> bits) & 0xFF);
-    }
-  }
-  return true;
-}
+#endif
 
 // ---------------------------------------------------------------------------
 // DPAPI
@@ -129,11 +104,13 @@ bool unprotect_bytes(const std::string& input, std::string& output) {
 }
 #endif
 
+#ifdef _WIN32
 std::string vault_path(const nebula::Host& host, const std::string& name) {
   std::string folder = host.path("data");
   if (folder.empty()) return {};
   return nebula::path_join(folder, "vault\\" + name);
 }
+#endif
 
 class Security final : public nebula::Module {
  public:

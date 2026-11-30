@@ -568,7 +568,7 @@ class Network final : public nebula::Module {
   }
 
  private:
-  static int32_t selftest(std::string& out, std::string& error) {
+  int32_t selftest(std::string& out, std::string& error) const {
     // A stored ZIP is written and read back: local header, central directory,
     // CRC, and the extracted bytes compared with what was put in. It is a real
     // archive, produced here so the test needs no fixture file.
@@ -604,7 +604,7 @@ class Network final : public nebula::Module {
     return NEBULA_OK;
   }
 
-  static int32_t zip_extract(const JsonValue& args, std::string& out, std::string& error) {
+  int32_t zip_extract(const JsonValue& args, std::string& out, std::string& error) const {
     const std::string archive = args.string_or("archive");
     const std::string destination = args.string_or("dest");
     if (archive.empty() || destination.empty()) {
@@ -627,12 +627,12 @@ class Network final : public nebula::Module {
 
   static int32_t http_fetch(const JsonValue& args, std::string& out, std::string& error) {
     const std::string url = args.string_or("url");
-    const int64_t max_bytes = args.integer_or("maxBytes", 1 << 20);
     if (url.empty()) {
       error = "http.fetch needs a URL";
       return NEBULA_E_ARGUMENT;
     }
 #ifdef _WIN32
+    const int64_t max_bytes = args.integer_or("maxBytes", 1 << 20);
     HttpResult result;
     if (!http_get(url, {}, static_cast<uint64_t>(max_bytes), 0, nullptr, result, error)) {
       return NEBULA_E_NETWORK;
