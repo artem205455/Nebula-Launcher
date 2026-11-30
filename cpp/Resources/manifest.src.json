@@ -25,6 +25,14 @@
       "required": true,
       "iface": "Nebula.Storage",
       "dependencies": [{ "name": "Nebula.Security", "minVersion": "1.0.0" }]
+    },
+    {
+      "name": "Nebula.Minecraft",
+      "file": "Nebula.Minecraft.dll",
+      "version": "1.0.0",
+      "required": true,
+      "iface": "Nebula.Minecraft",
+      "dependencies": [{ "name": "Nebula.Security", "minVersion": "1.0.0" }]
     }
   ]
 }

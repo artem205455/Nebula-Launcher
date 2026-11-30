@@ -113,6 +113,10 @@ std::optional<JsonValue> parse_json(std::string_view text, std::string* error = 
 std::string json_escape(std::string_view text);
 // A quoted JSON string, for building the documents the modules read back.
 std::string json_quote(std::string_view text);
+// A JSON value as compact text. It lives here rather than in one module because
+// the launcher writes documents from both sides: a record from a module and a
+// manifest from its tool, and both must produce what the other can read.
+std::string json_write(const JsonValue& value);
 
 }  // namespace nebula
 

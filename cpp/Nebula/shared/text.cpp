@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
@@ -642,6 +643,52 @@ std::string json_escape(std::string_view text) {
 }
 
 std::string json_quote(std::string_view text) { return "\"" + json_escape(text) + "\""; }
+
+namespace {
+void write_value(const JsonValue& value, std::string& out) {
+  switch (value.kind) {
+    case JsonValue::Kind::Null:
+      out += "null";
+      break;
+    case JsonValue::Kind::Bool:
+      out += value.boolean ? "true" : "false";
+      break;
+    case JsonValue::Kind::Number: {
+      char buffer[40];
+      std::snprintf(buffer, sizeof(buffer), "%.17g", value.number);
+      out += buffer;
+      break;
+    }
+    case JsonValue::Kind::String:
+      out += json_quote(value.text);
+      break;
+    case JsonValue::Kind::Array:
+      out += '[';
+      for (size_t i = 0; i < value.array.size(); ++i) {
+        if (i != 0) out += ',';
+        write_value(value.array[i], out);
+      }
+      out += ']';
+      break;
+    case JsonValue::Kind::Object:
+      out += '{';
+      for (size_t i = 0; i < value.object.size(); ++i) {
+        if (i != 0) out += ',';
+        out += json_quote(value.object[i].first);
+        out += ':';
+        write_value(value.object[i].second, out);
+      }
+      out += '}';
+      break;
+  }
+}
+}  // namespace
+
+std::string json_write(const JsonValue& value) {
+  std::string out;
+  write_value(value, out);
+  return out;
+}
 
 // ---------------------------------------------------------------------------
 // UTF-8 <-> filesystem

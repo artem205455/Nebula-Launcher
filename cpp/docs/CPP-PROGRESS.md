@@ -17,7 +17,7 @@ two can be compared until the migration is finished.
 | `Nebula.Security.dll` | **implemented**: SHA-1/256/512, Ed25519, DPAPI vault, path checks |
 | `Nebula.Network.dll` | **implemented**: ZIP via `puff` (+CRC, limits, path checks), HTTPS via WinHTTP, resumed `.part` downloads with SHA-256, Server List Ping; `selftest` writes and reads a real ZIP |
 | `Nebula.Storage.dll` | **implemented**: `launcher.json`, `servers.json`, both records, confined file commands, atomic `.tmp`+rename, cache clear, vault through Security |
-| `Nebula.Minecraft.dll` | not started |
+| `Nebula.Minecraft.dll` | **implemented**: Java 8 discovery, Maven paths, argument templates, the 1.8.9 Forge profile merge, the launch command line, the installed client jar; the download/prepare steps are listed under "Next stages" |
 | `Nebula.Auth.dll` | not started |
 | `Nebula.Core.dll` | not started |
 | `Nebula.Skins.dll` | not started |

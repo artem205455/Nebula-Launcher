@@ -156,6 +156,28 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
+# Nebula.Minecraft.dll — Java, Maven coordinates, the Forge profile, the launch
+# command line, the installed client jar
+# ---------------------------------------------------------------------------
+add_library(Nebula.Minecraft SHARED Nebula/Modules/Minecraft/minecraft.cpp)
+target_link_libraries(Nebula.Minecraft PRIVATE nebula_shared)
+set_target_properties(Nebula.Minecraft PROPERTIES
+  PREFIX ""
+  OUTPUT_NAME "Nebula.Minecraft"
+  CXX_VISIBILITY_PRESET hidden
+  VISIBILITY_INLINES_HIDDEN ON
+)
+if(WIN32)
+  set_target_properties(Nebula.Minecraft PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+else()
+  add_custom_command(TARGET Nebula.Minecraft POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:Nebula.Minecraft>
+            ${CMAKE_BINARY_DIR}/Nebula.Minecraft.dll
+    COMMENT "Naming the module as the manifest does"
+  )
+endif()
+
+# ---------------------------------------------------------------------------
 # Tools and tests
 # ---------------------------------------------------------------------------
 add_executable(nebula-manifest tools/nebula-manifest/main.cpp)

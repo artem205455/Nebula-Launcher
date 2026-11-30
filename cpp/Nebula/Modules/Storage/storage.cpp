@@ -212,44 +212,6 @@ bool write_atomic(const std::string& path, std::string_view data, std::string& e
 // ---------------------------------------------------------------------------
 // JSON
 // ---------------------------------------------------------------------------
-// A compact writer, used only for the settings document this module merges. The
-// documents every other module owns are written and read as text.
-std::string json_text(const JsonValue& value) {
-  switch (value.kind) {
-    case JsonValue::Kind::Null:
-      return "null";
-    case JsonValue::Kind::Bool:
-      return value.boolean ? "true" : "false";
-    case JsonValue::Kind::Number: {
-      char buffer[40];
-      std::snprintf(buffer, sizeof(buffer), "%.17g", value.number);
-      return buffer;
-    }
-    case JsonValue::Kind::String:
-      return nebula::json_quote(value.text);
-    case JsonValue::Kind::Array: {
-      std::string out = "[";
-      for (size_t i = 0; i < value.array.size(); ++i) {
-        if (i != 0) out += ",";
-        out += json_text(value.array[i]);
-      }
-      out += "]";
-      return out;
-    }
-    case JsonValue::Kind::Object: {
-      std::string out = "{";
-      for (size_t i = 0; i < value.object.size(); ++i) {
-        if (i != 0) out += ",";
-        out += nebula::json_quote(value.object[i].first);
-        out += ":";
-        out += json_text(value.object[i].second);
-      }
-      out += "}";
-      return out;
-    }
-  }
-  return "null";
-}
 
 void merge_objects(JsonValue& base, const JsonValue& patch) {
   for (const auto& field : patch.object) {
@@ -622,7 +584,7 @@ class Storage final : public nebula::Module {
       }
     }
     merge_objects(document, incoming);
-    const std::string merged = json_text(document);
+    const std::string merged = nebula::json_write(document);
     if (!write_atomic(path, merged, error)) return NEBULA_E_IO;
     out = "{\"path\":" + nebula::json_quote(path) +
           ",\"bytes\":" + std::to_string(merged.size()) + ",\"data\":" +
@@ -651,7 +613,7 @@ class Storage final : public nebula::Module {
       out = "{\"found\":false}";
       return NEBULA_OK;
     }
-    out = "{\"found\":true,\"value\":" + json_text(*value) + "}";
+    out = "{\"found\":true,\"value\":" + nebula::json_write(*value) + "}";
     return NEBULA_OK;
   }
 
@@ -683,7 +645,7 @@ class Storage final : public nebula::Module {
       return NEBULA_E_ARGUMENT;
     }
     const std::string path = servers_path(roots);
-    const std::string text = json_text(document);
+    const std::string text = nebula::json_write(document);
     if (!write_atomic(path, text, error)) return NEBULA_E_IO;
     out = "{\"path\":" + nebula::json_quote(path) + ",\"bytes\":" + std::to_string(text.size()) +
           "}";
@@ -737,7 +699,7 @@ class Storage final : public nebula::Module {
       error = "a record needs a version";
       return NEBULA_E_ARGUMENT;
     }
-    const std::string text = json_text(document);
+    const std::string text = nebula::json_write(document);
     if (!write_atomic(path, text, error)) return NEBULA_E_IO;
     out = "{\"path\":" + nebula::json_quote(path) + ",\"bytes\":" + std::to_string(text.size()) +
           "}";
@@ -832,7 +794,7 @@ class Storage final : public nebula::Module {
     memory.number = 4096;
     patch.object.emplace_back("memoryMB", std::move(memory));
     merge_objects(merged, patch);
-    const bool json = json_text(merged) == "{\"memoryMB\":4096}";
+    const bool json = nebula::json_write(merged) == "{\"memoryMB\":4096}";
     std::error_code filesystem_error;
     std::filesystem::remove(nebula::fs_path(path), filesystem_error);
     const std::string client = record_path(roots, "client");
