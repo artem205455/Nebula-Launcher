@@ -103,6 +103,20 @@ jobs:
           done
           exit "$missing"
 
+      # The released executable carries the project's own mark, generated here
+      # by the same command the preBuildHook and ci.yml run. Nothing is
+      # committed: build/windows/icon.ico and build/appicon.png are made from
+      # frontend/dist/logo.png in this run, and both are checked before the
+      # build that embeds them.
+      - name: Generate the Nebula icon from the logo
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f frontend/dist/logo.png || { echo "::error::frontend/dist/logo.png is missing"; exit 1; }
+          go run ./cmd/nebula-icon -src frontend/dist/logo.png -out build/windows/icon.ico -appicon build/appicon.png
+          go run ./cmd/nebula-icon -verify -src frontend/dist/logo.png -out build/windows/icon.ico
+          go run ./cmd/nebula-icon -verify-appicon -src frontend/dist/logo.png -out build/appicon.png
+
       - name: Build the launcher
         shell: bash
         env:
@@ -132,6 +146,20 @@ jobs:
           mkdir -p payload
           cp "$exe" payload/Nebula.exe
           sha256sum payload/Nebula.exe
+
+      # What the shortcut, the taskbar and the file list of the released
+      # launcher show. The Wails default W is a valid ICO with every frame, so
+      # this compares pixels: the frames of build/windows/icon.ico are the PNG,
+      # and those exact frames are inside Nebula.exe. A release carrying the
+      # wrong mark stops here instead of being packed and signed.
+      - name: Check the icon the executable carries
+        shell: bash
+        run: |
+          set -euo pipefail
+          go run ./cmd/nebula-icon -verify -src frontend/dist/logo.png -out build/windows/icon.ico
+          go run ./cmd/nebula-icon -verify-appicon -src frontend/dist/logo.png -out build/appicon.png
+          go run ./cmd/nebula-icon -verify-pe build/bin/Nebula.exe -ico build/windows/icon.ico
+          echo "Nebula.exe carries every frame of the Nebula icon"
 
       - name: Check out the release tool
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

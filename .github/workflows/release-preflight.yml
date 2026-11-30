@@ -113,18 +113,24 @@ jobs:
           echo "wails ${version}"
           go install "github.com/wailsapp/wails/v2/cmd/wails@${version}"
 
-      # The released launcher carries the project's own PNG: the ICO is generated
-      # from it at every size Windows asks for, and the PNG itself is the Wails
-      # icon. The two manifest addresses and the Microsoft application ID are
-      # baked in, exactly as `release.yml` bakes them.
-      - name: Build the launcher
+      # The same command as the preBuildHook and as ci.yml: the ICO Windows
+      # reads, at every size it asks for, and the square PNG Wails reads, both
+      # generated from the one logo and both checked before the build.
+      - name: Generate the Nebula icon from the logo
         shell: bash
         run: |
           set -euo pipefail
           test -f frontend/dist/logo.png || { echo "::error::frontend/dist/logo.png is missing"; exit 1; }
-          go run ./cmd/nebula-icon -src frontend/dist/logo.png -out build/windows/icon.ico
-          mkdir -p build
-          cp frontend/dist/logo.png build/appicon.png
+          go run ./cmd/nebula-icon -src frontend/dist/logo.png -out build/windows/icon.ico -appicon build/appicon.png
+          go run ./cmd/nebula-icon -verify -src frontend/dist/logo.png -out build/windows/icon.ico
+          go run ./cmd/nebula-icon -verify-appicon -src frontend/dist/logo.png -out build/appicon.png
+
+      # The two manifest addresses and the Microsoft application ID are baked
+      # in, exactly as `release.yml` bakes them.
+      - name: Build the launcher
+        shell: bash
+        run: |
+          set -euo pipefail
           launcher_url="https://installer.nebula.xyz.ci:39079/launcher/stable/launcher-manifest.json"
           client_url="https://installer.nebula.xyz.ci:39079/client/stable/client-manifest.json"
           client_id="ff21113e-815a-4837-bd33-5b32978c4e19"
@@ -159,14 +165,17 @@ jobs:
           test -f build/bin/Nebula.exe || { echo "::error::the launcher must be built as Nebula.exe"; exit 1; }
 
       # The Wails default W is a valid ICO with every frame, so every frame of
-      # build/windows/icon.ico is compared with the PNG and the executable is
-      # then searched for those exact frames.
+      # build/windows/icon.ico is compared with the PNG, the canvas Wails reads
+      # is compared with what the logo produces, and the executable is then
+      # searched for those exact frames.
       - name: Check the icon the executable carries
         shell: bash
         run: |
           set -euo pipefail
           go run ./cmd/nebula-icon -verify -src frontend/dist/logo.png -out build/windows/icon.ico
+          go run ./cmd/nebula-icon -verify-appicon -src frontend/dist/logo.png -out build/appicon.png
           go run ./cmd/nebula-icon -verify-pe build/bin/Nebula.exe -ico build/windows/icon.ico
+          echo "Nebula.exe carries every frame of the Nebula icon"
 
       # The signing tool is the manifest format's reference implementation and
       # lives in the installer repository (docs/CONTRACT.md). This is the only

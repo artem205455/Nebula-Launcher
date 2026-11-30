@@ -1,6 +1,10 @@
 # Build output
 /build/bin/
 /dist/
+# Generated from frontend/dist/logo.png by cmd/nebula-icon (wails.json's
+# preBuildHook and every workflow): never a hand-prepared source file.
+/build/windows/
+/build/appicon.png
 *.exe
 *.dll
 *.syso
