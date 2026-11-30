@@ -65,3 +65,52 @@ func stringsOf(r rune, n int) string {
 	}
 	return string(out)
 }
+
+
+// TestValidateJVMArgsKeepsThePlayerSwitches pins what the player's line may
+// carry: the tuning switches a person writes, and nothing that decides what
+// Java runs. A -cp or a -jar here would replace the classpath and the main class
+// the launcher builds from the prepared version.
+func TestValidateJVMArgsKeepsThePlayerSwitches(t *testing.T) {
+	for _, raw := range []string{
+		"",
+		"-XX:+UseG1GC",
+		"-Xss1024k -Dfml.ignoreInvalidMinecraftCertificates=true",
+		"-XX:MaxGCPauseMillis=50",
+	} {
+		if err := ValidateJVMArgs(raw); err != nil {
+			t.Fatalf("ValidateJVMArgs(%q) = %v, want nil", raw, err)
+		}
+	}
+
+	for _, raw := range []string{
+		"-cp C:\\somewhere",
+		"-classpath lib",
+		"--class-path=lib",
+		"-jar minecraft.jar",
+		"-m com.example/main",
+		"--module=com.example/main",
+		"-CP lib",
+		"line\nbreak",
+		stringsOf('-', MaxJVMArgsLength+1),
+	} {
+		if err := ValidateJVMArgs(raw); err == nil {
+			t.Fatalf("ValidateJVMArgs(%q) = nil, want a refusal", raw)
+		}
+	}
+}
+
+// TestValidateRefusesTheEntryPointThroughTheWholeDocument proves the same rule
+// holds when the settings are saved as a whole, which is the path the window
+// uses, and that a normal line still saves.
+func TestValidateRefusesTheEntryPointThroughTheWholeDocument(t *testing.T) {
+	candidate := Settings{Username: "Player", MemoryMB: DefaultMemoryMB, JVMArgs: "-cp C:\\x"}
+	if err := candidate.Validate(); err == nil {
+		t.Fatal("a settings document with its own classpath was accepted")
+	}
+
+	fine := Settings{Username: "Player", MemoryMB: DefaultMemoryMB, JVMArgs: "-XX:+UseG1GC"}
+	if err := fine.Validate(); err != nil {
+		t.Fatalf("Validate = %v, want nil", err)
+	}
+}

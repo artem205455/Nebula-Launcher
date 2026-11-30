@@ -155,6 +155,42 @@ const (
 // the handful a person writes, few enough that the argument list stays a list.
 const MaxJVMArgs = 32
 
+// MaxJVMArgsLength is how long the line the player writes may be.
+const MaxJVMArgsLength = 800
+
+// entryPointArgs are the switches that decide what Java runs rather than how it
+// runs. The launcher owns both — the classpath and the main class are built from
+// the prepared version — so one of these in the player's line would replace them
+// and start something that is not the game, or nothing at all. They are refused
+// with a sentence rather than passed on and left to fail at launch.
+var entryPointArgs = []string{
+	"-cp", "-classpath", "--class-path",
+	"-jar",
+	"-m", "--module",
+}
+
+// ValidateJVMArgs checks the player's own switches: the length, the characters,
+// and that none of them takes over the classpath or the entry point.
+func ValidateJVMArgs(raw string) error {
+	if len(raw) > MaxJVMArgsLength {
+		return fmt.Errorf("the JVM arguments are %d characters long, the limit is %d", len(raw), MaxJVMArgsLength)
+	}
+	for _, r := range raw {
+		if r < 0x20 || r == 0x7F {
+			return errors.New("the JVM arguments contain a control character")
+		}
+	}
+	for _, field := range SplitArgs(raw) {
+		lowered := strings.ToLower(field)
+		for _, reserved := range entryPointArgs {
+			if lowered == reserved || strings.HasPrefix(lowered, reserved+"=") {
+				return fmt.Errorf("%s cannot be set here: the launcher builds the classpath and the main class", reserved)
+			}
+		}
+	}
+	return nil
+}
+
 // ClampWindow keeps a game window inside the sizes the game can use, and
 // returns (0, 0) for "the game's own default" when either side is missing.
 func ClampWindow(width, height int) (int, int) {
@@ -251,13 +287,8 @@ func (s *Settings) Validate() error {
 		}
 		s.WindowWidth, s.WindowHeight = width, height
 	}
-	if len(s.JVMArgs) > 800 {
-		return fmt.Errorf("the JVM arguments are %d characters long, the limit is 800", len(s.JVMArgs))
-	}
-	for _, r := range s.JVMArgs {
-		if r < 0x20 || r == 0x7F {
-			return errors.New("the JVM arguments contain a control character")
-		}
+	if err := ValidateJVMArgs(s.JVMArgs); err != nil {
+		return err
 	}
 	if len(strings.TrimSpace(s.Mode)) > 32 {
 		return errors.New("the installation is not one the launcher has")
