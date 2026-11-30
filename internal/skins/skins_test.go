@@ -469,3 +469,39 @@ func TestASkinFileMustBeThePNGOnThisService(t *testing.T) {
 		t.Fatalf("a substituted file = %v, want ErrRejected", err)
 	}
 }
+
+
+// TestASkinFileStaysUnderTheAPIPath is the other half of the same rule: the
+// address must be under the base the launcher was built with, so an answer
+// cannot walk it to another path on the service's own host, and a dot segment
+// cannot leave that path. Nothing is requested for an address that is refused.
+func TestASkinFileStaysUnderTheAPIPath(t *testing.T) {
+	file := encodeSkin(t, 64, 64)
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(file)
+	}))
+	defer server.Close()
+
+	service := New(Config{BaseURL: server.URL + "/api/skins", Client: server.Client()})
+	for _, path := range []string{
+		"/other/skin.png",
+		"/api/skinsx/skin.png",
+		"/api/skins/../admin.png",
+		"/api/skins/%2e%2e/admin.png",
+		"/api/skins/..%2fadmin.png",
+	} {
+		if _, err := service.SkinPNG(context.Background(), server.URL+path, digestOf(file)); !errors.Is(err, ErrRejected) {
+			t.Fatalf("%s = %v, want ErrRejected", path, err)
+		}
+	}
+	if requests != 0 {
+		t.Fatalf("%d request(s) were made for an address outside the API's path", requests)
+	}
+
+	if _, err := service.SkinPNG(context.Background(), server.URL+"/api/skins/skins/aa.png", digestOf(file)); err != nil {
+		t.Fatalf("a file under the API's path: %v", err)
+	}
+}

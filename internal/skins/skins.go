@@ -606,7 +606,31 @@ func (s *Service) onThisService(raw string) bool {
 	if !allowedBase(raw) {
 		return false
 	}
-	return strings.EqualFold(target.Host, base.Host)
+	if !strings.EqualFold(target.Host, base.Host) {
+		return false
+	}
+	// The address must also be under the base's own path. The API's base is the
+	// gateway plus /api/skins, so a substituted answer cannot walk this launcher
+	// to another path on the same host; a base with no path is a run against
+	// the service itself, which serves its routes at its root.
+	prefix := strings.TrimRight(base.Path, "/")
+	path := target.Path
+	if path == "" {
+		return false
+	}
+	if prefix != "" && path != prefix && !strings.HasPrefix(path, prefix+"/") {
+		return false
+	}
+	remainder := strings.TrimPrefix(path, prefix)
+	for _, segment := range strings.Split(remainder, "/") {
+		// url.Parse has already decoded %2e and %2f into "." and "/", so a
+		// segment compared here is the one the server routes on. A backslash is
+		// refused for the same reason: a server may read it as a separator.
+		if segment == "." || segment == ".." || strings.Contains(segment, `\`) {
+			return false
+		}
+	}
+	return true
 }
 
 // isPNGFile is the signature every PNG begins with.
