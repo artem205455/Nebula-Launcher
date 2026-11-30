@@ -9,13 +9,41 @@
 | The tests | anywhere, no network | `go test ./internal/...` |
 
 The root package is the Wails application, which is why CI runs
-`go vet ./internal/...` and the tests on Linux and compiles the executable on
-Windows.
+`go vet ./internal/...` and the tests in one job and compiles the executable in
+another. Both jobs run on the repository's own Linux x64 runner, where
+`wails build -platform windows/amd64` cross-compiles `Nebula.exe`. No icon step
+depends on the platform: `cmd/nebula-icon` is pure Go and writes the same bytes
+everywhere. The steps are written to run unchanged on GitHub-hosted runners —
+`runs-on: windows-latest` for the build job and `ubuntu-latest` for the test job
+is the whole switch.
+
+## The icon
+
+`build/windows/icon.ico` and `build/appicon.png` are **generated**, never
+committed: `.gitignore` keeps them out, and both come from
+`frontend/dist/logo.png` by the same command in every place a build happens —
+`wails.json`'s `windows/*` preBuildHook, `ci.yml`, `release.yml` and
+`release-preflight.yml`:
+
+```bash
+go run ./cmd/nebula-icon -src frontend/dist/logo.png -out build/windows/icon.ico -appicon build/appicon.png
+go run ./cmd/nebula-icon -verify -src frontend/dist/logo.png -out build/windows/icon.ico
+go run ./cmd/nebula-icon -verify-appicon -src frontend/dist/logo.png -out build/appicon.png
+go run ./cmd/nebula-icon -verify-pe build/bin/Nebula.exe -ico build/windows/icon.ico
+```
+
+The checks compare pixels rather than file existence, because the Wails default
+W is a valid ICO with every frame: `-verify` compares every frame of the ICO
+with the PNG, `-verify-appicon` compares the 1024×1024 canvas Wails reads with
+what the logo produces (a copy of the logo at its own size is refused), and
+`-verify-pe` searches the finished executable for those exact frames. A release
+build that kept the W stops at the check instead of being packed and signed.
+
 
 ## First build
 
 ```bash
-go install github.com/wailsapp/wails/v2/cmd/wails@v2.9.2
+go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
 go mod tidy
 wails build -platform windows/amd64     # -> build/bin/Nebula.exe
 ```
@@ -103,8 +131,9 @@ Nothing in CI can see the window or a Windows shortcut, so these are the steps
 that prove the redesign and the mark on a real machine:
 
 1. `wails build -platform windows/amd64` prints `nebula-icon: wrote
-   build/windows/icon.ico`; `go run ./cmd/nebula-icon -verify-pe
-   build/bin/Nebula.exe` then passes.
+   build/windows/icon.ico` and `wrote build/appicon.png` from the preBuildHook;
+   the three checks of "The icon" above then pass, and `-verify-pe` is what
+   proves the frames reached `build/bin/Nebula.exe`.
 2. `Nebula.exe` shows the Nebula mark — not the Wails W — in Explorer
    (large icons), in the taskbar while it runs, in Alt+Tab, and in the
    executable's Properties → Details window.

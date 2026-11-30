@@ -1,10 +1,21 @@
 name: CI
 
 # Two required checks:
-#   test   — go vet and the unit tests, which include the client installer's
-#            end-to-end path over a real archive
-#   build  — the Windows launcher, compiled by wails build, with assertions that
-#            it is a real binary and that its manifest URLs were baked in
+#   test   — go vet, the unit tests, and the icon the build is made of
+#   build  — the Windows launcher, built by wails build, with the icon generated
+#            from frontend/dist/logo.png, checked before the build and then
+#            found inside the executable
+#
+# The icon is never a committed artefact and never a manual step: the same
+# command that wails.json's preBuildHook runs is run here first, so a local
+# build and this one produce the same picture from the same PNG.
+#
+# Both jobs run on the repository's own Linux x64 runner, where
+# `wails build -platform windows/amd64` cross-compiles Nebula.exe. No icon step
+# depends on the platform: cmd/nebula-icon is pure Go and writes the same bytes
+# everywhere. The steps are written to run unchanged on GitHub-hosted runners,
+# so `runs-on: windows-latest` for build and `ubuntu-latest` for test is the
+# whole switch once hosted runners are available for the account.
 on:
   push:
     branches: [main]
@@ -41,6 +52,19 @@ jobs:
       - name: Test
         run: go test -race -count=1 ./internal/...
 
+      # The icon the build embeds is generated here as well, by the same command
+      # and from the same PNG the Windows job uses. A logo that cannot produce a
+      # Windows icon, or a generator that stopped writing the canvas Wails reads,
+      # stops the pull request before a build is spent on it.
+      - name: Generate and check the icon from the logo
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f frontend/dist/logo.png || { echo "::error::frontend/dist/logo.png is missing"; exit 1; }
+          go run ./cmd/nebula-icon -src frontend/dist/logo.png -out build/windows/icon.ico -appicon build/appicon.png
+          go run ./cmd/nebula-icon -verify -src frontend/dist/logo.png -out build/windows/icon.ico
+          go run ./cmd/nebula-icon -verify-appicon -src frontend/dist/logo.png -out build/appicon.png
+
   build:
     name: build
     runs-on: [self-hosted, linux, x64]
@@ -54,25 +78,41 @@ jobs:
 
       - name: Install Wails
         shell: bash
-        run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
+        run: |
+          set -euo pipefail
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: Resolve modules
         shell: bash
         run: go mod tidy
 
-      # The two manifest URLs and the Microsoft application (client) ID are baked
-      # in at build time: the launcher has to know where its own updates and the
-      # client's releases come from, and which application the sign-in uses. The
-      # client ID is public, never a secret.
-      - name: Generate the Windows icon from the logo
+      # Exactly the command in wails.json's preBuildHook, in the same working
+      # directory: the ICO Windows reads and the square PNG Wails reads, both
+      # from frontend/dist/logo.png.
+      - name: Generate the Nebula icon from the logo
         shell: bash
         run: |
           set -euo pipefail
           test -f frontend/dist/logo.png || { echo "::error::frontend/dist/logo.png is missing"; exit 1; }
-          go run ./cmd/nebula-icon -src frontend/dist/logo.png -out build/windows/icon.ico
-          mkdir -p build
-          cp frontend/dist/logo.png build/appicon.png
+          go run ./cmd/nebula-icon -src frontend/dist/logo.png -out build/windows/icon.ico -appicon build/appicon.png
+          ls -l build/windows/icon.ico build/appicon.png
 
+      # Checked before the build, not after: the Wails default W is a valid ICO
+      # with every frame, so "a file exists" proves nothing. Every frame is
+      # compared with the PNG, and the canvas Wails reads is compared pixel by
+      # pixel with what the logo produces.
+      - name: Check the icon before the build
+        shell: bash
+        run: |
+          set -euo pipefail
+          go run ./cmd/nebula-icon -verify -src frontend/dist/logo.png -out build/windows/icon.ico
+          go run ./cmd/nebula-icon -verify-appicon -src frontend/dist/logo.png -out build/appicon.png
+
+      # The two manifest URLs and the Microsoft application (client) ID are baked
+      # in at build time: the launcher has to know where its own updates and the
+      # client's releases come from, and which application the sign-in uses. The
+      # client ID is public, never a secret.
       - name: Build the launcher
         shell: bash
         env:
@@ -115,18 +155,17 @@ jobs:
           set -euo pipefail
           test -f build/bin/Nebula.exe || { echo "::error::the launcher must be built as Nebula.exe"; exit 1; }
 
-      # The icon is not "a resource exists": the Wails default W is a valid ICO
-      # with every frame, so every frame of build/windows/icon.ico is compared
-      # with the PNG, and the executable is then searched for those exact
-      # frames — which is what the taskbar, the file list and the shortcut
-      # show. A build that kept the default mark, or an older picture, fails
-      # here instead of shipping.
+      # What the shortcut, the taskbar and the file list show: the frames of
+      # build/windows/icon.ico, found byte for byte inside the executable. This
+      # is where a build that kept the Wails W — or embedded an older picture —
+      # stops instead of shipping.
       - name: Check the icon the executable carries
         shell: bash
         run: |
           set -euo pipefail
           go run ./cmd/nebula-icon -verify -src frontend/dist/logo.png -out build/windows/icon.ico
           go run ./cmd/nebula-icon -verify-pe build/bin/Nebula.exe -ico build/windows/icon.ico
+          echo "Nebula.exe carries every frame of the Nebula icon"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -134,5 +173,7 @@ jobs:
           path: |
             build/bin/Nebula.exe
             build/bin/Nebula.exe.sha256
+            build/windows/icon.ico
+            build/appicon.png
           if-no-files-found: error
           retention-days: 14

@@ -10,7 +10,13 @@
 //
 //	go run ./cmd/nebula-icon -src frontend/dist/logo.png -out build/windows/icon.ico -appicon build/appicon.png
 //	go run ./cmd/nebula-icon -verify -src frontend/dist/logo.png -out build/windows/icon.ico
+//	go run ./cmd/nebula-icon -verify-appicon -src frontend/dist/logo.png -out build/appicon.png
 //	go run ./cmd/nebula-icon -verify-pe build/bin/Nebula.exe -ico build/windows/icon.ico
+//
+// These four commands are the ones .github/workflows/ci.yml, release.yml and
+// release-preflight.yml run, and wails.json's preBuildHook is the first of
+// them: a local Windows build and a release build are the same picture, made
+// by the same code from the same PNG.
 package main
 
 import (
@@ -35,6 +41,7 @@ func main() {
 	appIcon := flag.String("appicon", filepath.Join("build", "appicon.png"), "the PNG Wails reads, or an empty value to skip it")
 	verify := flag.Bool("verify", false, "check the ICO against the PNG instead of writing it")
 	verifyPE := flag.String("verify-pe", "", "check that this executable carries the ICO's frames")
+	verifyAppIcon := flag.Bool("verify-appicon", false, "check that the PNG the build reads is the mark on its canvas")
 	icoPath := flag.String("ico", filepath.Join("build", "windows", "icon.ico"), "the ICO -verify-pe checks")
 	flag.Parse()
 
@@ -44,6 +51,14 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Printf("nebula-icon: %s carries every frame of %s\n", *verifyPE, *icoPath)
+		return
+	}
+	if *verifyAppIcon {
+		if err := verifyAppIconPNG(*src, *out); err != nil {
+			fmt.Fprintf(os.Stderr, "nebula-icon: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("nebula-icon: %s is %s on the %d×%d canvas\n", *out, *src, appIconSize, appIconSize)
 		return
 	}
 	if err := run(*src, *out, *appIcon, *verify); err != nil {
@@ -74,20 +89,32 @@ func run(src, out, appIcon string, verify bool) error {
 	return nil
 }
 
-// writeAppIcon writes the square PNG Wails reads for the window, the taskbar and
-// the title bar. The mark is scaled with nearest-neighbour sampling on a
-// transparent canvas, so it stays the mark and never becomes a blurred one.
-func writeAppIcon(src, out string) error {
+// renderAppIcon builds the picture Wails reads for the window, the taskbar and
+// the title bar: the mark on a transparent canvas of appIconSize, sampled by
+// the nearest pixel so it stays the mark and never becomes a blurred one.
+//
+// One renderer, used both to write the file and to check it, is what makes
+// "the build ran the same command" a fact rather than a claim.
+func renderAppIcon(src string) (*image.NRGBA, error) {
 	raw, err := os.ReadFile(src)
 	if err != nil {
-		return fmt.Errorf("read %s: %w", src, err)
+		return nil, fmt.Errorf("read %s: %w", src, err)
 	}
 	logo, format, err := image.Decode(bytes.NewReader(raw))
 	if err != nil || format != "png" {
-		return fmt.Errorf("%s is not a PNG", src)
+		return nil, fmt.Errorf("%s is not a PNG", src)
 	}
 	canvas := image.NewNRGBA(image.Rect(0, 0, appIconSize, appIconSize))
 	scaleInto(canvas, logo)
+	return canvas, nil
+}
+
+// writeAppIcon writes the square PNG Wails reads.
+func writeAppIcon(src, out string) error {
+	canvas, err := renderAppIcon(src)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
 		return fmt.Errorf("create %s: %w", filepath.Dir(out), err)
 	}
@@ -99,6 +126,56 @@ func writeAppIcon(src, out string) error {
 		return fmt.Errorf("write %s: %w", out, err)
 	}
 	return nil
+}
+
+// verifyAppIconPNG proves the file Wails reads is the mark at the size Wails
+// reads, and not some other picture: the canvas, the size and every pixel are
+// compared with what renderAppIcon produces from the logo.
+//
+// A copy of the logo at its own size is refused here, which is the mistake a
+// build makes when it copies frontend/dist/logo.png over build/appicon.png
+// instead of generating it.
+func verifyAppIconPNG(src, out string) error {
+	want, err := renderAppIcon(src)
+	if err != nil {
+		return err
+	}
+	raw, err := os.ReadFile(out)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", out, err)
+	}
+	got, err := png.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return fmt.Errorf("%s is not a PNG: %w", out, err)
+	}
+	bounds := got.Bounds()
+	if bounds.Dx() != appIconSize || bounds.Dy() != appIconSize {
+		return fmt.Errorf("%s is %d×%d; Wails reads a %d×%d canvas, so the mark would be resampled by the build",
+			out, bounds.Dx(), bounds.Dy(), appIconSize, appIconSize)
+	}
+	for y := 0; y < appIconSize; y++ {
+		for x := 0; x < appIconSize; x++ {
+			have := color.NRGBAModel.Convert(got.At(bounds.Min.X+x, bounds.Min.Y+y)).(color.NRGBA)
+			expected := want.NRGBAAt(x, y)
+			if have.A != expected.A ||
+				!closeEnough(have.R, expected.R) ||
+				!closeEnough(have.G, expected.G) ||
+				!closeEnough(have.B, expected.B) {
+				return fmt.Errorf("%s is not the Nebula mark: pixel (%d,%d) is %v, and %s gives %v",
+					out, x, y, have, src, expected)
+			}
+		}
+	}
+	return nil
+}
+
+// closeEnough is the tolerance of a round trip through PNG, which can move a
+// semi-transparent edge pixel by one step.
+func closeEnough(got, want uint8) bool {
+	if got > want {
+		return got-want <= 2
+	}
+	return want-got <= 2
 }
 
 // scaleInto draws src centred on dst, sampled by the nearest pixel, which keeps
