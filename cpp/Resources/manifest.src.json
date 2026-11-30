@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "comment": "The template nebula-manifest fills in. Only modules that exist are listed: a manifest that names a DLL nobody built is a launcher that refuses to start. The rest of the target set (Core, UI, Network, Storage, Minecraft, Auth, Skins) is recorded in docs/CPP-PROGRESS.md and joins this file with its own target.",
+  "comment": "The template nebula-manifest fills in. Only modules that exist are listed: a manifest that names a DLL nobody built is a launcher that refuses to start. The rest of the target set is in docs/CPP-PROGRESS.md.",
   "modules": [
     {
       "name": "Nebula.Security",
@@ -8,6 +8,14 @@
       "version": "1.0.0",
       "required": true,
       "iface": "Nebula.Security",
+      "dependencies": []
+    },
+    {
+      "name": "Nebula.Network",
+      "file": "Nebula.Network.dll",
+      "version": "1.0.0",
+      "required": true,
+      "iface": "Nebula.Network",
       "dependencies": []
     }
   ]

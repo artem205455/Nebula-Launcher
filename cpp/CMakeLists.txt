@@ -112,6 +112,29 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
+# Nebula.Network.dll — HTTPS, resumed downloads, ZIP, Server List Ping
+# ---------------------------------------------------------------------------
+add_library(Nebula.Network SHARED Nebula/Modules/Network/network.cpp)
+target_link_libraries(Nebula.Network PRIVATE nebula_shared)
+target_include_directories(Nebula.Network PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Nebula/third_party)
+set_target_properties(Nebula.Network PROPERTIES
+  PREFIX ""
+  OUTPUT_NAME "Nebula.Network"
+  CXX_VISIBILITY_PRESET hidden
+  VISIBILITY_INLINES_HIDDEN ON
+)
+if(WIN32)
+  target_link_libraries(Nebula.Network PRIVATE winhttp ws2_32)
+  set_target_properties(Nebula.Network PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+else()
+  add_custom_command(TARGET Nebula.Network POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:Nebula.Network>
+            ${CMAKE_BINARY_DIR}/Nebula.Network.dll
+    COMMENT "Naming the module as the manifest does"
+  )
+endif()
+
+# ---------------------------------------------------------------------------
 # Tools and tests
 # ---------------------------------------------------------------------------
 add_executable(nebula-manifest tools/nebula-manifest/main.cpp)
@@ -140,6 +163,6 @@ if(NEBULA_BUILD_TESTS)
 endif()
 
 install(TARGETS Nebula RUNTIME DESTINATION .)
-install(TARGETS Nebula.Security LIBRARY DESTINATION . RUNTIME DESTINATION .)
+install(TARGETS Nebula.Security Nebula.Network LIBRARY DESTINATION . RUNTIME DESTINATION .)
 install(TARGETS nebula-manifest RUNTIME DESTINATION tools)
 install(FILES Resources/manifest.src.json DESTINATION .)

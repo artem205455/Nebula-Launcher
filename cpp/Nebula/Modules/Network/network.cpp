@@ -1,0 +1,741 @@
+// Nebula.Network: the module that talks to the world.
+//
+// It owns HTTPS requests, resumed downloads with a digest, ZIP extraction and
+// the Server List Ping of Minecraft 1.8.9. Nothing else in the launcher opens
+// a socket.
+//
+// The ZIP reader is shared code and runs everywhere, so `selftest` proves the
+// extraction path on the Linux runner as well as on Windows. The HTTP and ping
+// commands use WinHTTP and Winsock, and a non-Windows build answers
+// NEBULA_E_UNSUPPORTED for them rather than pretending to have a network.
+//
+// Commands:
+//   selftest                      a stored ZIP written and read back, CRC checked
+//   zip.extract {archive,dest}    safe extraction, limits, per-entry CRC
+//   http.fetch  {url,maxBytes}    a small document (a manifest, an API answer)
+//   download    {url,dest,sha256,size,resume}  resumed, digest-checked
+//   ping        {address,timeoutMs}            Minecraft Server List Ping
+#include "abi.hpp"
+#include "hash.hpp"
+#include "puff.h"
+#include "text.hpp"
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+#ifdef _WIN32
+#  include <windows.h>
+#  include <winhttp.h>
+#  include <winsock2.h>
+#  include <ws2tcpip.h>
+#endif
+
+namespace {
+
+using nebula::JsonValue;
+
+uint16_t le16(const uint8_t* p) { return static_cast<uint16_t>(p[0] | (p[1] << 8)); }
+uint32_t le32(const uint8_t* p) {
+  return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
+         (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
+}
+
+struct ZipEntry {
+  std::string name;
+  uint16_t flags = 0;
+  uint16_t method = 0;
+  uint32_t crc = 0;
+  uint32_t compressed = 0;
+  uint32_t uncompressed = 0;
+  uint32_t local_offset = 0;
+  bool directory = false;
+};
+
+struct ZipLimits {
+  size_t entries = 20000;
+  uint64_t total = 8ull << 30;
+  uint64_t single = 512ull << 20;
+};
+
+bool read_at(std::ifstream& stream, uint64_t offset, void* buffer, size_t size) {
+  stream.clear();
+  stream.seekg(static_cast<std::streamoff>(offset), std::ios::beg);
+  if (!stream) return false;
+  stream.read(static_cast<char*>(buffer), static_cast<std::streamsize>(size));
+  return static_cast<size_t>(stream.gcount()) == size;
+}
+
+// Reads the central directory: the one place a ZIP says what it holds. The
+// local headers are only used to find where an entry's bytes start.
+bool read_zip(const std::string& archive, std::vector<ZipEntry>& entries, std::string& error) {
+  std::ifstream stream(nebula::fs_path(archive), std::ios::binary);
+  if (!stream) {
+    error = "the archive cannot be opened";
+    return false;
+  }
+  stream.seekg(0, std::ios::end);
+  const auto size = static_cast<uint64_t>(stream.tellg());
+  if (size < 22) {
+    error = "the archive is too small to be a ZIP";
+    return false;
+  }
+  const uint64_t window = size < (64 * 1024) ? size : (64 * 1024);
+  std::vector<uint8_t> tail(static_cast<size_t>(window));
+  if (!read_at(stream, size - window, tail.data(), tail.size())) {
+    error = "the end of the archive cannot be read";
+    return false;
+  }
+  int64_t eocd = -1;
+  for (size_t i = tail.size() >= 22 ? tail.size() - 22 + 1 : 0; i-- > 0;) {
+    if (tail[i] == 0x50 && tail[i + 1] == 0x4b && tail[i + 2] == 0x05 && tail[i + 3] == 0x06) {
+      eocd = static_cast<int64_t>(i);
+      break;
+    }
+  }
+  if (eocd < 0) {
+    error = "the archive has no end-of-central-directory record";
+    return false;
+  }
+  const uint8_t* record = tail.data() + eocd;
+  const uint16_t count = le16(record + 10);
+  const uint32_t directory_size = le32(record + 12);
+  const uint32_t directory_offset = le32(record + 16);
+  if (count == 0) {
+    error = "the archive is empty";
+    return false;
+  }
+  if (count > 20000) {
+    error = "the archive holds too many entries";
+    return false;
+  }
+  if (static_cast<uint64_t>(directory_offset) + directory_size > size) {
+    error = "the archive's directory lies outside the file";
+    return false;
+  }
+  std::vector<uint8_t> directory(directory_size);
+  if (!read_at(stream, directory_offset, directory.data(), directory.size())) {
+    error = "the archive's directory cannot be read";
+    return false;
+  }
+
+  size_t offset = 0;
+  for (uint16_t index = 0; index < count; ++index) {
+    if (offset + 46 > directory.size()) {
+      error = "the archive's directory is truncated";
+      return false;
+    }
+    const uint8_t* header = directory.data() + offset;
+    if (le32(header) != 0x02014b50u) {
+      error = "the archive's directory has a bad signature";
+      return false;
+    }
+    const uint16_t name_length = le16(header + 28);
+    const uint16_t extra_length = le16(header + 30);
+    const uint16_t comment_length = le16(header + 32);
+    if (offset + 46 + name_length + extra_length + comment_length > directory.size()) {
+      error = "the archive's directory entry is truncated";
+      return false;
+    }
+    ZipEntry entry;
+    entry.flags = le16(header + 8);
+    entry.method = le16(header + 10);
+    entry.crc = le32(header + 16);
+    entry.compressed = le32(header + 20);
+    entry.uncompressed = le32(header + 24);
+    entry.local_offset = le32(header + 42);
+    entry.name.assign(reinterpret_cast<const char*>(header + 46), name_length);
+    entry.directory = !entry.name.empty() && (entry.name.back() == '/' || entry.name.back() == '\\');
+    if ((entry.flags & 1) != 0) {
+      error = "the archive is encrypted";
+      return false;
+    }
+    if (entry.method != 0 && entry.method != 8) {
+      error = "the archive uses a compression the launcher does not read";
+      return false;
+    }
+    if (entry.uncompressed > 512ull << 20) {
+      error = "an entry in the archive is too large";
+      return false;
+    }
+    entries.push_back(std::move(entry));
+    offset += 46u + name_length + extra_length + comment_length;
+  }
+  return true;
+}
+
+bool extract_zip(const std::string& archive, const std::string& destination, std::string& error,
+                 uint64_t* written_out = nullptr) {
+  std::vector<ZipEntry> entries;
+  if (!read_zip(archive, entries, error)) return false;
+  if (entries.size() > static_cast<size_t>(20000)) {
+    error = "the archive holds too many entries";
+    return false;
+  }
+  std::ifstream stream(nebula::fs_path(archive), std::ios::binary);
+  uint64_t total = 0;
+  uint64_t written = 0;
+  for (const ZipEntry& entry : entries) {
+    total += entry.uncompressed;
+    if (total > (8ull << 30)) {
+      error = "the archive expands beyond the limit";
+      return false;
+    }
+    auto target = nebula::safe_join(destination, entry.name);
+    if (!target) {
+      error = "the archive names a path outside the folder it was told to unpack into: " + entry.name;
+      return false;
+    }
+    if (entry.directory) {
+      std::error_code filesystem_error;
+      std::filesystem::create_directories(nebula::fs_path(*target), filesystem_error);
+      continue;
+    }
+    uint8_t local[30];
+    if (!read_at(stream, entry.local_offset, local, sizeof(local)) || le32(local) != 0x04034b50u) {
+      error = "the archive has a bad local header for " + entry.name;
+      return false;
+    }
+    const uint64_t data_offset = static_cast<uint64_t>(entry.local_offset) + 30 + le16(local + 26) +
+                                 le16(local + 28);
+    std::vector<uint8_t> compressed(entry.compressed);
+    if (entry.compressed > 0 && !read_at(stream, data_offset, compressed.data(), compressed.size())) {
+      error = "the archive's bytes for " + entry.name + " cannot be read";
+      return false;
+    }
+    std::vector<uint8_t> data(entry.uncompressed);
+    if (entry.method == 0) {
+      if (data.size() != compressed.size()) {
+        error = "a stored entry has the wrong size: " + entry.name;
+        return false;
+      }
+      std::memcpy(data.data(), compressed.data(), data.size());
+    } else {
+      unsigned long dest_length = static_cast<unsigned long>(data.size());
+      unsigned long source_length = static_cast<unsigned long>(compressed.size());
+      const int result = puff(data.data(), &dest_length, compressed.data(), &source_length);
+      if (result != 0 || dest_length != data.size()) {
+        error = "an entry is not a valid deflate stream: " + entry.name;
+        return false;
+      }
+    }
+    if (nebula::crc32(data.data(), data.size()) != entry.crc) {
+      error = "an entry does not match its CRC: " + entry.name;
+      return false;
+    }
+    std::error_code filesystem_error;
+    std::filesystem::create_directories(nebula::fs_path(nebula::parent_path(*target)),
+                                        filesystem_error);
+    std::ofstream out(nebula::fs_path(*target), std::ios::binary | std::ios::trunc);
+    if (!out) {
+      error = "an entry cannot be written: " + entry.name;
+      return false;
+    }
+    out.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+    out.flush();
+    if (!out) {
+      error = "an entry was not written: " + entry.name;
+      return false;
+    }
+    written += data.size();
+  }
+  if (written_out != nullptr) *written_out = written;
+  return true;
+}
+
+// A small stored ZIP, built here so the extraction path has a real archive to
+// read on every platform and without a fixture file.
+std::string sample_zip() {
+  const std::string name = "hello.txt";
+  const std::string body = "Nebula network selftest\n";
+  std::string out;
+  auto put16 = [&out](uint16_t value) {
+    out += static_cast<char>(value & 0xFF);
+    out += static_cast<char>((value >> 8) & 0xFF);
+  };
+  auto put32 = [&out](uint32_t value) {
+    for (int i = 0; i < 4; ++i) out += static_cast<char>((value >> (8 * i)) & 0xFF);
+  };
+  const uint32_t crc = nebula::crc32(body.data(), body.size());
+  // local header
+  put32(0x04034b50u); put16(20); put16(0); put16(0); put16(0); put16(0);
+  put32(crc); put32(static_cast<uint32_t>(body.size())); put32(static_cast<uint32_t>(body.size()));
+  put16(static_cast<uint16_t>(name.size())); put16(0);
+  out += name;
+  out += body;
+  const uint32_t central_offset = static_cast<uint32_t>(out.size());
+  // central header
+  put32(0x02014b50u); put16(20); put16(20); put16(0); put16(0); put16(0); put16(0);
+  put32(crc); put32(static_cast<uint32_t>(body.size())); put32(static_cast<uint32_t>(body.size()));
+  put16(static_cast<uint16_t>(name.size())); put16(0); put16(0); put16(0); put16(0); put32(0);
+  put32(0);
+  out += name;
+  const uint32_t central_size = static_cast<uint32_t>(out.size()) - central_offset;
+  // end of central directory
+  put32(0x06054b50u); put16(0); put16(0); put16(1); put16(1);
+  put32(central_size); put32(central_offset); put16(0);
+  return out;
+}
+
+#ifdef _WIN32
+std::wstring widen(const std::string& text) {
+  if (text.empty()) return {};
+  const int size =
+      MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+  std::wstring wide(static_cast<size_t>(size), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), size);
+  return wide;
+}
+
+struct Url {
+  bool secure = true;
+  std::wstring host;
+  uint16_t port = 0;
+  std::wstring path;
+};
+
+bool split_url(const std::string& raw, Url& out) {
+  const std::wstring wide = widen(raw);
+  URL_COMPONENTS parts{};
+  parts.dwStructSize = sizeof(parts);
+  parts.dwSchemeLength = static_cast<DWORD>(-1);
+  parts.dwHostNameLength = static_cast<DWORD>(-1);
+  parts.dwUrlPathLength = static_cast<DWORD>(-1);
+  parts.dwExtraInfoLength = static_cast<DWORD>(-1);
+  if (!WinHttpCrackUrl(wide.c_str(), static_cast<DWORD>(wide.size()), 0, &parts)) return false;
+  out.secure = parts.nScheme == INTERNET_SCHEME_HTTPS;
+  out.host.assign(parts.lpszHostName, parts.dwHostNameLength);
+  out.port = parts.nPort;
+  out.path.assign(parts.lpszUrlPath, parts.dwUrlPathLength);
+  if (parts.dwExtraInfoLength > 0) out.path.append(parts.lpszExtraInfo, parts.dwExtraInfoLength);
+  return !out.host.empty();
+}
+
+struct HttpResult {
+  int status = 0;
+  std::string body;
+  uint64_t total = 0;
+};
+
+bool http_get(const std::string& url, const std::vector<std::wstring>& headers, uint64_t max_bytes,
+              uint64_t skip, std::ofstream* sink, HttpResult& result, std::string& error) {
+  Url parts;
+  if (!split_url(url, parts)) {
+    error = "the address cannot be parsed";
+    return false;
+  }
+  HINTERNET session = WinHttpOpen(L"Nebula/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                                  WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  if (session == nullptr) {
+    error = "WinHTTP did not start";
+    return false;
+  }
+  HINTERNET connection = WinHttpConnect(session, parts.host.c_str(), parts.port, 0);
+  if (connection == nullptr) {
+    error = "the host cannot be reached";
+    WinHttpCloseHandle(session);
+    return false;
+  }
+  const DWORD flags = parts.secure ? WINHTTP_FLAG_SECURE : 0;
+  HINTERNET request = WinHttpOpenRequest(connection, L"GET", parts.path.c_str(), nullptr,
+                                         WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
+  if (request == nullptr) {
+    error = "the request cannot be built";
+    WinHttpCloseHandle(connection);
+    WinHttpCloseHandle(session);
+    return false;
+  }
+  std::wstring all;
+  for (const std::wstring& header : headers) all += header + L"\r\n";
+  const bool sent = WinHttpSendRequest(
+      request, all.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : all.c_str(),
+      all.empty() ? 0 : static_cast<DWORD>(all.size()), WINHTTP_NO_REQUEST_DATA, 0, 0, 0);
+  const bool received = sent && WinHttpReceiveResponse(request, nullptr);
+  if (!received) {
+    error = "the request failed (error " + std::to_string(GetLastError()) + ")";
+    WinHttpCloseHandle(request);
+    WinHttpCloseHandle(connection);
+    WinHttpCloseHandle(session);
+    return false;
+  }
+  DWORD status = 0;
+  DWORD length = sizeof(status);
+  WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                      WINHTTP_HEADER_NAME_BY_INDEX, &status, &length, WINHTTP_NO_HEADER_INDEX);
+  result.status = static_cast<int>(status);
+  wchar_t total_text[32] = {0};
+  DWORD total_size = sizeof(total_text);
+  if (WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX,
+                          total_text, &total_size, WINHTTP_NO_HEADER_INDEX)) {
+    result.total = _wcstoui64(total_text, nullptr, 10);
+  }
+  uint64_t done = skip;
+  std::string buffer(64 * 1024, '\0');
+  for (;;) {
+    DWORD read = 0;
+    if (!WinHttpReadData(request, buffer.data(), static_cast<DWORD>(buffer.size()), &read)) {
+      error = "the answer stopped early";
+      break;
+    }
+    if (read == 0) break;
+    done += read;
+    if (done > max_bytes) {
+      error = "the answer is larger than the limit";
+      break;
+    }
+    if (sink != nullptr) sink->write(buffer.data(), static_cast<std::streamsize>(read));
+    else result.body.append(buffer.data(), read);
+  }
+  WinHttpCloseHandle(request);
+  WinHttpCloseHandle(connection);
+  WinHttpCloseHandle(session);
+  return error.empty();
+}
+
+bool ping_server(const std::string& address, int timeout_ms, std::string& out, std::string& error) {
+  WSADATA data{};
+  if (WSAStartup(MAKEWORD(2, 2), &data) != 0) {
+    error = "Winsock did not start";
+    return false;
+  }
+  std::string host = address;
+  uint16_t port = 25565;
+  const size_t colon = address.rfind(':');
+  if (colon != std::string::npos) {
+    host = address.substr(0, colon);
+    port = static_cast<uint16_t>(std::atoi(address.substr(colon + 1).c_str()));
+  }
+  addrinfo hints{};
+  hints.ai_family = AF_UNSPEC;
+  hints.ai_socktype = SOCK_STREAM;
+  addrinfo* found = nullptr;
+  const std::string port_text = std::to_string(port);
+  if (getaddrinfo(host.c_str(), port_text.c_str(), &hints, &found) != 0 || found == nullptr) {
+    WSACleanup();
+    error = "the server's name cannot be resolved";
+    return false;
+  }
+  SOCKET socket = INVALID_SOCKET;
+  for (addrinfo* item = found; item != nullptr; item = item->ai_next) {
+    socket = ::socket(item->ai_family, item->ai_socktype, item->ai_protocol);
+    if (socket == INVALID_SOCKET) continue;
+    DWORD timeout = static_cast<DWORD>(timeout_ms);
+    setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+    setsockopt(socket, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+    if (::connect(socket, item->ai_addr, static_cast<int>(item->ai_addrlen)) == 0) break;
+    closesocket(socket);
+    socket = INVALID_SOCKET;
+  }
+  freeaddrinfo(found);
+  if (socket == INVALID_SOCKET) {
+    WSACleanup();
+    error = "the server did not accept a connection";
+    return false;
+  }
+  const auto started = GetTickCount64();
+  std::string packet;
+  auto varint = [](int32_t value) {
+    std::string bytes;
+    uint32_t v = static_cast<uint32_t>(value);
+    do {
+      uint8_t byte = v & 0x7F;
+      v >>= 7;
+      if (v != 0) byte |= 0x80;
+      bytes += static_cast<char>(byte);
+    } while (v != 0);
+    return bytes;
+  };
+  std::string body;
+  body += varint(0);           // packet id 0: handshake
+  body += varint(47);          // protocol 47 = 1.8.9
+  body += varint(static_cast<int32_t>(host.size()));
+  body += host;
+  body += static_cast<char>((port >> 8) & 0xFF);
+  body += static_cast<char>(port & 0xFF);
+  body += varint(1);           // next state: status
+  packet += varint(static_cast<int32_t>(body.size()));
+  packet += body;
+  packet += static_cast<char>(1);  // request packet length 1
+  packet += static_cast<char>(0);  // packet id 0
+  if (::send(socket, packet.data(), static_cast<int>(packet.size()), 0) <= 0) {
+    closesocket(socket);
+    WSACleanup();
+    error = "the server did not accept the request";
+    return false;
+  }
+  uint32_t packet_length = 0;
+  int shift = 0;
+  for (;;) {
+    char byte = 0;
+    if (::recv(socket, &byte, 1, 0) != 1) {
+      closesocket(socket);
+      WSACleanup();
+      error = "the server did not answer";
+      return false;
+    }
+    packet_length |= static_cast<uint32_t>(byte & 0x7F) << shift;
+    shift += 7;
+    if ((byte & 0x80) == 0 || shift > 28) break;
+  }
+  std::string answer(packet_length, '\0');
+  size_t got = 0;
+  while (got < answer.size()) {
+    const int read = ::recv(socket, answer.data() + got, static_cast<int>(answer.size() - got), 0);
+    if (read <= 0) break;
+    got += static_cast<size_t>(read);
+  }
+  closesocket(socket);
+  WSACleanup();
+  if (got < 3) {
+    error = "the server's answer is too short";
+    return false;
+  }
+  const auto latency = static_cast<int64_t>(GetTickCount64() - started);
+  // The answer is a varint packet id, a varint length and the JSON document.
+  size_t offset = 0;
+  auto read_varint = [&answer, &offset]() {
+    uint32_t value = 0;
+    int bits = 0;
+    while (offset < answer.size()) {
+      const uint8_t byte = static_cast<uint8_t>(answer[offset++]);
+      value |= static_cast<uint32_t>(byte & 0x7F) << bits;
+      if ((byte & 0x80) == 0) break;
+      bits += 7;
+    }
+    return value;
+  };
+  read_varint();
+  const uint32_t json_length = read_varint();
+  if (offset + json_length > answer.size()) {
+    error = "the server's answer is not a status document";
+    return false;
+  }
+  const std::string json = answer.substr(offset, json_length);
+  std::string parse_error;
+  const auto document = nebula::parse_json(json, &parse_error);
+  if (!document || !document->is_object()) {
+    error = "the server's status is not JSON: " + parse_error;
+    return false;
+  }
+  const JsonValue* players = document->get("players");
+  const JsonValue* version = document->get("version");
+  const JsonValue* description = document->get("description");
+  std::string motd;
+  if (description != nullptr) {
+    if (description->is_string()) motd = description->text;
+    else motd = description->string_or("text");
+  }
+  out = "{\"online\":true,\"players\":" +
+        std::to_string(players != nullptr ? players->integer_or("online", 0) : 0) + ",\"max\":" +
+        std::to_string(players != nullptr ? players->integer_or("max", 0) : 0) + ",\"version\":" +
+        nebula::json_quote(version != nullptr ? version->string_or("name") : "") + ",\"motd\":" +
+        nebula::json_quote(motd) + ",\"latencyMs\":" + std::to_string(latency) + "}";
+  return true;
+}
+#endif
+
+class Network final : public nebula::Module {
+ public:
+  using Module::Module;
+
+  static const NebulaModuleInfo& info() {
+    static const NebulaModuleInfo value = {
+        sizeof(NebulaModuleInfo), NEBULA_ABI_VERSION, NEBULA_LIT("Nebula.Network"),
+        NEBULA_LIT("1.0.0"), NEBULA_LIT("1.0.0"), 0, nullptr, 0, NEBULA_LIT("Nebula.Network")};
+    return value;
+  }
+
+  int32_t handle(const std::string& command, const std::string& args, std::string& out,
+                 std::string& error) override {
+    if (command == "selftest") return selftest(out, error);
+    std::string parse_error;
+    const auto document = nebula::parse_json(args, &parse_error);
+    if (!document || !document->is_object()) {
+      error = "the arguments are not a JSON object: " + parse_error;
+      return NEBULA_E_ARGUMENT;
+    }
+    if (command == "zip.extract") return zip_extract(*document, out, error);
+    if (command == "http.fetch") return http_fetch(*document, out, error);
+    if (command == "download") return download(*document, out, error);
+    if (command == "ping") return ping(*document, out, error);
+    error = "unknown command " + command;
+    return NEBULA_E_NOT_FOUND;
+  }
+
+ private:
+  static int32_t selftest(std::string& out, std::string& error) {
+    // A stored ZIP is written and read back: local header, central directory,
+    // CRC, and the extracted bytes compared with what was put in. It is a real
+    // archive, produced here so the test needs no fixture file.
+    std::string archive_path = nebula::path_join(host().path("cache"), "selftest.zip");
+    std::string folder = nebula::path_join(host().path("cache"), "selftest");
+    if (archive_path.empty()) {
+      error = "the cache folder is not known";
+      return NEBULA_E_STATE;
+    }
+    const std::string archive = sample_zip();
+    {
+      std::ofstream stream(nebula::fs_path(archive_path), std::ios::binary | std::ios::trunc);
+      if (!stream) {
+        error = "the selftest archive cannot be written";
+        return NEBULA_E_IO;
+      }
+      stream.write(archive.data(), static_cast<std::streamsize>(archive.size()));
+    }
+    std::error_code filesystem_error;
+    std::filesystem::remove_all(nebula::fs_path(folder), filesystem_error);
+    uint64_t written = 0;
+    if (!extract_zip(archive_path, folder, error, &written)) return NEBULA_E_INTEGRITY;
+    std::ifstream check(nebula::fs_path(nebula::path_join(folder, "hello.txt")), std::ios::binary);
+    std::string content((std::istreambuf_iterator<char>(check)), std::istreambuf_iterator<char>());
+    std::filesystem::remove_all(nebula::fs_path(folder), filesystem_error);
+    std::filesystem::remove(nebula::fs_path(archive_path), filesystem_error);
+    if (content != "Nebula network selftest\n") {
+      error = "the extracted file does not match what was put in the archive";
+      return NEBULA_E_INTEGRITY;
+    }
+    out = "{\"module\":\"Nebula.Network\",\"abi\":" + std::to_string(NEBULA_ABI_VERSION) +
+          ",\"zip\":true,\"bytes\":" + std::to_string(written) + "}";
+    return NEBULA_OK;
+  }
+
+  static int32_t zip_extract(const JsonValue& args, std::string& out, std::string& error) {
+    const std::string archive = args.string_or("archive");
+    const std::string destination = args.string_or("dest");
+    if (archive.empty() || destination.empty()) {
+      error = "zip.extract needs an archive and a destination";
+      return NEBULA_E_ARGUMENT;
+    }
+    // The destination must be inside a folder the launcher owns, which is what
+    // keeps an archive from naming `..\..\Windows` and being believed.
+    const std::string data = host().path("data");
+    const std::string cache = host().path("cache");
+    if (!nebula::path_is_inside(data, destination) && !nebula::path_is_inside(cache, destination)) {
+      error = "the destination is outside the launcher's folders";
+      return NEBULA_E_ARGUMENT;
+    }
+    uint64_t written = 0;
+    if (!extract_zip(archive, destination, error, &written)) return NEBULA_E_INTEGRITY;
+    out = "{\"bytes\":" + std::to_string(written) + "}";
+    return NEBULA_OK;
+  }
+
+  static int32_t http_fetch(const JsonValue& args, std::string& out, std::string& error) {
+    const std::string url = args.string_or("url");
+    const int64_t max_bytes = args.integer_or("maxBytes", 1 << 20);
+    if (url.empty()) {
+      error = "http.fetch needs a URL";
+      return NEBULA_E_ARGUMENT;
+    }
+#ifdef _WIN32
+    HttpResult result;
+    if (!http_get(url, {}, static_cast<uint64_t>(max_bytes), 0, nullptr, result, error)) {
+      return NEBULA_E_NETWORK;
+    }
+    if (result.status != 200) {
+      error = "the host answered " + std::to_string(result.status);
+      return NEBULA_E_NETWORK;
+    }
+    out = "{\"status\":200,\"body\":" + nebula::json_quote(result.body) + "}";
+    return NEBULA_OK;
+#else
+    error = "HTTPS uses WinHTTP; this build is not Windows";
+    return NEBULA_E_UNSUPPORTED;
+#endif
+  }
+
+  static int32_t download(const JsonValue& args, std::string& out, std::string& error) {
+    const std::string url = args.string_or("url");
+    const std::string destination = args.string_or("dest");
+    const std::string expected = nebula::lower(args.string_or("sha256"));
+    const int64_t size = args.integer_or("size", 0);
+    if (url.empty() || destination.empty()) {
+      error = "download needs a URL and a destination";
+      return NEBULA_E_ARGUMENT;
+    }
+#ifdef _WIN32
+    const std::string partial = destination + ".part";
+    uint64_t already = 0;
+    {
+      std::error_code filesystem_error;
+      const auto existing = std::filesystem::file_size(nebula::fs_path(partial), filesystem_error);
+      if (!filesystem_error) already = existing;
+    }
+    std::vector<std::wstring> headers;
+    if (already > 0) headers.push_back(L"Range: bytes=" + std::to_wstring(already) + L"-");
+    std::ofstream sink(nebula::fs_path(partial),
+                       std::ios::binary | (already > 0 ? std::ios::app : std::ios::trunc));
+    if (!sink) {
+      error = "the download cannot be written";
+      return NEBULA_E_IO;
+    }
+    HttpResult result;
+    if (!http_get(url, headers, static_cast<uint64_t>(size > 0 ? size : (2ll << 30)), already, &sink,
+                  result, error)) {
+      return NEBULA_E_NETWORK;
+    }
+    sink.flush();
+    sink.close();
+    if (result.status != 200 && result.status != 206) {
+      error = "the host answered " + std::to_string(result.status);
+      return NEBULA_E_NETWORK;
+    }
+    if (size > 0) {
+      std::error_code filesystem_error;
+      const auto written = std::filesystem::file_size(nebula::fs_path(partial), filesystem_error);
+      if (filesystem_error || written != static_cast<uint64_t>(size)) {
+        error = "the download is not the size the manifest states";
+        return NEBULA_E_INTEGRITY;
+      }
+    }
+    if (!expected.empty()) {
+      const std::string digest = nebula::file_digest(partial, nebula::DigestKind::Sha256);
+      if (!nebula::constant_time_equal(digest, expected)) {
+        std::error_code filesystem_error;
+        std::filesystem::remove(nebula::fs_path(partial), filesystem_error);
+        error = "the download does not match its SHA-256";
+        return NEBULA_E_INTEGRITY;
+      }
+    }
+    std::error_code filesystem_error;
+    std::filesystem::remove(nebula::fs_path(destination), filesystem_error);
+    std::filesystem::rename(nebula::fs_path(partial), nebula::fs_path(destination),
+                            filesystem_error);
+    if (filesystem_error) {
+      error = "the download could not be put in place: " + filesystem_error.message();
+      return NEBULA_E_IO;
+    }
+    out = "{\"path\":" + nebula::json_quote(destination) + ",\"bytes\":" +
+          std::to_string(size > 0 ? size : 0) + "}";
+    return NEBULA_OK;
+#else
+    error = "downloads use WinHTTP; this build is not Windows";
+    return NEBULA_E_UNSUPPORTED;
+#endif
+  }
+
+  static int32_t ping(const JsonValue& args, std::string& out, std::string& error) {
+    const std::string address = args.string_or("address");
+    const int64_t timeout = args.integer_or("timeoutMs", 3000);
+    if (address.empty()) {
+      error = "ping needs an address";
+      return NEBULA_E_ARGUMENT;
+    }
+#ifdef _WIN32
+    if (!ping_server(address, static_cast<int>(timeout), out, error)) return NEBULA_E_NETWORK;
+    return NEBULA_OK;
+#else
+    error = "the Server List Ping uses Winsock; this build is not Windows";
+    return NEBULA_E_UNSUPPORTED;
+#endif
+  }
+};
+
+}  // namespace
+
+NEBULA_EXPORTS(Network)
