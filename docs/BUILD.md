@@ -163,6 +163,17 @@ installer's `internal/keys/keys.go` (the launcher's, which is what it verifies).
 A component whose key is missing is refused with a clear message rather than
 trusted.
 
+## Release preflight
+
+`.github/workflows/release-preflight.yml` runs everything `release.yml` does
+except the publication: the version agreement between `internal/config.go` and
+`wails.json`, the two embedded public keys, the two https manifest addresses,
+`wails build` with those addresses and the Microsoft application ID baked in,
+both icon checks, the pack step, the signed manifest and its verification. The
+signature comes from a key generated for that run only; the production key is
+never read, nothing is uploaded, and the run has read-only permissions. Its last
+step prints what it skipped.
+
 ## Why the signing tool is not in this repository
 
 There is one implementation of the manifest format, in
