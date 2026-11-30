@@ -69,8 +69,6 @@ bool read_file(const std::string& path, std::string& out) {
   return true;
 }
 
-bool write_file_atomic(const std::string& path, std::string_view data);
-
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -138,6 +136,7 @@ Engine::Engine() {
   host_.path = &Engine::host_path;
   host_.setting = &Engine::host_setting;
   host_.available = &Engine::host_available;
+  host_.call = &Engine::host_call;
 }
 
 Engine::~Engine() { stop(); }
@@ -484,7 +483,8 @@ bool Engine::verify_module(ModuleEntry& entry, bool& missing, bool& corrupt) {
     return false;
   }
   std::string digest;
-  if (!file_digest(path, 1, digest, nullptr)) {
+  digest = file_digest(path, DigestKind::Sha256);
+  if (digest.empty()) {
     entry.problem = "the file cannot be read";
     corrupt = true;
     return false;
@@ -749,6 +749,30 @@ int32_t NEBULA_CALL Engine::host_setting(void* impl, NebulaStr key, NebulaSink o
 }
 int32_t NEBULA_CALL Engine::host_available(void* impl, NebulaStr module) {
   return static_cast<Engine*>(impl)->available(view(module)) ? 1 : 0;
+}
+
+// One module calling another. The pointer is taken under the lock and used
+// outside it, so a module that calls back into the host cannot deadlock the
+// loader, and a module that is not loaded is a plain "not found".
+int32_t NEBULA_CALL Engine::host_call(void* impl, NebulaStr module, NebulaStr command,
+                                      NebulaStr args, NebulaSink out, void* user) {
+  auto* self = static_cast<Engine*>(impl);
+  if (self == nullptr || out == nullptr) return NEBULA_E_ARGUMENT;
+  NebulaModule* api = nullptr;
+  void* instance = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(self->module_mutex_);
+    const std::string_view name = view(module);
+    for (const Loaded& loaded : self->loaded_) {
+      if (loaded.entry == nullptr || loaded.api == nullptr || loaded.instance == nullptr) continue;
+      if (std::string_view(loaded.entry->name) != name) continue;
+      api = loaded.api;
+      instance = loaded.instance;
+      break;
+    }
+  }
+  if (api == nullptr || api->run == nullptr) return NEBULA_E_NOT_FOUND;
+  return api->run(instance, command, args, out, user);
 }
 
 // ---------------------------------------------------------------------------

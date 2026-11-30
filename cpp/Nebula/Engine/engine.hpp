@@ -115,6 +115,8 @@ class Engine {
   static NebulaStr NEBULA_CALL host_path(void* impl, NebulaStr which);
   static int32_t NEBULA_CALL host_setting(void* impl, NebulaStr key, NebulaSink out, void* user);
   static int32_t NEBULA_CALL host_available(void* impl, NebulaStr module);
+  static int32_t NEBULA_CALL host_call(void* impl, NebulaStr module, NebulaStr command,
+                                       NebulaStr args, NebulaSink out, void* user);
 
   bool resolve_paths(std::string& failure);
   bool load_settings(std::string& failure);

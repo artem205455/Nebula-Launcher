@@ -71,7 +71,7 @@ class Host {
     if (host_->abi_version != NEBULA_ABI_VERSION) return false;
     return host_->log && host_->emit && host_->subscribe && host_->unsubscribe && host_->post &&
            host_->cancel && host_->cancelled && host_->query && host_->path && host_->setting &&
-           host_->available;
+           host_->available && host_->call;
   }
 
   std::string_view core_version() const {
@@ -123,6 +123,17 @@ class Host {
   }
   bool available(std::string_view module) const {
     return host_ != nullptr && host_->available && host_->available(host_->impl, ref(module)) != 0;
+  }
+  // Runs one command on another loaded module. The answer is accumulated in
+  // `answer`; the status is the other module's own.
+  int32_t call(std::string_view module, std::string_view command, std::string_view args,
+               std::string& answer) const {
+    if (host_ == nullptr || !host_->call) return NEBULA_E_NOT_FOUND;
+    Sink sink;
+    const int32_t status = host_->call(host_->impl, ref(module), ref(command), ref(args),
+                                      &Sink::callback, &sink);
+    answer = sink.take();
+    return status;
   }
 
  private:

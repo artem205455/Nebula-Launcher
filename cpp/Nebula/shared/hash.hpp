@@ -44,6 +44,20 @@ class Sha1 {
   size_t buffered_ = 0;
 };
 
+class Sha512 {
+ public:
+  Sha512();
+  void update(const void* data, size_t size);
+  void final(uint8_t out[64]);
+
+ private:
+  void block(const uint8_t* data);
+  uint64_t state_[8];
+  uint64_t length_ = 0;
+  uint8_t buffer_[128];
+  size_t buffered_ = 0;
+};
+
 void sha512(const void* data, size_t size, uint8_t out[64]);
 std::string sha512_hex(std::string_view data);
 
@@ -51,8 +65,9 @@ std::string sha512_hex(std::string_view data);
 uint32_t crc32(const void* data, size_t size);
 
 // File digests: the file is streamed, so a 200 MB jar is never held in memory.
-bool file_digest(const std::string& path, int kind, std::string& hex_out, uint64_t* size_out);
 enum class DigestKind { Sha1, Sha256, Sha512 };
+// The hexadecimal digest, or an empty string when the file cannot be read.
+std::string file_digest(const std::string& path, DigestKind kind, uint64_t* size_out = nullptr);
 std::string sha1_hex_file(const std::string& path);
 std::string sha256_hex_file(const std::string& path);
 

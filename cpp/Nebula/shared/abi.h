@@ -108,6 +108,13 @@ struct NebulaHost {
 
   /* Whether an optional module is present and usable. */
   int32_t (NEBULA_CALL* available)(void* impl, NebulaStr module);
+
+  /* One module using another: runs `command` on `module` and writes its answer
+   * to `out`, which belongs to the caller. A module that is not loaded, a command
+   * it does not have and a damaged module all answer NEBULA_E_NOT_FOUND, so the
+   * caller never reaches into another DLL. */
+  int32_t (NEBULA_CALL* call)(void* impl, NebulaStr module, NebulaStr command, NebulaStr args,
+                              NebulaSink out, void* user);
 };
 
 /* One dependency of a module: a module name and the minimum version accepted. */
