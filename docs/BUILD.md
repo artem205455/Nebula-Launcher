@@ -10,12 +10,13 @@
 
 The root package is the Wails application, which is why CI runs
 `go vet ./internal/...` and the tests in one job and compiles the executable in
-another. Both jobs run on the repository's own Linux x64 runner, where
-`wails build -platform windows/amd64` cross-compiles `Nebula.exe`. No icon step
-depends on the platform: `cmd/nebula-icon` is pure Go and writes the same bytes
-everywhere. The steps are written to run unchanged on GitHub-hosted runners —
-`runs-on: windows-latest` for the build job and `ubuntu-latest` for the test job
-is the whole switch.
+another. Both jobs run on the project's own runner — Debian 13 x64, labels
+`[self-hosted, linux, x64]` — where `wails build -platform windows/amd64`
+cross-compiles `Nebula.exe`. Wails skips a `windows/*` preBuildHook when it is
+not building natively (`Non native build hook 'windows/*': Skipping.`), so on
+that runner the icon comes from a workflow step; a local Windows build gets the
+same files from the hook. No icon step depends on the platform:
+`cmd/nebula-icon` is pure Go and writes the same bytes everywhere.
 
 ## The icon
 
