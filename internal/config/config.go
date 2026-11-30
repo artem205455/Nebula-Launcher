@@ -121,6 +121,14 @@ const (
 	SkinsLinkTimeout    = 10 * time.Minute
 	SkinsOpTimeout      = 2 * time.Minute
 	SkinsPreviewTimeout = 5 * time.Second
+
+	// ServerPingTimeout bounds one status query of one favourite server. A
+	// server that does not answer inside it is reported as unchecked, never
+	// as offline with numbers nobody measured.
+	ServerPingTimeout = 3 * time.Second
+	// OptiFineTimeout bounds one install of the file the player chose from the
+	// official page: unpacking and digesting one jar, not a download.
+	OptiFineTimeout = 2 * time.Minute
 )
 
 // URLs used to prepare the game. All of them are official, public and HTTPS.

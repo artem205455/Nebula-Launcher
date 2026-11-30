@@ -8,10 +8,10 @@
     <link rel="icon" href="logo.png" type="image/png" />
     <link rel="stylesheet" href="styles.css" />
   </head>
-  <body data-page="home" data-state="idle">
+  <body data-page="home" data-state="idle" data-motion="on">
     <!-- One icon set, drawn as strokes on a 24px grid. Every mark the window
-         uses is here, so no page carries its own copy and no emoji stands in for
-         one. -->
+         uses is here, so no page carries its own copy and no character stands
+         in for one. -->
     <svg class="sprite" aria-hidden="true" focusable="false">
       <symbol id="i-home" viewBox="0 0 24 24"><path d="M3.5 11.5 12 4.5l8.5 7M5.5 10.4V19a.9.9 0 0 0 .9.9h3.4v-5.4h4.4v5.4h3.4a.9.9 0 0 0 .9-.9v-8.6" /></symbol>
       <symbol id="i-news" viewBox="0 0 24 24"><path d="M5 5.5h11.5A1.5 1.5 0 0 1 18 7v11.5H6.5A1.5 1.5 0 0 1 5 17zM8 9h7M8 12.5h7M8 16h4" /></symbol>
@@ -36,9 +36,24 @@
       <symbol id="i-link" viewBox="0 0 24 24"><path d="M14 4.6h5.4V10M19.4 4.6l-7.2 7.2M17.6 13.6v4.6a1.2 1.2 0 0 1-1.2 1.2H5.8a1.2 1.2 0 0 1-1.2-1.2V7a1.2 1.2 0 0 1 1.2-1.2h4.6" /></symbol>
       <symbol id="i-skins" viewBox="0 0 24 24"><path d="M9 4.6h6l4 1.8v4.2l-2.4.8v8.2H7.4v-8.2L5 10.6V6.4zM9.6 4.6c0 1.4 1.1 2.4 2.4 2.4s2.4-1 2.4-2.4" /></symbol>
       <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16.4V5.6M7.8 9.8 12 5.6l4.2 4.2M5 19.2h14" /></symbol>
+      <symbol id="i-server" viewBox="0 0 24 24"><path d="M4.6 5.4h14.8v5.2H4.6zM4.6 13.4h14.8v5.2H4.6zM7.4 8h.1M7.4 16h.1M11 8h5.4M11 16h5.4" /></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><path d="M10.8 4.6a6.2 6.2 0 1 0 0 12.4 6.2 6.2 0 0 0 0-12.4zM15.4 15.4 20 20" /></symbol>
+      <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6.6 10.4a5.4 5.4 0 0 1 10.8 0c0 3 .8 4.6 1.6 5.6H5c.8-1 1.6-2.6 1.6-5.6zM10 19a2.2 2.2 0 0 0 4 0" /></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5.4v13.2M5.4 12h13.2" /></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5.4 7.4h13.2M9.4 7.4V5.2h5.2v2.2M7 7.4l.8 11.4h8.4L17 7.4M10.4 10.6v5.2M13.6 10.6v5.2" /></symbol>
+      <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 4.4v7.2M7.6 7.4a7 7 0 1 0 8.8 0" /></symbol>
+      <symbol id="i-globe" viewBox="0 0 24 24"><path d="M12 3.8a8.2 8.2 0 1 0 0 16.4 8.2 8.2 0 0 0 0-16.4zM3.8 12h16.4M12 3.8c2.2 2.4 3.4 5.2 3.4 8.2S14.2 17.8 12 20.2c-2.2-2.4-3.4-5.2-3.4-8.2S9.8 6.2 12 3.8z" /></symbol>
+      <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 8h10M18 8h2M4 16h4M12 16h8M16 5.6v4.8M10 13.6v4.8" /></symbol>
+      <symbol id="i-monitor" viewBox="0 0 24 24"><path d="M3.8 6.4h16.4v9.2H3.8zM9 19.2h6M12 15.6v3.6" /></symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><path d="M12 4.6a7.4 7.4 0 1 0 0 14.8 7.4 7.4 0 0 0 0-14.8zM12 8v4.3l3 1.8" /></symbol>
+      <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4.4 16.6a7.6 7.6 0 1 1 15.2 0M12 16.6l3.6-4.6" /></symbol>
+      <symbol id="i-users" viewBox="0 0 24 24"><path d="M9.4 11.4a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM3.6 19a5.8 5.8 0 0 1 11.6 0M16 5.6a3 3 0 0 1 0 5.8M17.4 13.6a5.4 5.4 0 0 1 3 4.4" /></symbol>
+      <symbol id="i-caret" viewBox="0 0 24 24"><path d="M7.6 10 12 14.4 16.4 10" /></symbol>
+      <symbol id="i-rocket" viewBox="0 0 24 24"><path d="M13.6 4.6c3 1 5.4 3.4 6.2 6.4-2.6 3.8-6.2 6.4-9.8 7.4l-4.2-4.2c1-3.6 3.6-7.2 7.8-9.6zM9.6 14.4l-3.4.6.6-3.4M14.4 9.6h.1" /></symbol>
     </svg>
 
     <div class="window">
+      <!-- ------------------------------- top bar ------------------------------ -->
       <header class="titlebar">
         <div class="titlebar-left">
           <img class="logo logo-xs" src="logo.png" alt="" draggable="false" />
@@ -46,6 +61,50 @@
           <span class="chip" id="titlebar-version">1.0.0</span>
         </div>
         <div class="titlebar-right">
+          <div class="menu-anchor">
+            <button id="notif-button" class="top-btn" type="button" data-i18n-title="top.notifications" title="Уведомления" aria-haspopup="menu" aria-expanded="false">
+              <svg class="icon"><use href="#i-bell" /></svg>
+              <span class="badge" id="notif-badge" hidden>0</span>
+            </button>
+            <div class="menu" id="notif-menu" role="menu" hidden>
+              <p class="menu-title" data-i18n="top.notifications">Уведомления</p>
+              <div class="menu-list" id="notif-list"></div>
+              <p class="menu-empty" id="notif-empty" hidden data-i18n="top.noNotifications">Пока нечего показать</p>
+            </div>
+          </div>
+          <div class="menu-anchor">
+            <button id="top-account" class="top-account" type="button" aria-haspopup="menu" aria-expanded="false">
+              <img class="avatar-img top-face" id="top-account-face" alt="" hidden />
+              <span class="avatar top-letter" id="top-account-letter">N</span>
+              <span class="top-name" id="top-account-name">Не выполнен вход</span>
+              <svg class="icon caret"><use href="#i-caret" /></svg>
+            </button>
+            <div class="menu" id="account-menu" role="menu" hidden>
+              <p class="menu-title" data-i18n="settings.account">Аккаунт</p>
+              <div class="menu-list" id="account-menu-list"></div>
+              <button class="menu-item" id="menu-signin" type="button" role="menuitem">
+                <svg class="icon"><use href="#i-user" /></svg>
+                <span data-i18n="account.signIn">Войти через Microsoft</span>
+              </button>
+              <button class="menu-item" id="menu-refresh" type="button" role="menuitem" hidden>
+                <svg class="icon"><use href="#i-refresh" /></svg>
+                <span data-i18n="account.refresh">Обновить сессию</span>
+              </button>
+              <button class="menu-item" id="menu-signout" type="button" role="menuitem" hidden>
+                <svg class="icon"><use href="#i-power" /></svg>
+                <span data-i18n="account.signOut">Выйти</span>
+              </button>
+              <hr class="menu-rule" />
+              <button class="menu-item" id="menu-settings" type="button" role="menuitem">
+                <svg class="icon"><use href="#i-settings" /></svg>
+                <span data-i18n="nav.settings">Настройки</span>
+              </button>
+              <button class="menu-item" id="menu-about" type="button" role="menuitem">
+                <svg class="icon"><use href="#i-about" /></svg>
+                <span data-i18n="nav.about">О лаунчере</span>
+              </button>
+            </div>
+          </div>
           <button id="btn-min" class="win-btn" type="button" data-i18n-title="window.minimise" title="Свернуть">
             <svg class="icon"><use href="#i-min" /></svg>
           </button>
@@ -59,6 +118,7 @@
       </header>
 
       <div class="shell">
+        <!-- ------------------------------ sidebar ------------------------------ -->
         <nav class="sidebar" aria-label="Nebula">
           <div class="sidebar-brand">
             <img class="logo logo-md" src="logo.png" alt="Nebula" draggable="false" />
@@ -73,13 +133,13 @@
               <svg class="icon"><use href="#i-home" /></svg>
               <span data-i18n="nav.home">Главная</span>
             </button>
-            <button class="nav-item" type="button" role="tab" data-page="news" aria-selected="false">
-              <svg class="icon"><use href="#i-news" /></svg>
-              <span data-i18n="nav.news">Новости</span>
-            </button>
             <button class="nav-item" type="button" role="tab" data-page="versions" aria-selected="false">
               <svg class="icon"><use href="#i-versions" /></svg>
               <span data-i18n="nav.versions">Версии</span>
+            </button>
+            <button class="nav-item" type="button" role="tab" data-page="servers" aria-selected="false">
+              <svg class="icon"><use href="#i-server" /></svg>
+              <span data-i18n="nav.servers">Серверы</span>
             </button>
             <button class="nav-item" type="button" role="tab" data-page="skins" aria-selected="false">
               <svg class="icon"><use href="#i-skins" /></svg>
@@ -89,7 +149,14 @@
               <svg class="icon"><use href="#i-settings" /></svg>
               <span data-i18n="nav.settings">Настройки</span>
             </button>
-            <button class="nav-item" type="button" role="tab" data-page="about" aria-selected="false">
+          </div>
+
+          <div class="sidebar-links">
+            <button class="side-link" type="button" data-page="news" id="side-news">
+              <svg class="icon"><use href="#i-news" /></svg>
+              <span data-i18n="nav.news">Новости</span>
+            </button>
+            <button class="side-link" type="button" data-page="about" id="side-about">
               <svg class="icon"><use href="#i-about" /></svg>
               <span data-i18n="nav.about">О лаунчере</span>
             </button>
@@ -107,12 +174,12 @@
                 </span>
               </div>
             </div>
-            <p class="sidebar-note" data-i18n="side.note">Minecraft 1.8.9 · Forge 11.15.1.2318</p>
+            <p class="sidebar-note" id="side-note">Minecraft 1.8.9 · Forge 11.15.1.2318</p>
           </div>
         </nav>
 
         <main class="content">
-          <!-- ------------------------------- home ------------------------------- -->
+          <!-- -------------------------------- home ------------------------------- -->
           <section class="page is-active" id="page-home" data-page="home">
             <header class="page-head">
               <div class="page-head-text">
@@ -123,6 +190,14 @@
                 <p class="page-sub" id="home-sub">Nebula Client 1.0.0 · канал stable</p>
               </div>
               <div class="page-head-actions">
+                <button class="btn ghost compact" id="home-news" type="button">
+                  <svg class="icon"><use href="#i-news" /></svg>
+                  <span data-i18n="home.whatsNew">Что нового</span>
+                </button>
+                <button class="btn ghost compact" id="home-settings" type="button">
+                  <svg class="icon"><use href="#i-settings" /></svg>
+                  <span data-i18n="nav.settings">Настройки</span>
+                </button>
                 <button class="btn ghost compact" id="home-refresh" type="button">
                   <svg class="icon"><use href="#i-refresh" /></svg>
                   <span data-i18n="home.refresh">Обновить</span>
@@ -154,6 +229,7 @@
                 <div class="tags">
                   <span class="tag" id="hero-tag-mc">Minecraft 1.8.9</span>
                   <span class="tag" id="hero-tag-forge">Forge 11.15.1.2318</span>
+                  <span class="tag" id="hero-tag-mode">Forge</span>
                   <span class="tag is-muted" id="hero-tag-java">Java не найдена</span>
                 </div>
               </div>
@@ -163,6 +239,26 @@
                   <span class="play-label" id="play-label">Играть</span>
                 </button>
                 <p class="launch-hint" id="launch-hint">Первое нажатие установит клиент и Minecraft</p>
+              </div>
+            </section>
+
+            <section class="launch-bar">
+              <div class="launch-field">
+                <label class="launch-label" for="home-version" data-i18n="home.version">Версия Minecraft</label>
+                <select id="home-version" class="input">
+                  <option value="1.8.9">1.8.9</option>
+                </select>
+              </div>
+              <div class="launch-field launch-field-mode">
+                <span class="launch-label" data-i18n="home.mode">Режим установки</span>
+                <div class="segmented" id="home-mode">
+                  <button class="segment is-active" type="button" data-mode="forge">Forge</button>
+                  <button class="segment" type="button" data-mode="forge-optifine">Forge + OptiFine</button>
+                </div>
+              </div>
+              <div class="launch-field launch-field-info">
+                <span class="launch-label" data-i18n="home.modeDetail">Что будет установлено</span>
+                <p class="launch-value" id="home-mode-label">Forge 11.15.1.2318</p>
               </div>
             </section>
 
@@ -249,34 +345,29 @@
                 </footer>
               </article>
             </div>
+
+            <section class="last-launch" id="last-launch" hidden>
+              <header class="last-launch-head">
+                <span class="card-icon"><svg class="icon"><use href="#i-clock" /></svg></span>
+                <h2 data-i18n="home.lastLaunch">Последний запуск</h2>
+              </header>
+              <dl class="kv">
+                <div><dt data-i18n="home.lastAt">Когда</dt><dd id="last-launch-at">—</dd></div>
+                <div><dt data-i18n="home.lastMode">Режим</dt><dd id="last-launch-mode">—</dd></div>
+                <div><dt data-i18n="home.lastClient">Клиент</dt><dd id="last-launch-client">—</dd></div>
+                <div><dt data-i18n="home.lastExit">Завершение</dt><dd id="last-launch-exit">—</dd></div>
+                <div><dt data-i18n="home.lastUptime">Длительность</dt><dd id="last-launch-uptime">—</dd></div>
+              </dl>
+            </section>
           </section>
 
-          <!-- ------------------------------- news ------------------------------- -->
-          <section class="page" id="page-news" data-page="news" hidden>
-            <header class="page-head">
-              <div class="page-head-text">
-                <p class="eyebrow" data-i18n="news.eyebrow">Выпуски</p>
-                <h1 class="page-title" data-i18n="news.title">Что нового</h1>
-                <p class="page-sub" data-i18n="news.sub">Заметки из подписанных релизов Nebula</p>
-              </div>
-              <div class="page-head-actions">
-                <button class="btn ghost compact" id="news-refresh" type="button">
-                  <svg class="icon"><use href="#i-refresh" /></svg>
-                  <span data-i18n="news.refresh">Проверить выпуски</span>
-                </button>
-              </div>
-            </header>
-            <div class="list" id="news-list"></div>
-            <p class="empty" id="news-empty" hidden data-i18n="news.empty">Проверьте выпуски, чтобы увидеть, что изменилось.</p>
-          </section>
-
-          <!-- ----------------------------- versions ----------------------------- -->
+          <!-- ------------------------------- versions ---------------------------- -->
           <section class="page" id="page-versions" data-page="versions" hidden>
             <header class="page-head">
               <div class="page-head-text">
                 <p class="eyebrow" data-i18n="versions.eyebrow">Сборка</p>
                 <h1 class="page-title" data-i18n="versions.title">Версии</h1>
-                <p class="page-sub" data-i18n="versions.sub">Что установлено сейчас и что опубликовано</p>
+                <p class="page-sub" data-i18n="versions.sub">Профиль, который ставит лаунчер, и что уже на диске</p>
               </div>
               <div class="page-head-actions">
                 <button class="btn ghost compact" id="versions-refresh" type="button">
@@ -285,10 +376,107 @@
                 </button>
               </div>
             </header>
+
+            <section class="profile-card">
+              <div class="profile-card-main">
+                <div class="profile-card-head">
+                  <img class="logo logo-md" src="logo.png" alt="" draggable="false" />
+                  <div class="profile-card-text">
+                    <h2 class="profile-card-title" id="profile-name">1.8.9-forge</h2>
+                    <p class="profile-card-sub" id="settings-profile">Minecraft 1.8.9 · Forge 11.15.1.2318</p>
+                  </div>
+                  <span class="pill" id="profile-state">—</span>
+                </div>
+                <p class="path" id="profile-dir">—</p>
+                <div class="segmented" id="profile-mode">
+                  <button class="segment is-active" type="button" data-mode="forge">Forge</button>
+                  <button class="segment" type="button" data-mode="forge-optifine">Forge + OptiFine</button>
+                </div>
+                <div class="field-row profile-actions">
+                  <button class="btn compact" id="profile-install" type="button">
+                    <svg class="icon"><use href="#i-download" /></svg>
+                    <span data-i18n="versions.install">Установить профиль</span>
+                  </button>
+                  <button class="btn ghost compact" id="profile-client" type="button" data-i18n="versions.installClient">Установить клиент</button>
+                  <button class="btn ghost compact" id="profile-check" type="button" data-i18n="versions.check">Проверить файлы</button>
+                  <button class="btn ghost compact" id="profile-remove" type="button">
+                    <svg class="icon"><use href="#i-trash" /></svg>
+                    <span data-i18n="versions.remove">Удалить профиль</span>
+                  </button>
+                </div>
+              </div>
+
+              <aside class="profile-card-side">
+                <header class="card-head">
+                  <span class="card-icon"><svg class="icon"><use href="#i-rocket" /></svg></span>
+                  <h2>OptiFine</h2>
+                  <span class="pill" id="optifine-state">—</span>
+                </header>
+                <p class="hint" id="optifine-detail"></p>
+                <div class="field-row">
+                  <button class="btn ghost compact" id="optifine-page" type="button" data-i18n="versions.optifinePage">Официальная страница</button>
+                  <button class="btn compact" id="optifine-file" type="button" data-i18n="versions.optifineFile">Выбрать файл</button>
+                </div>
+              </aside>
+            </section>
+
+            <div class="toolbar">
+              <div class="search">
+                <svg class="icon"><use href="#i-search" /></svg>
+                <input id="versions-search" class="input" type="search" autocomplete="off" spellcheck="false" placeholder="Поиск версии" />
+              </div>
+              <select id="versions-sort" class="input toolbar-select">
+                <option value="default">Порядок Nebula</option>
+                <option value="name">По названию</option>
+                <option value="installed">Сначала установленные</option>
+              </select>
+            </div>
+
             <div class="list" id="versions-list"></div>
+            <p class="empty" id="versions-empty" hidden data-i18n="versions.empty">По этому запросу ничего не найдено</p>
           </section>
 
-          <!-- ------------------------------- skins ------------------------------ -->
+          <!-- ------------------------------- servers ----------------------------- -->
+          <section class="page" id="page-servers" data-page="servers" hidden>
+            <header class="page-head">
+              <div class="page-head-text">
+                <p class="eyebrow" data-i18n="servers.eyebrow">Избранное</p>
+                <h1 class="page-title" data-i18n="servers.title">Серверы</h1>
+                <p class="page-sub" data-i18n="servers.sub">Список избранных серверов и их ответ на запрос статуса</p>
+              </div>
+              <div class="page-head-actions">
+                <button class="btn ghost compact" id="servers-refresh" type="button">
+                  <svg class="icon"><use href="#i-refresh" /></svg>
+                  <span data-i18n="servers.refresh">Проверить все</span>
+                </button>
+              </div>
+            </header>
+
+            <section class="panel">
+              <div class="row">
+                <div class="row-label">
+                  <strong data-i18n="servers.add">Добавить сервер</strong>
+                  <span data-i18n="servers.addHint">Адрес вида play.example.com или play.example.com:25565</span>
+                </div>
+                <div class="row-control">
+                  <div class="field-row">
+                    <input id="server-name" class="input" type="text" maxlength="48" autocomplete="off" spellcheck="false" placeholder="Название" />
+                    <input id="server-address" class="input" type="text" autocomplete="off" spellcheck="false" placeholder="play.example.com" />
+                    <button class="btn compact" id="server-add" type="button">
+                      <svg class="icon"><use href="#i-plus" /></svg>
+                      <span data-i18n="servers.addButton">Добавить</span>
+                    </button>
+                  </div>
+                  <p class="hint" id="servers-hint"></p>
+                </div>
+              </div>
+            </section>
+
+            <div class="list" id="servers-list"></div>
+            <p class="empty" id="servers-empty" hidden data-i18n="servers.empty">В избранном пока нет серверов</p>
+          </section>
+
+          <!-- -------------------------------- skins ------------------------------ -->
           <section class="page" id="page-skins" data-page="skins" hidden>
             <header class="page-head">
               <div class="page-head-text">
@@ -378,7 +566,7 @@
             </section>
           </section>
 
-          <!-- ----------------------------- settings ----------------------------- -->
+          <!-- ------------------------------ settings ----------------------------- -->
           <section class="page" id="page-settings" data-page="settings" hidden>
             <header class="page-head">
               <div class="page-head-text">
@@ -388,164 +576,265 @@
               </div>
             </header>
 
-            <div class="subtabs" role="tablist" data-i18n-aria="settings.title" aria-label="Настройки">
-              <button class="subtab is-active" type="button" role="tab" data-settings-tab="game" aria-selected="true" data-i18n="settings.game">Игра</button>
-              <button class="subtab" type="button" role="tab" data-settings-tab="launcher" aria-selected="false" data-i18n="settings.launcherTab">Лаунчер</button>
-              <button class="subtab" type="button" role="tab" data-settings-tab="advanced" aria-selected="false" data-i18n="settings.advanced">Дополнительно</button>
-            </div>
+            <div class="settings">
+              <nav class="settings-rail" role="tablist" data-i18n-aria="settings.title" aria-label="Настройки">
+                <button class="rail-item is-active" type="button" role="tab" data-settings-tab="game" aria-selected="true">
+                  <svg class="icon"><use href="#i-folder" /></svg>
+                  <span data-i18n="settings.catMinecraft">Minecraft</span>
+                </button>
+                <button class="rail-item" type="button" role="tab" data-settings-tab="performance" aria-selected="false">
+                  <svg class="icon"><use href="#i-gauge" /></svg>
+                  <span data-i18n="settings.catPerformance">Производительность</span>
+                </button>
+                <button class="rail-item" type="button" role="tab" data-settings-tab="launch" aria-selected="false">
+                  <svg class="icon"><use href="#i-sliders" /></svg>
+                  <span data-i18n="settings.catLaunch">Запуск</span>
+                </button>
+                <button class="rail-item" type="button" role="tab" data-settings-tab="interface" aria-selected="false">
+                  <svg class="icon"><use href="#i-monitor" /></svg>
+                  <span data-i18n="settings.catInterface">Интерфейс</span>
+                </button>
+                <button class="rail-item" type="button" role="tab" data-settings-tab="account" aria-selected="false">
+                  <svg class="icon"><use href="#i-user" /></svg>
+                  <span data-i18n="settings.catAccount">Аккаунт</span>
+                </button>
+                <button class="rail-item" type="button" role="tab" data-settings-tab="launcher" aria-selected="false">
+                  <svg class="icon"><use href="#i-download" /></svg>
+                  <span data-i18n="settings.catLauncher">Лаунчер</span>
+                </button>
+                <button class="rail-item" type="button" role="tab" data-settings-tab="advanced" aria-selected="false">
+                  <svg class="icon"><use href="#i-cpu" /></svg>
+                  <span data-i18n="settings.advanced">Дополнительно</span>
+                </button>
+              </nav>
 
-            <div class="panel is-active" data-settings-panel="game">
-              <div class="row">
-                <div class="row-label">
-                  <strong data-i18n="settings.account">Аккаунт</strong>
-                  <span data-i18n="settings.accountHint">Вход через Microsoft подтверждает Minecraft Java Edition</span>
-                </div>
-                <div class="row-control">
-                  <p class="row-value" id="account-name">Не выполнен вход</p>
-                  <p class="row-value path" id="account-uuid" hidden></p>
-                  <p class="row-value" id="account-license"></p>
-                  <div class="field-row">
-                    <button class="btn compact" id="account-signin" type="button" data-i18n="account.signIn">Войти через Microsoft</button>
-                    <button class="btn ghost compact" id="account-signout" type="button" hidden data-i18n="account.signOut">Выйти</button>
-                    <button class="btn ghost compact" id="account-refresh" type="button" hidden data-i18n="account.refresh">Обновить сессию</button>
+              <div class="settings-body">
+                <div class="panel is-active" data-settings-panel="game">
+                  <div class="row">
+                    <div class="row-label">
+                      <strong data-i18n="settings.gameDir">Игровая папка</strong>
+                      <span data-i18n="settings.gameDirHint">Здесь живут моды, миры, скриншоты и настройки клиента</span>
+                    </div>
+                    <div class="row-control">
+                      <div class="field-row">
+                        <input id="set-game-dir" class="input" type="text" spellcheck="false" autocomplete="off" />
+                        <button class="btn ghost compact" id="settings-browse" type="button" data-i18n="settings.browse">Обзор</button>
+                      </div>
+                      <p class="hint" id="game-hint"></p>
+                      <button class="link" id="settings-open-game" type="button" data-i18n="settings.openGame">Открыть папку</button>
+                    </div>
                   </div>
-                  <select id="account-switch" class="input" hidden></select>
-                </div>
-              </div>
 
-              <div class="row">
-                <div class="row-label">
-                  <strong data-i18n="settings.memory">Память</strong>
-                  <span data-i18n="settings.memoryHint">Сколько памяти получает Minecraft при запуске</span>
-                </div>
-                <div class="row-control">
-                  <select id="memory" class="input">
-                    <option value="1024">1 GB</option>
-                    <option value="1536">1.5 GB</option>
-                    <option value="2048">2 GB</option>
-                    <option value="3072">3 GB</option>
-                    <option value="4096">4 GB</option>
-                    <option value="6144">6 GB</option>
-                    <option value="8192">8 GB</option>
-                  </select>
-                  <p class="hint" data-i18n="settings.memoryValue">2 GB хватает для 1.8.9 с модулями клиента</p>
-                </div>
-              </div>
-
-              <div class="row">
-                <div class="row-label">
-                  <strong data-i18n="settings.gameDir">Игровая папка</strong>
-                  <span data-i18n="settings.gameDirHint">Здесь живут моды, миры, скриншоты и настройки клиента</span>
-                </div>
-                <div class="row-control">
-                  <div class="field-row">
-                    <input id="set-game-dir" class="input" type="text" spellcheck="false" autocomplete="off" />
-                    <button class="btn ghost compact" id="settings-browse" type="button" data-i18n="settings.browse">Обзор</button>
+                  <div class="row">
+                    <div class="row-label">
+                      <strong data-i18n="settings.java">Java 8</strong>
+                      <span data-i18n="settings.javaHint">Minecraft 1.8.9 работает только на Java 8</span>
+                    </div>
+                    <div class="row-control">
+                      <p class="row-value" id="set-java">Не найдена</p>
+                      <p class="row-value path" id="set-java-path"></p>
+                      <p class="hint warn" id="set-java-problem" hidden></p>
+                      <button class="link" id="settings-refresh-java" type="button" data-i18n="settings.refreshJava">Найти заново</button>
+                    </div>
                   </div>
-                  <p class="hint" id="game-hint"></p>
-                  <button class="link" id="settings-open-game" type="button" data-i18n="settings.openGame">Открыть папку</button>
-                </div>
-              </div>
 
-              <div class="row">
-                <div class="row-label">
-                  <strong data-i18n="settings.minecraft">Minecraft</strong>
-                  <span data-i18n="settings.minecraftHint">Версия игры и Forge, которую готовит лаунчер</span>
-                </div>
-                <div class="row-control">
-                  <p class="row-value" id="set-mc">Minecraft 1.8.9 · Forge 11.15.1.2318</p>
-                  <button class="link" id="settings-check-client" type="button" data-i18n="settings.checkFiles">Проверить файлы клиента</button>
-                </div>
-              </div>
-            </div>
-
-            <div class="panel" data-settings-panel="launcher" hidden>
-              <div class="row">
-                <div class="row-label">
-                  <strong data-i18n="settings.language">Язык</strong>
-                  <span data-i18n="settings.languageHint">Язык интерфейса лаунчера</span>
-                </div>
-                <div class="row-control">
-                  <select id="language" class="input">
-                    <option value="">Авто</option>
-                    <option value="ru">Русский</option>
-                    <option value="en">English</option>
-                  </select>
-                  <p class="hint" id="language-hint"></p>
-                </div>
-              </div>
-
-              <div class="row">
-                <div class="row-label">
-                  <strong data-i18n="settings.launcherVersion">Версия лаунчера</strong>
-                  <span data-i18n="settings.launcherVersionHint">Обновления лаунчера выходят отдельно от клиента</span>
-                </div>
-                <div class="row-control">
-                  <p class="row-value" id="set-launcher">1.0.0</p>
-                  <div class="field-row">
-                    <button class="btn ghost compact" id="settings-check-launcher" type="button" data-i18n="settings.checkLauncher">Проверить обновление</button>
-                    <button class="btn compact" id="settings-update-launcher" type="button" hidden data-i18n="settings.updateLauncher">Обновить лаунчер</button>
-                  </div>
-                  <p class="hint" id="launcher-hint"></p>
-                </div>
-              </div>
-
-              <div class="row">
-                <div class="row-label">
-                  <strong data-i18n="settings.startup">Поведение при запуске</strong>
-                  <span data-i18n="settings.startupHint">Как лаунчер и игра живут вместе</span>
-                </div>
-                <div class="row-control">
-                  <ul class="facts">
-                    <li data-i18n="settings.startupDetach">Игра продолжает работать, когда лаунчер закрыт</li>
-                    <li data-i18n="settings.startupJava">Java 8 находится или скачивается при первом нажатии «Играть»</li>
-                    <li data-i18n="settings.startupCancel">«Отмена» останавливает загрузку между этапами</li>
-                  </ul>
-                </div>
-              </div>
-            </div>
-
-            <div class="panel" data-settings-panel="advanced" hidden>
-              <div class="row">
-                <div class="row-label">
-                  <strong data-i18n="settings.java">Java 8</strong>
-                  <span data-i18n="settings.javaHint">Minecraft 1.8.9 работает только на Java 8</span>
-                </div>
-                <div class="row-control">
-                  <p class="row-value" id="set-java">Не найдена</p>
-                  <p class="row-value path" id="set-java-path"></p>
-                  <p class="hint warn" id="set-java-problem" hidden></p>
-                  <button class="link" id="settings-refresh-java" type="button" data-i18n="settings.refreshJava">Найти заново</button>
-                </div>
-              </div>
-
-              <div class="row">
-                <div class="row-label">
-                  <strong data-i18n="settings.logs">Логи</strong>
-                  <span data-i18n="settings.logsHint">Что делает лаунчер и что пишет игра</span>
-                </div>
-                <div class="row-control">
-                  <p class="row-value path" id="set-log-file">—</p>
-                  <button class="link" id="settings-open-logs" type="button" data-i18n="settings.openLogs">Открыть лог</button>
-                </div>
-              </div>
-
-              <div class="row">
-                <div class="row-label">
-                  <strong data-i18n="settings.diagnostics">Диагностика</strong>
-                  <span data-i18n="settings.diagnosticsHint">Для отчёта о проблеме</span>
-                </div>
-                <div class="row-control">
-                  <p class="row-value" id="set-platform">—</p>
-                  <p class="row-value path" id="set-install-dir">—</p>
-                  <p class="row-value" id="set-integrity">—</p>
-                  <div class="field-row">
-                    <button class="btn ghost compact" id="settings-open-install" type="button" data-i18n="settings.openInstall">Папка лаунчера</button>
-                    <button class="btn ghost compact" id="settings-recheck" type="button" data-i18n="settings.recheck">Проверить файлы</button>
+                  <div class="row">
+                    <div class="row-label">
+                      <strong data-i18n="settings.minecraft">Minecraft</strong>
+                      <span data-i18n="settings.minecraftHint">Версия игры и Forge, которую готовит лаунчер</span>
+                    </div>
+                    <div class="row-control">
+                      <p class="row-value" id="set-mc">Minecraft 1.8.9 · Forge 11.15.1.2318</p>
+                      <button class="link" id="settings-check-client" type="button" data-i18n="settings.checkFiles">Проверить файлы клиента</button>
+                    </div>
                   </div>
                 </div>
+
+                <div class="panel" data-settings-panel="performance" hidden>
+                  <div class="row">
+                    <div class="row-label">
+                      <strong data-i18n="settings.memory">Память</strong>
+                      <span data-i18n="settings.memoryHint">Сколько памяти получает Minecraft при запуске</span>
+                    </div>
+                    <div class="row-control">
+                      <select id="memory" class="input">
+                        <option value="1024">1 GB</option>
+                        <option value="1536">1.5 GB</option>
+                        <option value="2048">2 GB</option>
+                        <option value="3072">3 GB</option>
+                        <option value="4096">4 GB</option>
+                        <option value="6144">6 GB</option>
+                        <option value="8192">8 GB</option>
+                      </select>
+                      <p class="hint" data-i18n="settings.memoryValue">2 ГБ хватает для 1.8.9 с модулями клиента</p>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="panel" data-settings-panel="launch" hidden>
+                  <div class="row">
+                    <div class="row-label">
+                      <strong data-i18n="settings.window">Окно игры</strong>
+                      <span data-i18n="settings.windowHint">Размер окна Minecraft: --width и --height</span>
+                    </div>
+                    <div class="row-control">
+                      <div class="field-row">
+                        <input id="set-window-w" class="input input-short" type="number" min="640" max="3840" step="10" />
+                        <span class="mul">×</span>
+                        <input id="set-window-h" class="input input-short" type="number" min="400" max="2160" step="10" />
+                        <button class="btn compact" id="settings-apply-window" type="button" data-i18n="common.apply">Применить</button>
+                      </div>
+                      <p class="hint" id="window-hint"></p>
+                    </div>
+                  </div>
+
+                  <div class="row">
+                    <div class="row-label">
+                      <strong data-i18n="settings.jvm">Аргументы JVM</strong>
+                      <span data-i18n="settings.jvmHint">Передаются JVM после аргументов лаунчера; кавычки не поддерживаются</span>
+                    </div>
+                    <div class="row-control">
+                      <input id="set-jvm" class="input" type="text" spellcheck="false" autocomplete="off" placeholder="-XX:+UseG1GC" />
+                      <div class="field-row">
+                        <button class="btn compact" id="settings-apply-jvm" type="button" data-i18n="common.apply">Применить</button>
+                      </div>
+                      <p class="hint" id="jvm-hint"></p>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="panel" data-settings-panel="interface" hidden>
+                  <div class="row">
+                    <div class="row-label">
+                      <strong data-i18n="settings.language">Язык</strong>
+                      <span data-i18n="settings.languageHint">Язык интерфейса лаунчера</span>
+                    </div>
+                    <div class="row-control">
+                      <select id="language" class="input">
+                        <option value="">Авто</option>
+                        <option value="ru">Русский</option>
+                        <option value="en">English</option>
+                      </select>
+                      <p class="hint" id="language-hint"></p>
+                    </div>
+                  </div>
+
+                  <div class="row">
+                    <div class="row-label">
+                      <strong data-i18n="settings.animations">Анимации</strong>
+                      <span data-i18n="settings.animationsHint">Плавные переходы интерфейса; отключите на слабой машине</span>
+                    </div>
+                    <div class="row-control">
+                      <label class="switch">
+                        <input id="animations" type="checkbox" checked />
+                        <span class="switch-track"></span>
+                        <span class="switch-text" id="animations-hint" data-i18n="settings.animationsOn">Включены</span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="panel" data-settings-panel="account" hidden>
+                  <div class="row">
+                    <div class="row-label">
+                      <strong data-i18n="settings.account">Аккаунт</strong>
+                      <span data-i18n="settings.accountHint">Вход через Microsoft подтверждает Minecraft Java Edition</span>
+                    </div>
+                    <div class="row-control">
+                      <p class="row-value" id="account-name">Не выполнен вход</p>
+                      <p class="row-value path" id="account-uuid" hidden></p>
+                      <p class="row-value" id="account-license"></p>
+                      <div class="field-row">
+                        <button class="btn compact" id="account-signin" type="button" data-i18n="account.signIn">Войти через Microsoft</button>
+                        <button class="btn ghost compact" id="account-signout" type="button" hidden data-i18n="account.signOut">Выйти</button>
+                        <button class="btn ghost compact" id="account-refresh" type="button" hidden data-i18n="account.refresh">Обновить сессию</button>
+                      </div>
+                      <select id="account-switch" class="input" hidden></select>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="panel" data-settings-panel="launcher" hidden>
+                  <div class="row">
+                    <div class="row-label">
+                      <strong data-i18n="settings.launcherVersion">Версия лаунчера</strong>
+                      <span data-i18n="settings.launcherVersionHint">Обновления лаунчера выходят отдельно от клиента</span>
+                    </div>
+                    <div class="row-control">
+                      <p class="row-value" id="set-launcher">1.0.0</p>
+                      <div class="field-row">
+                        <button class="btn ghost compact" id="settings-check-launcher" type="button" data-i18n="settings.checkLauncher">Проверить обновление</button>
+                        <button class="btn compact" id="settings-update-launcher" type="button" hidden data-i18n="settings.updateLauncher">Обновить лаунчер</button>
+                      </div>
+                      <p class="hint" id="launcher-hint"></p>
+                    </div>
+                  </div>
+
+                  <div class="row">
+                    <div class="row-label">
+                      <strong data-i18n="settings.startup">Поведение при запуске</strong>
+                      <span data-i18n="settings.startupHint">Как лаунчер и игра живут вместе</span>
+                    </div>
+                    <div class="row-control">
+                      <ul class="facts">
+                        <li data-i18n="settings.startupDetach">Игра продолжает работать, когда лаунчер закрыт</li>
+                        <li data-i18n="settings.startupJava">Java 8 находится или скачивается при первом нажатии «Играть»</li>
+                        <li data-i18n="settings.startupCancel">«Отмена» останавливает загрузку между этапами</li>
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="panel" data-settings-panel="advanced" hidden>
+                  <div class="row">
+                    <div class="row-label">
+                      <strong data-i18n="settings.logs">Логи</strong>
+                      <span data-i18n="settings.logsHint">Что делает лаунчер и что пишет игра</span>
+                    </div>
+                    <div class="row-control">
+                      <p class="row-value path" id="set-log-file">—</p>
+                      <button class="link" id="settings-open-logs" type="button" data-i18n="settings.openLogs">Открыть лог</button>
+                    </div>
+                  </div>
+
+                  <div class="row">
+                    <div class="row-label">
+                      <strong data-i18n="settings.diagnostics">Диагностика</strong>
+                      <span data-i18n="settings.diagnosticsHint">Для отчёта о проблеме</span>
+                    </div>
+                    <div class="row-control">
+                      <p class="row-value" id="set-platform">—</p>
+                      <p class="row-value path" id="set-install-dir">—</p>
+                      <p class="row-value" id="set-integrity">—</p>
+                      <div class="field-row">
+                        <button class="btn ghost compact" id="settings-open-install" type="button" data-i18n="settings.openInstall">Папка лаунчера</button>
+                        <button class="btn ghost compact" id="settings-recheck" type="button" data-i18n="settings.recheck">Проверить файлы</button>
+                        <button class="btn ghost compact" id="settings-about" type="button" data-i18n="nav.about">О лаунчере</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
+          </section>
+
+          <!-- -------------------------------- news ------------------------------- -->
+          <section class="page" id="page-news" data-page="news" hidden>
+            <header class="page-head">
+              <div class="page-head-text">
+                <p class="eyebrow" data-i18n="news.eyebrow">Выпуски</p>
+                <h1 class="page-title" data-i18n="news.title">Что нового</h1>
+                <p class="page-sub" data-i18n="news.sub">Заметки из подписанных релизов Nebula</p>
+              </div>
+              <div class="page-head-actions">
+                <button class="btn ghost compact" id="news-refresh" type="button">
+                  <svg class="icon"><use href="#i-refresh" /></svg>
+                  <span data-i18n="news.refresh">Проверить выпуски</span>
+                </button>
+              </div>
+            </header>
+            <div class="list" id="news-list"></div>
+            <p class="empty" id="news-empty" hidden data-i18n="news.empty">Проверьте выпуски, чтобы увидеть, что изменилось.</p>
           </section>
 
           <!-- ------------------------------- about ------------------------------ -->

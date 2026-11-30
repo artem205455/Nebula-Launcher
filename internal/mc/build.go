@@ -3,6 +3,7 @@ package mc
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/nebula-client/launcher/internal/config"
@@ -33,6 +34,10 @@ type LaunchOptions struct {
 	VersionName string
 	// ExtraJVMArgs are appended after the launcher's own switches.
 	ExtraJVMArgs []string
+	// WindowWidth and WindowHeight are the game window's size, passed to the
+	// game as --width and --height. Zero leaves the game's own default alone.
+	WindowWidth  int
+	WindowHeight int
 }
 
 // Command is a ready-to-run launch: the executable, the full argument list and
@@ -135,6 +140,13 @@ func BuildLaunch(prepared *Prepared, opts LaunchOptions) (*Command, error) {
 	// be there. Refusing to start is worse than fixing it, so it is fixed.
 	if strings.Contains(version.MainClass, "launchwrapper") && !containsArg(gameArgs, "--tweakClass") {
 		gameArgs = append(gameArgs, "--tweakClass", config.ForgeTweakClass)
+	}
+
+	// The window's size is the game's own option, and it comes last so the
+	// profile's template cannot override it with its own value.
+	if opts.WindowWidth > 0 && opts.WindowHeight > 0 {
+		gameArgs = append(gameArgs, "--width", strconv.Itoa(opts.WindowWidth),
+			"--height", strconv.Itoa(opts.WindowHeight))
 	}
 
 	mainClass := strings.TrimSpace(version.MainClass)

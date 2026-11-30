@@ -1,7 +1,7 @@
 /* Nebula Launcher UI.
  *
- * One window, five pages, one state object. Everything on screen comes from the
- * Go side (window.go.main.App.*) and from its events:
+ * One window, seven pages, one state object. Everything on screen comes from
+ * the Go side (window.go.main.App.*) and from its events:
  *
  *   launcher:state     the whole State object, after anything changed
  *   launcher:progress  one progress snapshot of the one-click play
@@ -21,14 +21,19 @@
 
   const I18N = {
     ru: {
-      nav: { label: "Разделы", home: "Главная", news: "Новости", versions: "Версии", skins: "Скины", settings: "Настройки", about: "О лаунчере" },
+      nav: { label: "Разделы", home: "Главная", news: "Новости", versions: "Версии", servers: "Серверы", skins: "Скины", settings: "Настройки", about: "О лаунчере" },
       window: { minimise: "Свернуть", maximise: "Развернуть", close: "Закрыть" },
-      common: { cancel: "Отмена", continue: "Продолжить" },
+      common: { cancel: "Отмена", continue: "Продолжить", apply: "Применить", dismiss: "Скрыть" },
+      top: { notifications: "Уведомления", noNotifications: "Пока нечего показать" },
       side: { note: "Minecraft 1.8.9 · Forge 11.15.1.2318", ready: "Готов к запуску", setup: "Требуется установка", running: "Игра запущена", busy: "Идёт подготовка" },
       home: {
         eyebrow: "Лаунчер Nebula",
         title: "С возвращением, ",
         refresh: "Обновить",
+        whatsNew: "Что нового",
+        version: "Версия Minecraft",
+        mode: "Режим установки",
+        modeDetail: "Что будет установлено",
         play: "Играть",
         cancel: "Отмена",
         stop: "Остановить",
@@ -45,6 +50,15 @@
         stopped: "Игра остановлена",
         stopTitle: "Остановить игру?",
         stopText: "Minecraft закроется, не сохранив несохранённый прогресс в мире.",
+        lastLaunch: "Последний запуск",
+        lastAt: "Когда",
+        lastMode: "Режим",
+        lastClient: "Клиент",
+        lastExit: "Завершение",
+        lastUptime: "Длительность",
+        exitClean: "закрыта штатно",
+        exitCode: "код",
+        notYet: "ещё не запускалась",
       },
       cards: {
         client: "Клиент",
@@ -71,7 +85,7 @@
         "not-installed": "Клиент не установлен",
         error: "Проверка не удалась",
       },
-      stage: { java: "Java 8", client: "Клиент", integrity: "Целостность", prepare: "Minecraft 1.8.9", launch: "Запуск" },
+      stage: { java: "Java 8", client: "Клиент", integrity: "Целостность", prepare: "Minecraft 1.8.9", launch: "Запуск", optifine: "OptiFine", check: "Проверка" },
       news: {
         eyebrow: "Выпуски",
         title: "Что нового",
@@ -87,7 +101,7 @@
       versions: {
         eyebrow: "Сборка",
         title: "Версии",
-        sub: "Что установлено сейчас и что опубликовано",
+        sub: "Профиль, который ставит лаунчер, и что уже на диске",
         refresh: "Обновить",
         installed: "Установлено",
         channel: "канал",
@@ -103,6 +117,40 @@
         javaHint: "Рантайм, на котором работает игра",
         none: "не установлено",
         notFound: "не найдена",
+        install: "Установить профиль",
+        installClient: "Установить клиент",
+        check: "Проверить файлы",
+        remove: "Удалить профиль",
+        optifinePage: "Официальная страница",
+        optifineFile: "Выбрать файл",
+        ready: "Готов",
+        notReady: "Не установлен",
+        removeTitle: "Удалить профиль?",
+        removeText: "Удаляется только папка версии, которую пишет лаунчер. Миры, моды, скриншоты и настройки остаются на месте.",
+        empty: "По этому запросу ничего не найдено",
+        prepared: "Профиль подготовлен",
+        removed: "Профиль удалён",
+      },
+      servers: {
+        eyebrow: "Избранное",
+        title: "Серверы",
+        sub: "Список избранных серверов и их ответ на запрос статуса",
+        refresh: "Проверить все",
+        add: "Добавить сервер",
+        addHint: "Адрес вида play.example.com или play.example.com:25565",
+        addButton: "Добавить",
+        empty: "В избранном пока нет серверов",
+        online: "Онлайн",
+        offline: "Нет ответа",
+        unchecked: "Не проверялся",
+        players: "Игроки",
+        latency: "Отклик",
+        version: "Версия",
+        remove: "Убрать",
+        removed: "Сервер убран из избранного",
+        added: "Сервер добавлен",
+        checked: "Проверка завершена",
+        unknown: "Сервер не ответил: онлайн и число игроков неизвестны",
       },
       skins: {
         eyebrow: "Nebula Skins",
@@ -156,11 +204,15 @@
         eyebrow: "Лаунчер",
         title: "Настройки",
         sub: "Изменения применяются сразу и переживают перезапуск",
-        game: "Игра",
-        launcherTab: "Лаунчер",
+        catMinecraft: "Minecraft",
+        catPerformance: "Производительность",
+        catLaunch: "Запуск",
+        catInterface: "Интерфейс",
+        catAccount: "Аккаунт",
+        catLauncher: "Лаунчер",
         advanced: "Дополнительно",
-        nickname: "Имя игрока",
-        nicknameHint: "Оффлайн-профиль Minecraft, до 16 символов",
+        account: "Аккаунт",
+        accountHint: "Вход через Microsoft подтверждает Minecraft Java Edition",
         memory: "Память",
         memoryHint: "Сколько памяти получает Minecraft при запуске",
         memoryValue: "2 ГБ хватает для 1.8.9 с модулями клиента",
@@ -173,6 +225,16 @@
         checkFiles: "Проверить файлы клиента",
         language: "Язык",
         languageHint: "Язык интерфейса лаунчера",
+        animations: "Анимации",
+        animationsHint: "Плавные переходы интерфейса; отключите на слабой машине",
+        animationsOn: "Включены",
+        animationsOff: "Выключены",
+        window: "Окно игры",
+        windowHint: "Размер окна Minecraft: --width и --height",
+        windowSaved: "Размер сохранён",
+        jvm: "Аргументы JVM",
+        jvmHint: "Передаются JVM после аргументов лаунчера; кавычки не поддерживаются",
+        jvmSaved: "Аргументы сохранены",
         launcherVersion: "Версия лаунчера",
         launcherVersionHint: "Обновления лаунчера выходят отдельно от клиента",
         checkLauncher: "Проверить обновление",
@@ -192,6 +254,11 @@
         diagnosticsHint: "Для отчёта о проблеме",
         openInstall: "Папка лаунчера",
         recheck: "Проверить файлы",
+      },
+      optifine: {
+        installed: "Установлен",
+        missing: "Не установлен",
+        notRequired: "Не нужен",
       },
       about: {
         eyebrow: "О лаунчере",
@@ -227,6 +294,7 @@
         licensed: "Minecraft Java Edition подтверждён",
         unlicensed: "Minecraft Java Edition не приобретён",
         playFirst: "Войдите через Microsoft, чтобы играть",
+        switch: "Другой аккаунт",
       },
       banner: { title: "Не удалось запустить", startAnyway: "Запустить всё равно" },
       errors: {
@@ -236,6 +304,7 @@
         java: "Не удалось подготовить Java 8. Проверьте подключение к интернету.",
         prepare: "Не удалось подготовить файлы Minecraft. Проверьте подключение и свободное место.",
         launch: "Minecraft не запустился.",
+        optifine: "OptiFine для этой сборки не установлен: откройте официальную страницу, скачайте файл и выберите его на странице «Версии».",
         "launcher-update": "Не удалось обновить лаунчер.",
         "game-dir": "Игровая папка недоступна для записи.",
         cancelled: "Запуск отменён.",
@@ -256,16 +325,31 @@
         updated: "Лаунчер обновлён — перезапустите его",
         exited: "Minecraft закрыт",
       },
+      notif: {
+        clientUpdate: "Доступен клиент ",
+        launcherUpdate: "Доступен лаунчер ",
+        java: "Java 8 не найдена — она скачается при первом запуске",
+        integrity: "Файлы клиента отличаются от контрольных сумм",
+        optifine: "OptiFine не установлен, а режим его требует",
+        skins: "Nebula Skins: ",
+        signIn: "Вход через Microsoft не выполнен",
+        ready: "Всё готово к запуску",
+      },
     },
     en: {
-      nav: { label: "Sections", home: "Home", news: "News", versions: "Versions", skins: "Skins", settings: "Settings", about: "About" },
+      nav: { label: "Sections", home: "Home", news: "News", versions: "Versions", servers: "Servers", skins: "Skins", settings: "Settings", about: "About" },
       window: { minimise: "Minimise", maximise: "Maximise", close: "Close" },
-      common: { cancel: "Cancel", continue: "Continue" },
+      common: { cancel: "Cancel", continue: "Continue", apply: "Apply", dismiss: "Dismiss" },
+      top: { notifications: "Notifications", noNotifications: "Nothing to show yet" },
       side: { note: "Minecraft 1.8.9 · Forge 11.15.1.2318", ready: "Ready to play", setup: "Setup required", running: "Game running", busy: "Preparing" },
       home: {
         eyebrow: "Nebula Launcher",
         title: "Welcome back, ",
         refresh: "Refresh",
+        whatsNew: "What's new",
+        version: "Minecraft version",
+        mode: "Installation",
+        modeDetail: "What will be installed",
         play: "Play",
         cancel: "Cancel",
         stop: "Stop",
@@ -282,6 +366,15 @@
         stopped: "The game was stopped",
         stopTitle: "Stop the game?",
         stopText: "Minecraft will close without saving unsaved progress in the world.",
+        lastLaunch: "Last launch",
+        lastAt: "When",
+        lastMode: "Installation",
+        lastClient: "Client",
+        lastExit: "How it ended",
+        lastUptime: "How long",
+        exitClean: "closed cleanly",
+        exitCode: "code",
+        notYet: "not started yet",
       },
       cards: {
         client: "Client",
@@ -308,7 +401,7 @@
         "not-installed": "Client not installed",
         error: "The check failed",
       },
-      stage: { java: "Java 8", client: "Client", integrity: "Integrity", prepare: "Minecraft 1.8.9", launch: "Launch" },
+      stage: { java: "Java 8", client: "Client", integrity: "Integrity", prepare: "Minecraft 1.8.9", launch: "Launch", optifine: "OptiFine", check: "Checking" },
       news: {
         eyebrow: "Releases",
         title: "What's new",
@@ -324,7 +417,7 @@
       versions: {
         eyebrow: "Build",
         title: "Versions",
-        sub: "What is installed now and what is published",
+        sub: "The profile the launcher prepares, and what is on disk",
         refresh: "Refresh",
         installed: "Installed",
         channel: "channel",
@@ -340,6 +433,40 @@
         javaHint: "The runtime the game runs on",
         none: "not installed",
         notFound: "not found",
+        install: "Install the profile",
+        installClient: "Install the client",
+        check: "Check files",
+        remove: "Remove the profile",
+        optifinePage: "Official page",
+        optifineFile: "Choose the file",
+        ready: "Ready",
+        notReady: "Not installed",
+        removeTitle: "Remove the profile?",
+        removeText: "Only the version folder the launcher writes is removed. Worlds, mods, screenshots and settings stay where they are.",
+        empty: "Nothing matches this search",
+        prepared: "The profile is prepared",
+        removed: "The profile was removed",
+      },
+      servers: {
+        eyebrow: "Favourites",
+        title: "Servers",
+        sub: "The favourite servers and how each one answered its status query",
+        refresh: "Check them all",
+        add: "Add a server",
+        addHint: "An address such as play.example.com or play.example.com:25565",
+        addButton: "Add",
+        empty: "No server is in the favourites yet",
+        online: "Online",
+        offline: "No answer",
+        unchecked: "Not checked",
+        players: "Players",
+        latency: "Latency",
+        version: "Version",
+        remove: "Remove",
+        removed: "The server was removed",
+        added: "The server was added",
+        checked: "The check finished",
+        unknown: "The server did not answer: its state and player count are unknown",
       },
       skins: {
         eyebrow: "Nebula Skins",
@@ -393,11 +520,15 @@
         eyebrow: "Launcher",
         title: "Settings",
         sub: "Changes apply at once and survive a restart",
-        game: "Game",
-        launcherTab: "Launcher",
+        catMinecraft: "Minecraft",
+        catPerformance: "Performance",
+        catLaunch: "Launch",
+        catInterface: "Interface",
+        catAccount: "Account",
+        catLauncher: "Launcher",
         advanced: "Advanced",
-        nickname: "Player name",
-        nicknameHint: "The offline Minecraft profile, up to 16 characters",
+        account: "Account",
+        accountHint: "The Microsoft sign-in is what proves Minecraft Java Edition",
         memory: "Memory",
         memoryHint: "How much memory Minecraft gets when it starts",
         memoryValue: "2 GB is enough for 1.8.9 with the client's modules",
@@ -410,6 +541,16 @@
         checkFiles: "Check the client files",
         language: "Language",
         languageHint: "The launcher's interface language",
+        animations: "Animations",
+        animationsHint: "The interface's transitions; turn them off on a slow machine",
+        animationsOn: "On",
+        animationsOff: "Off",
+        window: "Game window",
+        windowHint: "The Minecraft window's size: --width and --height",
+        windowSaved: "The size was saved",
+        jvm: "JVM arguments",
+        jvmHint: "Handed to the JVM after the launcher's own switches; quotes are not supported",
+        jvmSaved: "The arguments were saved",
         launcherVersion: "Launcher version",
         launcherVersionHint: "Launcher releases ship separately from the client",
         checkLauncher: "Check for updates",
@@ -429,6 +570,11 @@
         diagnosticsHint: "For a problem report",
         openInstall: "Launcher folder",
         recheck: "Check files",
+      },
+      optifine: {
+        installed: "Installed",
+        missing: "Not installed",
+        notRequired: "Not needed",
       },
       about: {
         eyebrow: "About",
@@ -464,6 +610,7 @@
         licensed: "Minecraft Java Edition confirmed",
         unlicensed: "Minecraft Java Edition is not owned",
         playFirst: "Sign in with Microsoft to play",
+        switch: "Another account",
       },
       banner: { title: "The launch failed", startAnyway: "Start anyway" },
       errors: {
@@ -473,6 +620,7 @@
         java: "A Java 8 runtime could not be prepared. Check the connection.",
         prepare: "Minecraft files could not be prepared. Check the connection and free space.",
         launch: "Minecraft did not start.",
+        optifine: "OptiFine is not installed for this build: open the official page, download the file and choose it on the Versions page.",
         "launcher-update": "The launcher could not be updated.",
         "game-dir": "The game folder is not writable.",
         cancelled: "The launch was cancelled.",
@@ -492,6 +640,16 @@
         checked: "The check finished",
         updated: "The launcher was updated — restart it",
         exited: "Minecraft closed",
+      },
+      notif: {
+        clientUpdate: "Client ",
+        launcherUpdate: "Launcher ",
+        java: "Java 8 was not found — it is downloaded at the first launch",
+        integrity: "The client files differ from their checksums",
+        optifine: "OptiFine is not installed and the installation needs it",
+        skins: "Nebula Skins: ",
+        signIn: "The Microsoft sign-in is not done",
+        ready: "Everything is ready to play",
       },
     },
   };
@@ -533,23 +691,51 @@
     titlebarVersion: $("#titlebar-version"),
     sideBrandVersion: $("#side-brand-version"),
     sideAvatar: $("#side-avatar"),
+    sideFace: $("#side-face"),
     sideUsername: $("#side-username"),
     sideStatus: $("#side-status"),
     sideStatusDot: $("#side-status-dot"),
+    sideNote: $("#side-note"),
+    sideNews: $("#side-news"),
+    sideAbout: $("#side-about"),
+
+    notifButton: $("#notif-button"),
+    notifBadge: $("#notif-badge"),
+    notifMenu: $("#notif-menu"),
+    notifList: $("#notif-list"),
+    notifEmpty: $("#notif-empty"),
+
+    topAccount: $("#top-account"),
+    topFace: $("#top-account-face"),
+    topLetter: $("#top-account-letter"),
+    topName: $("#top-account-name"),
+    accountMenu: $("#account-menu"),
+    accountMenuList: $("#account-menu-list"),
+    menuSignIn: $("#menu-signin"),
+    menuRefresh: $("#menu-refresh"),
+    menuSignOut: $("#menu-signout"),
+    menuSettings: $("#menu-settings"),
+    menuAbout: $("#menu-about"),
 
     homeHello: $("#home-hello"),
     homeSub: $("#home-sub"),
     homeRefresh: $("#home-refresh"),
+    homeNews: $("#home-news"),
+    homeSettings: $("#home-settings"),
     heroClient: $("#hero-client"),
     heroLine: $("#hero-line"),
     heroStatus: $("#hero-status"),
     heroDot: $("#hero-dot"),
     heroTagMc: $("#hero-tag-mc"),
     heroTagForge: $("#hero-tag-forge"),
+    heroTagMode: $("#hero-tag-mode"),
     heroTagJava: $("#hero-tag-java"),
     play: $("#play"),
     playLabel: $("#play-label"),
     launchHint: $("#launch-hint"),
+    homeVersion: $("#home-version"),
+    homeMode: $("#home-mode"),
+    homeModeLabel: $("#home-mode-label"),
 
     progress: $("#progress"),
     stage: $("#stage"),
@@ -580,11 +766,39 @@
     folderValue: $("#folder-value"),
     folderSub: $("#folder-sub"),
 
-    newsList: $("#news-list"),
-    newsEmpty: $("#news-empty"),
-    newsRefresh: $("#news-refresh"),
-    versionsList: $("#versions-list"),
+    lastLaunch: $("#last-launch"),
+    lastLaunchAt: $("#last-launch-at"),
+    lastLaunchMode: $("#last-launch-mode"),
+    lastLaunchClient: $("#last-launch-client"),
+    lastLaunchExit: $("#last-launch-exit"),
+    lastLaunchUptime: $("#last-launch-uptime"),
+
     versionsRefresh: $("#versions-refresh"),
+    versionsSearch: $("#versions-search"),
+    versionsSort: $("#versions-sort"),
+    versionsList: $("#versions-list"),
+    versionsEmpty: $("#versions-empty"),
+    profileName: $("#profile-name"),
+    settingsProfile: $("#settings-profile"),
+    profileState: $("#profile-state"),
+    profileDir: $("#profile-dir"),
+    profileMode: $("#profile-mode"),
+    profileInstall: $("#profile-install"),
+    profileClient: $("#profile-client"),
+    profileCheck: $("#profile-check"),
+    profileRemove: $("#profile-remove"),
+    optifineState: $("#optifine-state"),
+    optifineDetail: $("#optifine-detail"),
+    optifinePage: $("#optifine-page"),
+    optifineFile: $("#optifine-file"),
+
+    serversRefresh: $("#servers-refresh"),
+    serverName: $("#server-name"),
+    serverAddress: $("#server-address"),
+    serverAdd: $("#server-add"),
+    serversHint: $("#servers-hint"),
+    serversList: $("#servers-list"),
+    serversEmpty: $("#servers-empty"),
 
     skinsState: $("#skins-state"),
     skinsName: $("#skins-name"),
@@ -609,8 +823,6 @@
     skinsHistoryList: $("#skins-history-list"),
     skinsHistoryEmpty: $("#skins-history-empty"),
 
-    sideFace: $("#side-face"),
-    sideAvatar: $("#side-avatar"),
     heroFace: $("#hero-face"),
     heroAccount: $("#hero-account"),
     heroSignIn: $("#hero-signin"),
@@ -622,23 +834,33 @@
     accountSignOut: $("#account-signout"),
     accountRefresh: $("#account-refresh"),
     accountSwitch: $("#account-switch"),
+
     memory: $("#memory"),
     setGameDir: $("#set-game-dir"),
     settingsBrowse: $("#settings-browse"),
     gameHint: $("#game-hint"),
     settingsOpenGame: $("#settings-open-game"),
-    setMc: $("#set-mc"),
-    settingsCheckClient: $("#settings-check-client"),
-    language: $("#language"),
-    languageHint: $("#language-hint"),
-    setLauncher: $("#set-launcher"),
-    settingsCheckLauncher: $("#settings-check-launcher"),
-    settingsUpdateLauncher: $("#settings-update-launcher"),
-    launcherHint: $("#launcher-hint"),
     setJava: $("#set-java"),
     setJavaPath: $("#set-java-path"),
     setJavaProblem: $("#set-java-problem"),
     settingsRefreshJava: $("#settings-refresh-java"),
+    setMc: $("#set-mc"),
+    settingsCheckClient: $("#settings-check-client"),
+    setWindowW: $("#set-window-w"),
+    setWindowH: $("#set-window-h"),
+    settingsApplyWindow: $("#settings-apply-window"),
+    windowHint: $("#window-hint"),
+    setJvm: $("#set-jvm"),
+    settingsApplyJvm: $("#settings-apply-jvm"),
+    jvmHint: $("#jvm-hint"),
+    language: $("#language"),
+    languageHint: $("#language-hint"),
+    animations: $("#animations"),
+    animationsHint: $("#animations-hint"),
+    setLauncher: $("#set-launcher"),
+    settingsCheckLauncher: $("#settings-check-launcher"),
+    settingsUpdateLauncher: $("#settings-update-launcher"),
+    launcherHint: $("#launcher-hint"),
     setLogFile: $("#set-log-file"),
     settingsOpenLogs: $("#settings-open-logs"),
     setPlatform: $("#set-platform"),
@@ -646,6 +868,11 @@
     setIntegrity: $("#set-integrity"),
     settingsOpenInstall: $("#settings-open-install"),
     settingsRecheck: $("#settings-recheck"),
+    settingsAbout: $("#settings-about"),
+
+    newsList: $("#news-list"),
+    newsEmpty: $("#news-empty"),
+    newsRefresh: $("#news-refresh"),
 
     aboutVersion: $("#about-version"),
     aboutClient: $("#about-client"),
@@ -655,6 +882,9 @@
     aboutInstall: $("#about-install"),
     aboutGame: $("#about-game"),
     aboutLog: $("#about-log"),
+    aboutOpenInstall: $("#about-open-install"),
+    aboutOpenGame: $("#about-open-game"),
+    aboutOpenLogs: $("#about-open-logs"),
 
     toasts: $("#toasts"),
     modal: $("#modal"),
@@ -732,7 +962,7 @@
   function setPill(node, text, tone) {
     if (!node) return;
     setText(node, text);
-    node.classList.remove("is-ok", "is-warn", "is-bad");
+    node.classList.remove("is-ok", "is-warn", "is-bad", "is-busy");
     if (tone) node.classList.add("is-" + tone);
   }
 
@@ -740,6 +970,10 @@
     if (node) node.hidden = !visible;
   }
 
+  function setPlayIcon(name) {
+    const use = el.play && el.play.querySelector("use");
+    if (use) use.setAttribute("href", "#i-" + name);
+  }
 
   /* ------------------------------- rendering ------------------------------ */
 
@@ -749,6 +983,18 @@
 
   function clientReady(view) {
     return !!view && view.clientStatus === "ready";
+  }
+
+  function signedIn(view) {
+    return !!(view && view.account && view.account.signedIn);
+  }
+
+  function isOptiFine(view) {
+    return !!view && view.mode === "forge-optifine";
+  }
+
+  function modeLabel(mode) {
+    return mode === "forge-optifine" ? "Forge + OptiFine" : "Forge";
   }
 
   function overall(view) {
@@ -780,29 +1026,117 @@
     setText(el.titlebarVersion, "v" + (view.launcherVersion || ""));
     setText(el.sideBrandVersion, "v" + (view.launcherVersion || "") + " · " + (view.channel || "stable"));
     setText(el.sideUsername, view.username || "Player");
-    setText(el.sideAvatar, (view.username || "P").slice(0, 1));
     setText(el.sideStatus, state.text);
     if (el.sideStatusDot) el.sideStatusDot.dataset.tone = state.tone;
     el.body.dataset.state = view.running ? "running" : view.busy ? "busy" : "idle";
+    el.body.dataset.motion = view.animations === false ? "off" : "on";
+    setText(el.sideNote, "Minecraft " + (view.minecraftVersion || "1.8.9") + " · Forge " + (view.forgeVersion || "11.15.1.2318"));
 
+    renderTopbar(view);
     renderHero(view, state);
+    renderLaunchBar(view);
     renderCards(view);
+    renderLastLaunch(view);
     renderAccount(view);
     renderSkins(view);
+    renderProfile(view);
+    renderVersions();
+    renderServers(view);
     renderSettings(view);
     renderAbout(view);
-    renderVersions();
     renderNews();
+    renderNotifications(view);
     renderProgress({ percent: view.percent || 0, speedBps: view.speedBps, etaSeconds: view.etaSeconds });
+  }
+
+  function renderTopbar(view) {
+    const signed = signedIn(view);
+    const account = view.account || {};
+    const name = signed ? account.name || "—" : t("account.none");
+    setText(el.topName, name);
+    if (signed && account.avatar) {
+      el.topFace.src = account.avatar;
+      show(el.topFace, true);
+      show(el.topLetter, false);
+    } else {
+      show(el.topFace, false);
+      show(el.topLetter, true);
+      setText(el.topLetter, (signed ? name : "N").slice(0, 1));
+    }
+    show(el.menuSignOut, signed);
+    show(el.menuRefresh, signed);
+    setText(el.menuSignIn, view.signInState === "waiting" ? t("account.cancel") : t("account.signIn"));
+
+    const entries = view.accounts || [];
+    const items = entries.map((entry) => {
+      const node = document.createElement("button");
+      node.type = "button";
+      node.className = "menu-item" + (entry.active ? " is-active" : "");
+      node.dataset.account = entry.uuid;
+      node.innerHTML = icon("user");
+      const label = document.createElement("span");
+      label.textContent = entry.name + (entry.active ? " ·" : "");
+      node.append(label);
+      node.disabled = !!entry.active;
+      return node;
+    });
+    if (el.accountMenuList) el.accountMenuList.replaceChildren(...items);
+  }
+
+  // renderNotifications turns the state into the short list behind the bell.
+  // Every line is a fact the launcher already holds; nothing is invented for
+  // the badge.
+  function notifications(view) {
+    const items = [];
+    if (!signedIn(view)) items.push({ tone: "warn", icon: "user", text: t("notif.signIn") });
+    if (view.clientUpdate && view.clientUpdate.available) {
+      items.push({ tone: "warn", icon: "package", text: t("notif.clientUpdate") + view.clientUpdate.latest });
+    }
+    if (view.launcherUpdate && view.launcherUpdate.available) {
+      items.push({ tone: "warn", icon: "download", text: t("notif.launcherUpdate") + view.launcherUpdate.latest });
+    }
+    if (!view.java) items.push({ tone: "warn", icon: "java", text: t("notif.java") });
+    if (view.integrity === "mismatch") items.push({ tone: "bad", icon: "shield", text: t("notif.integrity") });
+    if (isOptiFine(view) && view.optifine && !view.optifine.installed) {
+      items.push({ tone: "warn", icon: "rocket", text: t("notif.optifine") });
+    }
+    const skins = view.skins || {};
+    if (skins.status === "error" && skins.detail) {
+      items.push({ tone: "bad", icon: "skins", text: t("notif.skins") + skins.detail });
+    }
+    if (!items.length && clientReady(view) && view.java) {
+      items.push({ tone: "ok", icon: "check", text: t("notif.ready") });
+    }
+    return items;
+  }
+
+  function renderNotifications(view) {
+    const items = notifications(view);
+    if (!el.notifList) return;
+    el.notifList.replaceChildren(
+      ...items.map((item) => {
+        const node = document.createElement("div");
+        node.className = "menu-notice";
+        node.dataset.tone = item.tone;
+        node.innerHTML = icon(item.icon);
+        const text = document.createElement("span");
+        text.textContent = item.text;
+        node.append(text);
+        return node;
+      })
+    );
+    show(el.notifEmpty, items.length === 0);
+    setText(el.notifBadge, String(items.filter((item) => item.tone !== "ok").length));
+    show(el.notifBadge, items.some((item) => item.tone !== "ok"));
   }
 
   function renderHero(view, state) {
     setText(el.homeHello, view.username || "Player");
     const channel = view.channel || "stable";
     if (clientReady(view)) {
-      setText(el.homeSub, "Nebula Client " + (view.clientVersion || "") + " · " + channel);
+      setText(el.homeSub, "Nebula Client " + (view.clientVersion || "") + " · " + modeLabel(view.mode) + " · " + channel);
     } else {
-      setText(el.homeSub, t("cards.client") + " " + t("cards.missing") + " · " + channel);
+      setText(el.homeSub, t("cards.client") + " " + t("cards.missing") + " · " + modeLabel(view.mode) + " · " + channel);
     }
 
     setText(el.heroClient, "v" + (view.launcherVersion || ""));
@@ -824,6 +1158,7 @@
 
     setText(el.heroTagMc, "Minecraft " + (view.minecraftVersion || "1.8.9"));
     setText(el.heroTagForge, "Forge " + (view.forgeVersion || "11.15.1.2318"));
+    setText(el.heroTagMode, modeLabel(view.mode));
     if (view.java) {
       setText(el.heroTagJava, "Java " + (view.javaVersion || "8"));
       el.heroTagJava.classList.remove("is-muted");
@@ -836,16 +1171,30 @@
 
     const mode = view.running ? "running" : view.busy ? "busy" : clientReady(view) && view.java ? "play" : "setup";
     el.play.dataset.mode = mode;
-    const label = view.running ? t("home.stop") : view.busy ? t("home.cancel") : t("home.play");
-    el.play.innerHTML =
-      '<span class="play-icon">' + icon(view.running ? "stop" : view.busy ? "close" : "play") + "</span>" +
-      '<span class="play-label" id="play-label">' + label + "</span>";
-    el.playLabel = $("#play-label");
+    setPlayIcon(view.running ? "stop" : view.busy ? "close" : "play");
+    setText(el.playLabel, view.running ? t("home.stop") : view.busy ? t("home.cancel") : t("home.play"));
 
     if (view.running) setText(el.launchHint, t("home.hintRunning"));
     else if (view.busy) setText(el.launchHint, Math.floor(view.percent || 0) + "% · " + stageLabel(view.stage));
     else if (clientReady(view) && view.java) setText(el.launchHint, t("home.hintReady"));
     else setText(el.launchHint, t("home.hintFirst"));
+  }
+
+  function renderLaunchBar(view) {
+    if (el.homeVersion) el.homeVersion.value = view.minecraftVersion || "1.8.9";
+    for (const node of $$("#home-mode [data-mode]")) {
+      node.classList.toggle("is-active", node.dataset.mode === (view.mode || "forge"));
+    }
+    if (el.homeModeLabel) {
+      const label = modeLabel(view.mode);
+      const optifine = view.optifine || {};
+      setText(
+        el.homeModeLabel,
+        label === "Forge"
+          ? "Forge " + (view.forgeVersion || "11.15.1.2318")
+          : "Forge " + (view.forgeVersion || "11.15.1.2318") + (optifine.installed ? " + OptiFine " + (optifine.version || "") : " + OptiFine (не установлен)")
+      );
+    }
   }
 
   function renderCards(view) {
@@ -867,8 +1216,8 @@
 
     const integrity = view.integrity || "unchecked";
     const integrityTone = integrity === "ok" ? "ok" : integrity === "mismatch" || integrity === "error" ? "bad" : "warn";
-    setPill(el.integrityState, t("integrity." + integrity), integrityTone);
-    setText(el.integrityValue, t("integrity." + integrity));
+    setPill(el.integrityState, integrityLabel(view), integrityTone);
+    setText(el.integrityValue, integrityLabel(view));
     setText(el.integritySub, view.integrityDetail || "");
     el.recheck.disabled = !!view.busy || !view.installed;
 
@@ -881,29 +1230,68 @@
     setText(el.folderSub, view.customGameDir ? t("cards.customDir") : t("cards.defaultDir"));
   }
 
+  function renderLastLaunch(view) {
+    const record = view.lastLaunch;
+    show(el.lastLaunch, !!record);
+    if (!record) return;
+    setText(el.lastLaunchAt, formatStamp(record.at));
+    setText(el.lastLaunchMode, modeLabel(record.mode));
+    setText(el.lastLaunchClient, record.client ? "Nebula Client " + record.client : t("versions.none"));
+    if (!record.exited) {
+      setText(el.lastLaunchExit, "—");
+    } else if (record.exitCode === 0) {
+      setText(el.lastLaunchExit, t("home.exitClean"));
+    } else {
+      setText(el.lastLaunchExit, t("home.exitCode") + " " + record.exitCode);
+    }
+    setText(el.lastLaunchUptime, record.uptimeMs ? formatDuration(record.uptimeMs) : "—");
+  }
+
+  function formatStamp(value) {
+    const text = String(value || "");
+    if (!text) return "—";
+    const date = new Date(text);
+    if (Number.isNaN(date.getTime())) return text;
+    const parts = [
+      String(date.getDate()).padStart(2, "0") + "." + String(date.getMonth() + 1).padStart(2, "0") + "." + date.getFullYear(),
+      String(date.getHours()).padStart(2, "0") + ":" + String(date.getMinutes()).padStart(2, "0"),
+    ];
+    return parts.join(" · ");
+  }
+
+  function formatDuration(milliseconds) {
+    const total = Math.max(0, Math.round(Number(milliseconds) / 1000));
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const seconds = total % 60;
+    if (hours) return hours + (app.lang === "en" ? " h " : " ч ") + minutes + (app.lang === "en" ? " min" : " мин");
+    if (minutes) return minutes + (app.lang === "en" ? " min " : " мин ") + seconds + (app.lang === "en" ? " s" : " с");
+    return seconds + (app.lang === "en" ? " s" : " с");
+  }
+
   // renderAccount paints the account the launcher launches as: the real
   // Minecraft name, the UUID, the face and the licence, or that nobody is
   // signed in. It never invents a player.
   function renderAccount(view) {
     const account = view.account || { signedIn: false, status: "signed-out" };
-    const signedIn = !!account.signedIn;
-    const name = signedIn ? account.name || "—" : t("account.none");
+    const signed = !!account.signedIn;
+    const name = signed ? account.name || "—" : t("account.none");
 
     if (el.sideFace) {
-      if (signedIn && account.avatar) {
+      if (signed && account.avatar) {
         el.sideFace.src = account.avatar;
         show(el.sideFace, true);
         show(el.sideAvatar, false);
       } else {
         show(el.sideFace, false);
         show(el.sideAvatar, true);
-        setText(el.sideAvatar, (signedIn ? name : "N").slice(0, 1));
+        setText(el.sideAvatar, (signed ? name : "N").slice(0, 1));
       }
     }
 
     setText(el.heroAccount, name);
     if (el.heroFace) {
-      if (signedIn && account.avatar) {
+      if (signed && account.avatar) {
         el.heroFace.src = account.avatar;
         show(el.heroFace, true);
       } else {
@@ -912,15 +1300,15 @@
     }
     const waiting = view.signInState === "waiting";
     if (el.heroSignIn) {
-      show(el.heroSignIn, !signedIn || waiting);
+      show(el.heroSignIn, !signed || waiting);
       setText(el.heroSignIn, waiting ? t("account.cancel") : t("account.signIn"));
     }
-    show(el.heroSignOut, signedIn && !waiting);
+    show(el.heroSignOut, signed && !waiting);
 
     setText(el.accountName, name);
-    setText(el.accountUuid, signedIn ? account.uuid || "" : "");
-    show(el.accountUuid, signedIn && !!account.uuid);
-    if (signedIn) {
+    setText(el.accountUuid, signed ? account.uuid || "" : "");
+    show(el.accountUuid, signed && !!account.uuid);
+    if (signed) {
       const licensed = !!account.entitled;
       setText(el.accountLicense, licensed ? t("account.licensed") : t("account.unlicensed"));
       el.accountLicense.classList.toggle("ok", licensed);
@@ -930,9 +1318,9 @@
       el.accountLicense.classList.remove("ok");
       el.accountLicense.classList.toggle("warn", !waiting);
     }
-    show(el.accountSignIn, !signedIn && !waiting);
-    show(el.accountSignOut, signedIn);
-    show(el.accountRefresh, signedIn);
+    show(el.accountSignIn, !signed && !waiting);
+    show(el.accountSignOut, signed);
+    show(el.accountRefresh, signed);
 
     const entries = view.accounts || [];
     if (el.accountSwitch) {
@@ -946,6 +1334,222 @@
       el.accountSwitch.replaceChildren(...options);
       show(el.accountSwitch, entries.length > 1);
     }
+  }
+
+  /* -------------------------------- profile ------------------------------- */
+
+  function renderProfile(view) {
+    const profile = view.profile || {};
+    const optifine = view.optifine || {};
+    setText(el.profileName, profile.name || "1.8.9-forge");
+    setText(el.settingsProfile, "Minecraft " + (profile.minecraft || view.minecraftVersion || "1.8.9") + " · Forge " + (profile.forge || view.forgeVersion || ""));
+    setText(el.profileDir, profile.dir || view.gameDir || "—");
+    setPill(
+      el.profileState,
+      profile.prepared ? t("versions.ready") : t("versions.notReady"),
+      profile.prepared ? "ok" : "warn"
+    );
+
+    for (const node of $$("#profile-mode [data-mode]")) {
+      node.classList.toggle("is-active", node.dataset.mode === (view.mode || "forge"));
+    }
+    for (const node of $$("#profile-mode [data-mode]")) {
+      node.disabled = !!view.busy || !!view.running;
+    }
+    el.profileInstall.disabled = !!view.busy || !!view.running;
+    el.profileClient.disabled = !!view.busy || !!view.running;
+    el.profileCheck.disabled = !!view.busy || !view.installed;
+    el.profileRemove.disabled = !!view.busy || !!view.running;
+
+    // OptiFine is only a subject of this card when the mode installs it; the
+    // plain mode says so instead of offering a mod it would remove.
+    const required = !!optifine.required;
+    setPill(
+      el.optifineState,
+      !required ? t("optifine.notRequired") : optifine.installed ? t("optifine.installed") : t("optifine.missing"),
+      !required ? "" : optifine.installed ? "ok" : "warn"
+    );
+    setText(el.optifineDetail, optifine.detail || "");
+    el.optifinePage.disabled = false;
+    el.optifineFile.disabled = !!view.running;
+  }
+
+  /* ------------------------------- versions ------------------------------- */
+
+  function versionsRow(iconName, title, sub, parts) {
+    const node = document.createElement("article");
+    node.className = "versions-row";
+
+    const mark = document.createElement("span");
+    mark.className = "versions-icon";
+    mark.innerHTML = icon(iconName);
+
+    const text = document.createElement("div");
+    text.className = "versions-text";
+    const name = document.createElement("strong");
+    name.textContent = title;
+    const detail = document.createElement("span");
+    detail.textContent = sub;
+    text.append(name, detail);
+
+    const edge = document.createElement("div");
+    edge.className = "versions-side";
+    for (const part of parts) {
+      const value = document.createElement("span");
+      if (part.strong) {
+        const strong = document.createElement("b");
+        strong.textContent = part.text;
+        value.append(strong);
+      } else {
+        value.textContent = part.text;
+      }
+      edge.append(value);
+    }
+
+    node.append(mark, text, edge);
+    return node;
+  }
+
+  // renderVersions builds the list from the state and then applies the search
+  // box and the sort the page shows. Nothing in it is a version the launcher
+  // does not have: 1.8.9 is what the product supports, and the rows say what
+  // is installed rather than what could be.
+  function renderVersions() {
+    const view = app.view;
+    if (!view || !el.versionsList) return;
+    const profile = view.profile || {};
+    const optifine = view.optifine || {};
+    const rows = [];
+
+    rows.push({
+      text: t("versions.launcher") + " v" + (view.launcherVersion || ""),
+      installed: true,
+      node: versionsRow("download", t("versions.launcher"), t("versions.launcherHint"), [
+        { text: t("versions.installed") },
+        { text: "v" + (view.launcherVersion || ""), strong: true },
+      ]),
+    });
+
+    rows.push({
+      text: t("versions.client") + " " + (view.clientVersion || t("versions.none")),
+      installed: clientReady(view),
+      node: versionsRow("package", t("versions.client"), view.clientDetail || t("versions.clientHint"), view.clientVersion
+        ? [{ text: t("versions.installed") }, { text: view.clientVersion, strong: true }]
+        : [{ text: t("versions.none") }]),
+    });
+
+    rows.push({
+      text: "Minecraft " + (profile.minecraft || view.minecraftVersion || "1.8.9"),
+      installed: !!profile.prepared,
+      node: versionsRow("cpu", t("versions.minecraft"), t("versions.minecraftHint"), [
+        { text: profile.minecraft || view.minecraftVersion || "1.8.9", strong: true },
+        { text: profile.prepared ? t("versions.ready") : t("versions.notReady") },
+      ]),
+    });
+
+    rows.push({
+      text: "Forge " + (profile.forge || view.forgeVersion || ""),
+      installed: !!profile.prepared,
+      node: versionsRow("versions", t("versions.forge"), t("versions.forgeHint"), [
+        { text: profile.forge || view.forgeVersion || "", strong: true },
+      ]),
+    });
+
+    rows.push({
+      text: "OptiFine " + (optifine.installed ? optifine.version || "" : t("optifine.missing")),
+      installed: !!optifine.installed,
+      node: versionsRow("rocket", "OptiFine", optifine.required ? t("versions.optifinePage") : t("optifine.notRequired"),
+        optifine.installed
+          ? [{ text: t("optifine.installed") }, { text: optifine.version || "", strong: true }]
+          : [{ text: t("optifine.missing") }]),
+    });
+
+    rows.push({
+      text: "Java " + (view.javaVersion || t("versions.notFound")),
+      installed: !!view.java,
+      node: versionsRow("java", t("versions.java"), view.java || view.javaProblem || t("versions.javaHint"),
+        view.javaVersion ? [{ text: view.javaVersion, strong: true }] : [{ text: t("versions.notFound") }]),
+    });
+
+    const query = ((el.versionsSearch && el.versionsSearch.value) || "").trim().toLowerCase();
+    let list = rows.filter((row) => !query || row.text.toLowerCase().includes(query));
+    const sort = (el.versionsSort && el.versionsSort.value) || "default";
+    if (sort === "name") list = list.slice().sort((first, second) => first.text.localeCompare(second.text));
+    if (sort === "installed") list = list.slice().sort((first, second) => Number(second.installed) - Number(first.installed));
+
+    el.versionsList.replaceChildren(...list.map((row) => row.node));
+    show(el.versionsEmpty, list.length === 0);
+  }
+
+  /* -------------------------------- servers ------------------------------- */
+
+  function renderServers(view) {
+    if (!el.serversList) return;
+    const list = view.servers || [];
+    el.serversList.replaceChildren(...list.map(serverRow));
+    show(el.serversEmpty, list.length === 0);
+  }
+
+  // serverRow draws one favourite. Its status is exactly what the last query
+  // said: a server that did not answer says so, and shows no player count.
+  function serverRow(entry) {
+    const node = document.createElement("article");
+    node.className = "server-row";
+
+    const mark = document.createElement("span");
+    mark.className = "versions-icon";
+    mark.innerHTML = icon("server");
+
+    const text = document.createElement("div");
+    text.className = "versions-text";
+    const name = document.createElement("strong");
+    name.textContent = entry.name || entry.address;
+    const detail = document.createElement("span");
+    detail.textContent = [entry.address, entry.motd].filter(Boolean).join(" · ");
+    text.append(name, detail);
+
+    const side = document.createElement("div");
+    side.className = "versions-side";
+    const pill = document.createElement("span");
+    if (entry.online) {
+      pill.className = "pill is-ok";
+      pill.textContent = t("servers.online");
+    } else if (entry.checked) {
+      pill.className = "pill is-warn";
+      pill.textContent = t("servers.offline");
+    } else {
+      pill.className = "pill";
+      pill.textContent = t("servers.unchecked");
+    }
+    side.append(pill);
+
+    if (entry.online) {
+      const players = document.createElement("span");
+      players.textContent = entry.players + "/" + entry.max;
+      side.append(players);
+      if (entry.latencyMs) {
+        const latency = document.createElement("span");
+        latency.textContent = entry.latencyMs + " ms";
+        side.append(latency);
+      }
+    }
+
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "icon-btn";
+    remove.dataset.server = entry.id;
+    remove.title = t("servers.remove");
+    remove.innerHTML = icon("trash");
+    side.append(remove);
+
+    node.append(mark, text, side);
+    if (entry.checked && !entry.online && entry.error) {
+      const reason = document.createElement("p");
+      reason.className = "server-reason";
+      reason.textContent = entry.error;
+      node.append(reason);
+    }
+    return node;
   }
 
   /* -------------------------------- skins --------------------------------- */
@@ -972,7 +1576,7 @@
     const linked = !!skins.linked;
     const waiting = status === "waiting";
     const busy = status === "uploading" || status === "removing";
-    const signedIn = !!(view && view.account && view.account.signedIn);
+    const signed = signedIn(view);
 
     setPill(el.skinsState, t(config.key), config.tone);
     setText(el.skinsName, linked ? skins.name || "—" : t("skins.stateIdle"));
@@ -983,7 +1587,7 @@
     if (!skins.configured) hint = "skins.missingHint";
     else if (waiting) hint = "skins.waitingHint";
     else if (linked) hint = "skins.linkedHint";
-    else if (!signedIn) hint = "skins.signInHint";
+    else if (!signed) hint = "skins.signInHint";
     setText(el.skinsHint, skins.detail || t(hint));
 
     show(el.skinsCodeRow, waiting && !!skins.code);
@@ -992,7 +1596,7 @@
     setText(el.skinsAddress, skins.url || "");
 
     show(el.skinsConnect, !linked);
-    el.skinsConnect.disabled = !skins.configured || !signedIn || waiting || busy;
+    el.skinsConnect.disabled = !skins.configured || !signed || waiting || busy;
     setText(el.skinsConnect, t("skins.connect"));
     show(el.skinsCancel, waiting);
     el.skinsCancel.disabled = !waiting;
@@ -1332,6 +1936,8 @@
     return width === 64 && (height === 64 || height === 32);
   }
 
+  /* ------------------------------ account acts ---------------------------- */
+
   async function signInOrCancel() {
     if (app.view && app.view.signInState === "waiting") {
       await call("CancelSignIn").catch(claimError);
@@ -1376,7 +1982,7 @@
     }
   }
 
-  /* ----------------------------- skins actions ----------------------------- */
+  /* -------------------------------- skins acts ---------------------------- */
 
   async function skinsConnect() {
     hideBanner();
@@ -1516,6 +2122,8 @@
     drawSkin();
   }
 
+  /* -------------------------------- settings ------------------------------ */
+
   function renderSettings(view) {
     const memory = String(view.memoryMB || 2048);
     if (el.memory.querySelector('option[value="' + memory + '"]')) el.memory.value = memory;
@@ -1526,8 +2134,19 @@
 
     setText(el.setMc, "Minecraft " + (view.minecraftVersion || "") + " · Forge " + (view.forgeVersion || ""));
 
+    setText(el.setJava, view.java ? "Java " + (view.javaVersion || "8") : t("cards.notFound"));
+    setText(el.setJavaPath, view.java || "");
+    show(el.setJavaProblem, !!view.javaProblem);
+    setText(el.setJavaProblem, view.javaProblem || "");
+
+    if (document.activeElement !== el.setWindowW) el.setWindowW.value = view.windowWidth || "";
+    if (document.activeElement !== el.setWindowH) el.setWindowH.value = view.windowHeight || "";
+    if (document.activeElement !== el.setJvm) el.setJvm.value = view.jvmArgs || "";
+
     if (document.activeElement !== el.language) el.language.value = view.language || "";
     setText(el.languageHint, t("settings.languageHint"));
+    el.animations.checked = view.animations !== false;
+    setText(el.animationsHint, view.animations === false ? t("settings.animationsOff") : t("settings.animationsOn"));
 
     setText(el.setLauncher, "v" + (view.launcherVersion || ""));
     show(el.settingsUpdateLauncher, !!(view.launcherUpdate && view.launcherUpdate.available));
@@ -1537,15 +2156,10 @@
     );
     el.launcherHint.classList.toggle("warn", !!(view.launcherUpdate && view.launcherUpdate.configured === false));
 
-    setText(el.setJava, view.java ? "Java " + (view.javaVersion || "8") : t("cards.notFound"));
-    setText(el.setJavaPath, view.java || "");
-    show(el.setJavaProblem, !!view.javaProblem);
-    setText(el.setJavaProblem, view.javaProblem || "");
-
     setText(el.setLogFile, view.logFile || "—");
     setText(el.setPlatform, (view.platform || "") + " · " + (view.channel || "stable"));
     setText(el.setInstallDir, view.installDir || "—");
-    setText(el.setIntegrity, t("integrity." + (view.integrity || "unchecked")));
+    setText(el.setIntegrity, integrityLabel(view));
   }
 
   function renderAbout(view) {
@@ -1557,78 +2171,6 @@
     setText(el.aboutInstall, view.installDir || "—");
     setText(el.aboutGame, view.gameDir || "—");
     setText(el.aboutLog, view.logFile || "—");
-  }
-
-  function versionsRow(iconName, title, sub, parts) {
-    const node = document.createElement("article");
-    node.className = "versions-row";
-
-    const mark = document.createElement("span");
-    mark.className = "versions-icon";
-    mark.innerHTML = icon(iconName);
-
-    const text = document.createElement("div");
-    text.className = "versions-text";
-    const name = document.createElement("strong");
-    name.textContent = title;
-    const detail = document.createElement("span");
-    detail.textContent = sub;
-    text.append(name, detail);
-
-    const edge = document.createElement("div");
-    edge.className = "versions-side";
-    for (const part of parts) {
-      const value = document.createElement("span");
-      if (part.strong) {
-        const strong = document.createElement("b");
-        strong.textContent = part.text;
-        value.append(strong);
-      } else {
-        value.textContent = part.text;
-      }
-      edge.append(value);
-    }
-
-    node.append(mark, text, edge);
-    return node;
-  }
-
-  function renderVersions() {
-    const view = app.view;
-    if (!view || !el.versionsList) return;
-    const rows = [];
-
-    rows.push(
-      versionsRow("download", t("versions.launcher"), t("versions.launcherHint"), [
-        { text: t("versions.installed") },
-        { text: "v" + (view.launcherVersion || ""), strong: true },
-      ])
-    );
-
-    rows.push(
-      versionsRow("package", t("versions.client"), view.clientDetail || t("versions.clientHint"), view.clientVersion
-        ? [{ text: t("versions.installed") }, { text: view.clientVersion, strong: true }]
-        : [{ text: t("versions.none") }])
-    );
-
-    rows.push(
-      versionsRow("cpu", t("versions.minecraft"), t("versions.minecraftHint"), [
-        { text: view.minecraftVersion || "1.8.9", strong: true },
-      ])
-    );
-
-    rows.push(
-      versionsRow("versions", t("versions.forge"), t("versions.forgeHint"), [
-        { text: view.forgeVersion || "", strong: true },
-      ])
-    );
-
-    rows.push(
-      versionsRow("java", t("versions.java"), view.java || view.javaProblem || t("versions.javaHint"),
-        view.javaVersion ? [{ text: view.javaVersion, strong: true }] : [{ text: t("versions.notFound") }])
-    );
-
-    el.versionsList.replaceChildren(...rows);
   }
 
   function releaseCard(name, info) {
@@ -1787,6 +2329,23 @@
     if (resolve) resolve(!!answer);
   }
 
+  /* --------------------------------- menus -------------------------------- */
+
+  function closeMenus() {
+    for (const menu of [el.notifMenu, el.accountMenu]) show(menu, false);
+    for (const button of [el.notifButton, el.topAccount]) {
+      if (button) button.setAttribute("aria-expanded", "false");
+    }
+  }
+
+  function toggleMenu(menu, button) {
+    const open = !!(menu && !menu.hidden);
+    closeMenus();
+    if (open || !menu) return;
+    show(menu, true);
+    if (button) button.setAttribute("aria-expanded", "true");
+  }
+
   /* --------------------------------- pages -------------------------------- */
 
   function go(page) {
@@ -1803,6 +2362,10 @@
       node.classList.toggle("is-active", active);
       node.setAttribute("aria-selected", active ? "true" : "false");
     }
+    for (const node of $$(".side-link")) {
+      node.classList.toggle("is-active", node.dataset.page === page);
+    }
+    closeMenus();
     const content = $(".content");
     if (content) content.scrollTop = 0;
     // The preview is drawn once the page is visible: a canvas that is hidden
@@ -1839,7 +2402,7 @@
 
   async function togglePlay() {
     const view = app.view || {};
-    if (!view.account || !view.account.signedIn) {
+    if (!signedIn(view)) {
       // Play without an account would be a launch as an invented player, and
       // Minecraft's servers refuse it: the sign-in is the first step.
       notify("bad", t("account.playFirst"));
@@ -1923,6 +2486,7 @@
         app.info.launcher = info;
         app.checked = true;
         repaint();
+        renderNotifications(app.view || {});
       }
     } catch (err) {
       notify("bad", claimError(err));
@@ -1988,6 +2552,150 @@
     }
   }
 
+  async function setMode(mode) {
+    try {
+      const next = await call("SetMode", mode);
+      if (next) render(next);
+    } catch (err) {
+      notify("bad", claimError(err));
+    }
+  }
+
+  async function applyWindow() {
+    const width = Number(el.setWindowW.value);
+    const height = Number(el.setWindowH.value);
+    try {
+      const next = await call("SetWindow", width, height);
+      if (next) render(next);
+      el.windowHint.classList.remove("warn");
+      setText(el.windowHint, t("settings.windowSaved"));
+    } catch (err) {
+      el.windowHint.classList.add("warn");
+      setText(el.windowHint, err && err.message ? err.message : String(err));
+    }
+  }
+
+  async function applyJVM() {
+    try {
+      const next = await call("SetJVMArgs", el.setJvm.value || "");
+      if (next) render(next);
+      el.jvmHint.classList.remove("warn");
+      setText(el.jvmHint, t("settings.jvmSaved"));
+    } catch (err) {
+      el.jvmHint.classList.add("warn");
+      setText(el.jvmHint, err && err.message ? err.message : String(err));
+    }
+  }
+
+  async function setAnimations(on) {
+    try {
+      const next = await call("SetAnimations", !!on);
+      if (next) render(next);
+      notify("ok", t("toasts.saved"));
+    } catch (err) {
+      notify("bad", claimError(err));
+    }
+  }
+
+  async function openOptiFinePage() {
+    try {
+      await call("OpenOptiFinePage");
+    } catch (err) {
+      notify("bad", claimError(err));
+    }
+  }
+
+  async function pickOptiFineFile() {
+    try {
+      const next = await call("PickOptiFineFile");
+      if (next) render(next);
+    } catch (err) {
+      notify("bad", claimError(err));
+    }
+  }
+
+  async function prepareProfile() {
+    hideBanner();
+    app.percent = 0;
+    el.bar.style.width = "0%";
+    show(el.progress, true);
+    el.profileInstall.disabled = true;
+    try {
+      const next = await call("PrepareProfile");
+      if (next) render(next);
+    } catch (err) {
+      showError({ code: "prepare", message: claimError(err) });
+    } finally {
+      el.profileInstall.disabled = false;
+    }
+  }
+
+  async function removeProfile() {
+    const remove = await confirmDialog({
+      title: t("versions.removeTitle"),
+      text: t("versions.removeText"),
+      confirm: t("versions.remove"),
+    });
+    if (!remove) return;
+    try {
+      const next = await call("RemoveProfile");
+      if (next) render(next);
+      notify("ok", t("versions.removed"));
+    } catch (err) {
+      notify("bad", claimError(err));
+    }
+  }
+
+  async function addServer() {
+    const address = (el.serverAddress.value || "").trim();
+    const name = (el.serverName.value || "").trim();
+    if (!address) {
+      el.serversHint.classList.add("warn");
+      setText(el.serversHint, t("servers.addHint"));
+      return;
+    }
+    el.serverAdd.disabled = true;
+    try {
+      const next = await call("ServersAdd", name, address);
+      if (next) render(next);
+      el.serverAddress.value = "";
+      el.serverName.value = "";
+      el.serversHint.classList.remove("warn");
+      setText(el.serversHint, t("servers.added"));
+      notify("ok", t("servers.added"));
+    } catch (err) {
+      el.serversHint.classList.add("warn");
+      setText(el.serversHint, err && err.message ? err.message : String(err));
+    } finally {
+      el.serverAdd.disabled = false;
+    }
+  }
+
+  async function removeServer(id) {
+    if (!id) return;
+    try {
+      const next = await call("ServersRemove", id);
+      if (next) render(next);
+      notify("ok", t("servers.removed"));
+    } catch (err) {
+      notify("bad", claimError(err));
+    }
+  }
+
+  async function refreshServers() {
+    el.serversRefresh.disabled = true;
+    setText(el.serversHint, "");
+    try {
+      const next = await call("ServersRefresh");
+      if (next) render(next);
+      notify("ok", t("servers.checked"));
+    } catch (err) {
+      notify("bad", claimError(err));
+    } finally {
+      el.serversRefresh.disabled = false;
+    }
+  }
+
   async function openFolder(which) {
     try {
       await call("OpenFolder", which);
@@ -2021,6 +2729,7 @@
       if (launcher) app.info.launcher = launcher;
       app.checked = !!(client || launcher);
       repaint();
+      renderNotifications(app.view || {});
     } finally {
       el.newsRefresh.disabled = false;
     }
@@ -2054,11 +2763,11 @@
     notify(code === 0 ? "ok" : "bad", code === 0 ? t("toasts.exited") : t("toasts.exited") + " (" + code + ")");
   }
 
-
   /* --------------------------------- wiring ------------------------------- */
 
   function wire() {
-    for (const node of $$(".nav-item")) {
+    for (const node of $$("[data-page]")) {
+      if (node.tagName !== "BUTTON") continue;
       node.addEventListener("click", () => go(node.dataset.page));
     }
     for (const node of $$("[data-go]")) {
@@ -2070,10 +2779,21 @@
     for (const node of $$("[data-settings-tab]")) {
       node.addEventListener("click", () => goTab(node.dataset.settingsTab));
     }
+    for (const node of $$("#home-mode [data-mode]")) {
+      node.addEventListener("click", () => setMode(node.dataset.mode));
+    }
+    for (const node of $$("#profile-mode [data-mode]")) {
+      node.addEventListener("click", () => setMode(node.dataset.mode));
+    }
+    for (const node of $$("[data-model]")) {
+      node.addEventListener("click", () => chooseSkinModel(node.dataset.model));
+    }
 
     el.play.addEventListener("click", togglePlay);
     el.cancel.addEventListener("click", () => call("Cancel").catch(claimError));
     el.homeRefresh.addEventListener("click", refresh);
+    el.homeNews.addEventListener("click", () => go("news"));
+    el.homeSettings.addEventListener("click", () => go("settings"));
     el.newsRefresh.addEventListener("click", loadNews);
     el.versionsRefresh.addEventListener("click", refresh);
     el.clientAction.addEventListener("click", installClient);
@@ -2087,13 +2807,32 @@
     el.settingsOpenGame.addEventListener("click", () => openFolder("game"));
     el.settingsOpenLogs.addEventListener("click", () => openFolder("logs"));
     el.settingsOpenInstall.addEventListener("click", () => openFolder("install"));
+    el.settingsAbout.addEventListener("click", () => go("about"));
+    el.settingsApplyWindow.addEventListener("click", applyWindow);
+    el.settingsApplyJvm.addEventListener("click", applyJVM);
 
-    const aboutInstall = $("#about-open-install");
-    const aboutGame = $("#about-open-game");
-    const aboutLogs = $("#about-open-logs");
-    if (aboutInstall) aboutInstall.addEventListener("click", () => openFolder("install"));
-    if (aboutGame) aboutGame.addEventListener("click", () => openFolder("game"));
-    if (aboutLogs) aboutLogs.addEventListener("click", () => openFolder("logs"));
+    el.profileInstall.addEventListener("click", prepareProfile);
+    el.profileClient.addEventListener("click", installClient);
+    el.profileCheck.addEventListener("click", checkIntegrity);
+    el.profileRemove.addEventListener("click", removeProfile);
+    el.optifinePage.addEventListener("click", openOptiFinePage);
+    el.optifineFile.addEventListener("click", pickOptiFineFile);
+    el.versionsSearch.addEventListener("input", renderVersions);
+    el.versionsSort.addEventListener("change", renderVersions);
+
+    el.serverAdd.addEventListener("click", addServer);
+    el.serverAddress.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") addServer();
+    });
+    el.serversRefresh.addEventListener("click", refreshServers);
+    el.serversList.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-server]");
+      if (button) removeServer(button.dataset.server);
+    });
+
+    if (el.aboutOpenInstall) el.aboutOpenInstall.addEventListener("click", () => openFolder("install"));
+    if (el.aboutOpenGame) el.aboutOpenGame.addEventListener("click", () => openFolder("game"));
+    if (el.aboutOpenLogs) el.aboutOpenLogs.addEventListener("click", () => openFolder("logs"));
 
     el.bannerClose.addEventListener("click", hideBanner);
     el.bannerAction.addEventListener("click", () => {
@@ -2114,7 +2853,49 @@
       if (event.target === el.modal) closeModal(false);
     });
     document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && !el.modal.hidden) closeModal(false);
+      if (event.key !== "Escape") return;
+      if (!el.modal.hidden) closeModal(false);
+      closeMenus();
+    });
+    document.addEventListener("click", (event) => {
+      if (!(event.target instanceof Element)) return;
+      if (!event.target.closest(".menu-anchor")) closeMenus();
+    });
+
+    el.notifButton.addEventListener("click", (event) => {
+      event.stopPropagation();
+      toggleMenu(el.notifMenu, el.notifButton);
+    });
+    el.topAccount.addEventListener("click", (event) => {
+      event.stopPropagation();
+      toggleMenu(el.accountMenu, el.topAccount);
+    });
+    el.menuSignIn.addEventListener("click", () => {
+      closeMenus();
+      signInOrCancel();
+    });
+    el.menuSignOut.addEventListener("click", () => {
+      closeMenus();
+      signOut();
+    });
+    el.menuRefresh.addEventListener("click", () => {
+      closeMenus();
+      refreshAccount();
+    });
+    el.menuSettings.addEventListener("click", () => {
+      closeMenus();
+      go("settings");
+      goTab("account");
+    });
+    el.menuAbout.addEventListener("click", () => {
+      closeMenus();
+      go("about");
+    });
+    el.accountMenuList.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-account]");
+      if (!button) return;
+      closeMenus();
+      switchAccount(button.dataset.account);
     });
 
     el.heroSignIn.addEventListener("click", signInOrCancel);
@@ -2126,6 +2907,7 @@
     el.memory.addEventListener("change", () => setMemory(el.memory.value));
     el.language.addEventListener("change", () => setLanguage(el.language.value));
     el.setGameDir.addEventListener("change", () => applyGameDir(el.setGameDir.value));
+    el.animations.addEventListener("change", () => setAnimations(el.animations.checked));
 
     el.skinsConnect.addEventListener("click", skinsConnect);
     el.skinsCancel.addEventListener("click", skinsCancel);
@@ -2135,9 +2917,6 @@
     el.skinsUpload.addEventListener("click", uploadSkin);
     el.skinsDelete.addEventListener("click", deleteSkin);
     el.skinsFile.addEventListener("change", () => readSkinFile(el.skinsFile.files && el.skinsFile.files[0]));
-    for (const node of $$("[data-model]")) {
-      node.addEventListener("click", () => chooseSkinModel(node.dataset.model));
-    }
     if (el.skinsCanvas) {
       const canvas = el.skinsCanvas;
       canvas.addEventListener("pointerdown", (event) => {
@@ -2198,6 +2977,7 @@
       if (!skins || !app.view) return;
       app.view.skins = skins;
       renderSkins(app.view);
+      renderNotifications(app.view);
     });
   }
 
@@ -2248,7 +3028,7 @@
       clientStatus: "ready",
       clientDetail: "client 1.0.0 installed",
       clientLatest: "1.0.0",
-      clientUpdate: { component: "client", configured: true, available: false, current: "1.0.0", latest: "1.0.0", message: "up to date" },
+      clientUpdate: { component: "client", configured: true, available: true, current: "1.0.0", latest: "1.0.1", message: "version 1.0.1 is available" },
       language: "",
       minecraftVersion: "1.8.9",
       forgeVersion: "11.15.1.2318",
@@ -2266,7 +3046,7 @@
       javaProblem: "",
       integrity: "ok",
       integrityDetail: "all 1 files match",
-      prepared: false,
+      prepared: true,
       busy: false,
       running: false,
       stage: "idle",
@@ -2280,6 +3060,69 @@
       clientIdConfigured: true,
       signInState: "idle",
       signInDetail: "",
+      mode: "forge",
+      modeLabel: "Forge",
+      optifine: {
+        mode: "forge",
+        required: false,
+        installed: false,
+        version: "M5",
+        file: "OptiFine_1.8.9_HD_U_M5.jar",
+        path: "",
+        pageUrl: "optifine.net",
+        detail: "",
+      },
+      windowWidth: 1280,
+      windowHeight: 720,
+      jvmArgs: "-XX:+UseG1GC",
+      animations: true,
+      profile: {
+        name: "1.8.9-forge",
+        minecraft: "1.8.9",
+        forge: "11.15.1.2318",
+        dir: "C:\\Users\\you\\AppData\\Roaming\\.nebula\\versions\\1.8.9-forge",
+        prepared: true,
+        clientReady: true,
+      },
+      lastLaunch: {
+        at: "2026-11-25T18:40:00Z",
+        mode: "forge",
+        client: "1.0.0",
+        minecraft: "1.8.9",
+        exitCode: 0,
+        uptimeMs: 2460000,
+        exited: true,
+      },
+      servers: [
+        {
+          id: "play.example.com:25565",
+          name: "Survival",
+          address: "play.example.com:25565",
+          checked: true,
+          online: true,
+          players: 42,
+          max: 200,
+          version: "1.8.9",
+          motd: "Nebula test server",
+          latencyMs: 38,
+          error: "",
+          checkedAt: "2026-11-25T18:30:00Z",
+        },
+        {
+          id: "mc.example.org:25565",
+          name: "Arena",
+          address: "mc.example.org:25565",
+          checked: true,
+          online: false,
+          players: 0,
+          max: 0,
+          version: "",
+          motd: "",
+          latencyMs: 0,
+          error: "the server did not accept a connection",
+          checkedAt: "2026-11-25T18:30:00Z",
+        },
+      ],
       account: {
         signedIn: true,
         name: "Player",
@@ -2382,6 +3225,37 @@
         mock.view.language = args[0] || "";
         emitMock("launcher:state", mock.view);
         return Promise.resolve(mock.view);
+      case "SetMode":
+        mock.view.mode = args[0] === "forge-optifine" ? "forge-optifine" : "forge";
+        mock.view.modeLabel = mock.view.mode === "forge-optifine" ? "Forge + OptiFine" : "Forge";
+        mock.view.optifine.mode = mock.view.mode;
+        mock.view.optifine.required = mock.view.mode === "forge-optifine";
+        mock.view.optifine.installed = mock.view.mode === "forge-optifine";
+        mock.view.optifine.detail =
+          mock.view.mode === "forge-optifine" ? "OptiFine M5 is installed and verified" : "";
+        emitMock("launcher:state", mock.view);
+        return Promise.resolve(mock.view);
+      case "SetWindow":
+        mock.view.windowWidth = Number(args[0]) || 0;
+        mock.view.windowHeight = Number(args[1]) || 0;
+        emitMock("launcher:state", mock.view);
+        return Promise.resolve(mock.view);
+      case "SetJVMArgs":
+        mock.view.jvmArgs = args[0] || "";
+        emitMock("launcher:state", mock.view);
+        return Promise.resolve(mock.view);
+      case "SetAnimations":
+        mock.view.animations = !!args[0];
+        emitMock("launcher:state", mock.view);
+        return Promise.resolve(mock.view);
+      case "OpenOptiFinePage":
+        return Promise.resolve(null);
+      case "PickOptiFineFile":
+        mock.view.optifine.installed = true;
+        mock.view.optifine.required = true;
+        mock.view.optifine.detail = "OptiFine M5 is installed and verified";
+        emitMock("launcher:state", mock.view);
+        return Promise.resolve(mock.view);
       case "PickGameDir":
         return Promise.resolve(mock.view.gameDir);
       case "CheckClientUpdates":
@@ -2394,12 +3268,54 @@
         );
       case "CheckLauncherUpdates":
         return Promise.resolve(mockInfo("launcher", "1.0.0", "Первый публичный выпуск лаунчера."));
+      case "PrepareProfile":
+        mock.view.profile.prepared = true;
+        emitMock("launcher:state", mock.view);
+        return Promise.resolve(mock.view);
+      case "RemoveProfile":
+        mock.view.profile.prepared = false;
+        emitMock("launcher:state", mock.view);
+        return Promise.resolve(mock.view);
+      case "ServersAdd": {
+        const address = (args[1] || "").trim();
+        if (!address) return Promise.reject(new Error("servers: an address is required"));
+        mock.view.servers = mock.view.servers.concat([
+          {
+            id: address,
+            name: (args[0] || "").trim() || address,
+            address,
+            checked: false,
+            online: false,
+            players: 0,
+            max: 0,
+            version: "",
+            motd: "",
+            latencyMs: 0,
+            error: "",
+            checkedAt: "",
+          },
+        ]);
+        emitMock("launcher:state", mock.view);
+        return Promise.resolve(mock.view);
+      }
+      case "ServersRemove":
+        mock.view.servers = mock.view.servers.filter((entry) => entry.id !== args[0]);
+        emitMock("launcher:state", mock.view);
+        return Promise.resolve(mock.view);
+      case "ServersRefresh":
+        mock.view.servers = mock.view.servers.map((entry) => ({
+          ...entry,
+          checked: true,
+          checkedAt: new Date().toISOString(),
+        }));
+        emitMock("launcher:state", mock.view);
+        return Promise.resolve(mock.view);
       case "SkinsConnect": {
         const skins = mock.view.skins;
         skins.status = "waiting";
         skins.linked = false;
         skins.code = "NBL-MOCK-2345";
-        skins.url = "skins.example/link?code=NBL-MOCK-2345";
+        skins.url = "nebula.example/link?code=NBL-MOCK-2345";
         emitMock("launcher:skins", skins);
         emitMock("launcher:state", mock.view);
         setTimeout(() => {

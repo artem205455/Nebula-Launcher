@@ -38,11 +38,13 @@ func readFrontend(t *testing.T, name string) string {
 	return string(data)
 }
 
-// TestTheWindowHasAllFivePages pins the navigation: five sections, each one a
+// TestTheWindowHasEveryPage pins the navigation: seven sections, each one a
 // page in the document, so a tab cannot point at a page that does not exist.
-func TestTheWindowHasAllFivePages(t *testing.T) {
+// The sidebar shows the five a player uses — Home, Versions, Servers, Skins,
+// Settings — and the two that explain the product hang off it.
+func TestTheWindowHasEveryPage(t *testing.T) {
 	html := readFrontend(t, "index.html")
-	for _, page := range []string{"home", "news", "versions", "settings", "about"} {
+	for _, page := range []string{"home", "versions", "servers", "skins", "settings", "news", "about"} {
 		if !strings.Contains(html, `data-page="`+page+`"`) {
 			t.Fatalf("index.html has no %q page", page)
 		}
@@ -50,9 +52,18 @@ func TestTheWindowHasAllFivePages(t *testing.T) {
 			t.Fatalf("index.html has no element #page-%s", page)
 		}
 	}
-	for _, tab := range []string{"game", "launcher", "advanced"} {
+	// The sidebar's own five, so a page that exists but cannot be reached is a
+	// page the player does not have.
+	for _, page := range []string{"home", "versions", "servers", "skins", "settings"} {
+		if !strings.Contains(html, `class="nav-item is-active" type="button" role="tab" data-page="`+page+`"`) &&
+			!strings.Contains(html, `class="nav-item" type="button" role="tab" data-page="`+page+`"`) {
+			t.Fatalf("the sidebar has no %q tab", page)
+		}
+	}
+	// Settings are a rail of categories, and every one of them has a panel.
+	for _, tab := range []string{"game", "performance", "launch", "interface", "account", "launcher", "advanced"} {
 		if !strings.Contains(html, `data-settings-tab="`+tab+`"`) {
-			t.Fatalf("index.html has no %q settings tab", tab)
+			t.Fatalf("index.html has no %q settings category", tab)
 		}
 		if !strings.Contains(html, `data-settings-panel="`+tab+`"`) {
 			t.Fatalf("index.html has no %q settings panel", tab)
@@ -130,6 +141,14 @@ func TestEveryControlCallsABoundMethod(t *testing.T) {
 		"SignIn", "CancelSignIn", "SignOut", "SwitchAccount", "RefreshAccount",
 		"SetMemory", "SetGameDir", "SetLanguage", "PickGameDir",
 		"OpenFolder", "Minimise", "ToggleMaximise", "QuitApp",
+		// The installation, the game window and the favourites: the three
+		// pages that were added with this window.
+		"SetMode", "SetWindow", "SetJVMArgs", "SetAnimations",
+		"OpenOptiFinePage", "PickOptiFineFile", "PrepareProfile", "RemoveProfile",
+		"ServersAdd", "ServersRemove", "ServersRefresh",
+		// The launcher's own connection to Nebula Skins.
+		"SkinsConnect", "SkinsCancel", "SkinsDisconnect", "SkinsRefresh",
+		"UploadSkin", "DeleteSkin",
 	}
 	for _, name := range required {
 		if !methods[name] {

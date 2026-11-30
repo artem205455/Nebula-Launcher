@@ -23,9 +23,11 @@ import (
 	"github.com/nebula-client/launcher/internal/logx"
 	"github.com/nebula-client/launcher/internal/manifest"
 	"github.com/nebula-client/launcher/internal/mc"
+	"github.com/nebula-client/launcher/internal/optifine"
 	"github.com/nebula-client/launcher/internal/paths"
 	"github.com/nebula-client/launcher/internal/play"
 	"github.com/nebula-client/launcher/internal/release"
+	"github.com/nebula-client/launcher/internal/servers"
 	"github.com/nebula-client/launcher/internal/settings"
 	"github.com/nebula-client/launcher/internal/shell"
 	"github.com/nebula-client/launcher/internal/skins"
@@ -107,6 +109,84 @@ type State struct {
 	// Account uses. No build has a provider for it yet, so it says
 	// not_configured instead of a session it does not have.
 	NebulaAccount NebulaAccountState `json:"nebulaAccount"`
+
+	// The installation the player chose, its label, and the state of the mod
+	// the second mode installs.
+	Mode      string       `json:"mode"`
+	ModeLabel string       `json:"modeLabel"`
+	OptiFine  OptiFineInfo `json:"optifine"`
+
+	// The game's own window and the player's switches, as the launch panel
+	// shows them.
+	WindowWidth  int    `json:"windowWidth"`
+	WindowHeight int    `json:"windowHeight"`
+	JVMArgs      string `json:"jvmArgs"`
+	Animations   bool   `json:"animations"`
+
+	// LastLaunch is the previous run, or nil when the launcher has never
+	// started the game on this machine.
+	LastLaunch *LaunchRecord `json:"lastLaunch"`
+	// Servers are the favourites, each with the result of its last check.
+	Servers []ServerView `json:"servers"`
+	// Profile is the Minecraft installation the launcher prepares.
+	Profile ProfileInfo `json:"profile"`
+}
+
+// OptiFineInfo is the state of OptiFine for the version this launcher runs.
+//
+// It carries the official page's address and the file name the page offers, so
+// the window can send the player there. Nothing here downloads anything: the
+// file is one the player saved from that page.
+type OptiFineInfo struct {
+	Mode      string `json:"mode"`
+	Required  bool   `json:"required"`
+	Installed bool   `json:"installed"`
+	Version   string `json:"version"`
+	File      string `json:"file"`
+	Path      string `json:"path"`
+	PageURL   string `json:"pageUrl"`
+	Detail    string `json:"detail"`
+}
+
+// LaunchRecord is the previous run: when it started, as which installation, and
+// how it ended.
+type LaunchRecord struct {
+	At        string `json:"at"`
+	Mode      string `json:"mode"`
+	Client    string `json:"client"`
+	Minecraft string `json:"minecraft"`
+	ExitCode  int    `json:"exitCode"`
+	UptimeMS  int64  `json:"uptimeMs"`
+	Exited    bool   `json:"exited"`
+}
+
+// ServerView is one favourite and the result of its last check. A server the
+// launcher could not reach has no players, no version and no link state: the
+// numbers are zero because nothing measured them.
+type ServerView struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Address   string `json:"address"`
+	Checked   bool   `json:"checked"`
+	Online    bool   `json:"online"`
+	Players   int    `json:"players"`
+	Max       int    `json:"max"`
+	Version   string `json:"version"`
+	MOTD      string `json:"motd"`
+	LatencyMS int64  `json:"latencyMs"`
+	Error     string `json:"error"`
+	CheckedAt string `json:"checkedAt"`
+}
+
+// ProfileInfo is the Minecraft profile this launcher installs: which game,
+// which Forge, where its folder is, and whether it is prepared.
+type ProfileInfo struct {
+	Name        string `json:"name"`
+	Minecraft   string `json:"minecraft"`
+	Forge       string `json:"forge"`
+	Dir         string `json:"dir"`
+	Prepared    bool   `json:"prepared"`
+	ClientReady bool   `json:"clientReady"`
 }
 
 // SkinsState is what the window shows about Nebula Skins.
@@ -245,6 +325,12 @@ type App struct {
 	skinsMu     sync.Mutex
 	previews    map[string]string
 	previewsMu  sync.Mutex
+
+	// The favourites list, and the result of the last check of each, keyed by
+	// the normalised address.
+	servers  *servers.Store
+	statuses map[string]servers.Status
+	serverMu sync.Mutex
 }
 
 // NewApp constructs the application object.
@@ -262,6 +348,9 @@ func NewApp() *App {
 			Platform:         runtime.GOOS + "/" + runtime.GOARCH,
 			Integrity:        string(install.StatusNotInstalled),
 			ClientStatus:     "missing",
+			Mode:             string(mc.ModeForge),
+			ModeLabel:        mc.ModeForge.Label(),
+			Animations:       true,
 			ClientIDConfigured: strings.TrimSpace(config.MicrosoftClientID) != "",
 			SignInState:      "idle",
 			NebulaAccount:    nebulaAccountState(),
@@ -314,6 +403,7 @@ func (a *App) startup(ctx context.Context) {
 	a.restoreAccount()
 	a.openSkins()
 	a.restoreSkins()
+	a.openServers()
 
 	a.refresh()
 	go a.discoverJava()
@@ -1553,6 +1643,534 @@ func nebulaAccountState() NebulaAccountState {
 	}
 }
 
+// ---------- the installation, the profile and the favourites ----------
+
+// SetMode chooses the installation: Forge alone, or Forge with OptiFine.
+//
+// The choice is part of the installation and lives in the launcher's settings,
+// so it survives a restart. The plain mode is not only "do not install
+// OptiFine": the launch removes the one this launcher installed, because a
+// player who asked for plain Forge must not be running a patched game.
+func (a *App) SetMode(mode string) (State, error) {
+	parsed, ok := mc.ParseMode(mode)
+	if !ok {
+		return a.snapshot(), mc.ErrMode
+	}
+	candidate := *a.prefs()
+	candidate.Mode = string(parsed)
+	if err := settings.Save(&candidate); err != nil {
+		return a.snapshot(), err
+	}
+	a.mu.Lock()
+	*a.settings = candidate
+	a.state.Mode = string(parsed)
+	a.state.ModeLabel = parsed.Label()
+	a.mu.Unlock()
+	a.refreshOptiFine()
+	a.logger.Printf("settings: the installation is now %s", parsed.Label())
+	return a.emitState(), nil
+}
+
+// SetWindow sets the game window's size, which the game receives as --width and
+// --height. The launcher's own window is not touched.
+func (a *App) SetWindow(width, height int) (State, error) {
+	clampedWidth, clampedHeight := settings.ClampWindow(width, height)
+	if clampedWidth == 0 || clampedHeight == 0 {
+		return a.snapshot(), errors.New("the game window needs both a width and a height")
+	}
+	candidate := *a.prefs()
+	candidate.WindowWidth, candidate.WindowHeight = clampedWidth, clampedHeight
+	if err := settings.Save(&candidate); err != nil {
+		return a.snapshot(), err
+	}
+	a.mu.Lock()
+	*a.settings = candidate
+	a.state.WindowWidth, a.state.WindowHeight = clampedWidth, clampedHeight
+	a.mu.Unlock()
+	return a.emitState(), nil
+}
+
+// SetJVMArgs sets the extra switches the game's JVM is started with. They are
+// split on whitespace and handed over exactly as written, after the launcher's
+// own switches.
+func (a *App) SetJVMArgs(raw string) (State, error) {
+	candidate := *a.prefs()
+	candidate.JVMArgs = strings.TrimSpace(raw)
+	if err := candidate.Validate(); err != nil {
+		return a.snapshot(), err
+	}
+	if err := settings.Save(&candidate); err != nil {
+		return a.snapshot(), err
+	}
+	a.mu.Lock()
+	*a.settings = candidate
+	a.state.JVMArgs = candidate.JVMArgs
+	a.mu.Unlock()
+	return a.emitState(), nil
+}
+
+// SetAnimations turns the window's transitions on or off. The window is the one
+// that uses it; the setting is kept here so it survives a restart.
+func (a *App) SetAnimations(on bool) (State, error) {
+	candidate := *a.prefs()
+	candidate.AnimationsOff = !on
+	if err := settings.Save(&candidate); err != nil {
+		return a.snapshot(), err
+	}
+	a.mu.Lock()
+	*a.settings = candidate
+	a.state.Animations = on
+	a.mu.Unlock()
+	return a.emitState(), nil
+}
+
+// OpenOptiFinePage opens the official OptiFine page in the system browser.
+//
+// The launcher does not download from it: that page is the site's own, with its
+// advertisement and its terms, and a program that walked around it would be
+// taking something the site did not offer it.
+func (a *App) OpenOptiFinePage() error {
+	if a.ctx == nil {
+		return errors.New("the window is not ready yet")
+	}
+	wruntime.BrowserOpenURL(a.ctx, optifine.PageURL)
+	a.logger.Printf("optifine: opened the official page")
+	return nil
+}
+
+// PickOptiFineFile asks for the file the player saved from the official page
+// and installs exactly that file beside Forge.
+//
+// The file is not trusted because of where it came from: internal/optifine
+// checks its name, its version, that it is an OptiFine jar and not a patched
+// game, and its digest when this launcher knows one.
+func (a *App) PickOptiFineFile() (State, error) {
+	if a.snapshot().Running {
+		return a.snapshot(), errors.New("close Minecraft before changing the mods folder")
+	}
+	source, err := wruntime.OpenFileDialog(a.ctx, wruntime.OpenDialogOptions{
+		Title: "Choose the OptiFine file you downloaded from optifine.net",
+		Filters: []wruntime.FileFilter{
+			{DisplayName: "OptiFine jar", Pattern: "*.jar"},
+		},
+	})
+	if err != nil {
+		return a.snapshot(), err
+	}
+	if strings.TrimSpace(source) == "" {
+		return a.snapshot(), nil
+	}
+	result, err := a.installOptiFine(source)
+	if err != nil {
+		a.refreshOptiFine()
+		return a.snapshot(), err
+	}
+	a.logger.Printf("optifine: %s is installed (%s, copied=%t)",
+		result.Build.Version, filepath.Base(result.Path), result.Copied)
+	a.refreshOptiFine()
+	return a.emitState(), nil
+}
+
+// installOptiFine puts one file into the game's mods folder.
+func (a *App) installOptiFine(source string) (optifine.Result, error) {
+	modsDir, recordPath := a.optiFinePaths()
+	ctx, cancel := context.WithTimeout(a.ctx, config.OptiFineTimeout)
+	defer cancel()
+	return optifine.Install(ctx, optifine.Options{
+		MinecraftVersion: config.MinecraftVersion,
+		ModsDir:          modsDir,
+		RecordPath:       recordPath,
+		SourcePath:       source,
+		Log: func(line string) {
+			a.logger.Printf("optifine: %s", line)
+		},
+	})
+}
+
+// optiFinePaths is where the mod goes, and where the launcher records that it
+// put it there.
+func (a *App) optiFinePaths() (modsDir, recordPath string) {
+	gameDir := a.snapshot().GameDir
+	return filepath.Join(gameDir, optifine.ModsDirName),
+		filepath.Join(gameDir, config.ClientMetadataDir, optifine.RecordFile)
+}
+
+// refreshOptiFine republishes what the mods folder holds, so the page says what
+// is installed rather than what the player last chose.
+func (a *App) refreshOptiFine() {
+	mode, _ := mc.ParseMode(a.prefs().Mode)
+	modsDir, recordPath := a.optiFinePaths()
+	info := OptiFineInfo{
+		Mode:     string(mode),
+		Required: mode.OptiFine(),
+		PageURL:  optifine.PageURL,
+	}
+	if build, found := optifine.For(config.MinecraftVersion); found {
+		info.Version = build.Version
+		info.File = build.File
+	} else {
+		info.Detail = optifine.ErrNoBuild.Error()
+	}
+	if record, installed := optifine.Installed(recordPath, modsDir); installed {
+		info.Installed = true
+		info.Version = record.Version
+		info.File = record.File
+		info.Path = filepath.Join(modsDir, record.File)
+	}
+	switch {
+	case info.Required && !info.Installed:
+		info.Detail = "OptiFine is not installed: open the official page, download the file and choose it here"
+	case info.Required:
+		info.Detail = "OptiFine " + info.Version + " is installed and verified"
+	case info.Installed:
+		info.Detail = "OptiFine is installed, and the plain Forge mode removes it on the next launch"
+	default:
+		info.Detail = ""
+	}
+	a.mu.Lock()
+	a.state.OptiFine = info
+	a.mu.Unlock()
+}
+
+// ensureOptiFine is the launch's own step for the chosen mode.
+func (a *App) ensureOptiFine(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	mode, _ := mc.ParseMode(a.prefs().Mode)
+	modsDir, recordPath := a.optiFinePaths()
+
+	if !mode.OptiFine() {
+		removed, err := optifine.Remove(recordPath, modsDir)
+		if err != nil {
+			return err
+		}
+		if removed {
+			a.logger.Printf("optifine: removed, the installation is plain Forge")
+		}
+		a.refreshOptiFine()
+		return nil
+	}
+
+	if record, installed := optifine.Installed(recordPath, modsDir); installed &&
+		strings.EqualFold(record.MinecraftVersion, config.MinecraftVersion) {
+		a.logger.Printf("optifine: %s is installed and verified", record.Version)
+		a.refreshOptiFine()
+		return nil
+	}
+
+	name := "the OptiFine file for " + config.MinecraftVersion
+	if build, found := optifine.For(config.MinecraftVersion); found {
+		name = build.File
+	}
+	a.refreshOptiFine()
+	return fmt.Errorf("%w: open the official page, download %s and choose it on the Versions page",
+		optifine.ErrSourceRequired, name)
+}
+
+// PrepareProfile installs Minecraft and Forge into the game folder without
+// starting the game. It is the Versions page's own Install.
+func (a *App) PrepareProfile() (State, error) {
+	if !a.claim() {
+		return a.snapshot(), errors.New("the launcher is busy")
+	}
+	ctx, cancel := context.WithCancel(a.ctx)
+	a.begin(ctx, cancel, "prepare", "preparing Minecraft "+config.MinecraftVersion)
+	go a.runPrepare(ctx, cancel)
+	return a.snapshot(), nil
+}
+
+// runPrepare is the goroutine behind PrepareProfile.
+func (a *App) runPrepare(ctx context.Context, cancel context.CancelFunc) {
+	defer cancel()
+	gameDir := a.snapshot().GameDir
+	if err := paths.EnsureDir(gameDir); err != nil {
+		a.fail("game-dir", err)
+		return
+	}
+	preparer := &mc.Preparer{
+		InstallDir:    gameDir,
+		Logger:        a.logger,
+		AllowInsecure: config.DevMode,
+		Progress: func(p mc.Progress) {
+			a.setProgress("prepare", p.Percent, p.Detail, p.BytesDone, p.BytesTotal)
+		},
+	}
+	prepared, err := preparer.Prepare(ctx)
+	if err != nil {
+		if ctx.Err() != nil {
+			a.fail("cancelled", ctx.Err())
+			return
+		}
+		a.fail("prepare", err)
+		return
+	}
+	a.mu.Lock()
+	a.prepared = prepared
+	a.mu.Unlock()
+	a.release(false, false)
+	a.refresh()
+	a.mu.Lock()
+	a.state.Stage = "idle"
+	a.state.Percent = 0
+	a.state.Detail = "Minecraft " + config.MinecraftVersion + " and Forge are prepared"
+	a.mu.Unlock()
+	a.emitState()
+}
+
+// RemoveProfile deletes the Minecraft profile the launcher prepared: the one
+// version folder under versions/.
+//
+// Worlds, mods, resource packs, screenshots and the client's own settings are
+// not touched. The folder is what the launcher writes and what it can rebuild,
+// which is why it is the only thing this removes.
+func (a *App) RemoveProfile() (State, error) {
+	current := a.snapshot()
+	if current.Busy || current.Running {
+		return current, errors.New("stop the running launch first")
+	}
+	gameDir := strings.TrimSpace(current.GameDir)
+	if gameDir == "" {
+		return current, errors.New("the game folder is not known yet")
+	}
+	target := mc.VersionDir(gameDir, config.VersionDir)
+	if err := os.RemoveAll(target); err != nil {
+		return current, err
+	}
+	a.logger.Printf("profile: removed %s", target)
+	a.mu.Lock()
+	a.prepared = nil
+	a.state.Prepared = false
+	a.mu.Unlock()
+	a.refresh()
+	return a.snapshot(), nil
+}
+
+// ServersAdd puts one server in the favourites.
+func (a *App) ServersAdd(name, address string) (State, error) {
+	store := a.currentServers()
+	if store == nil {
+		return a.snapshot(), errors.New("the favourites list could not be opened")
+	}
+	entry, err := store.Add(name, address)
+	if err != nil {
+		return a.snapshot(), err
+	}
+	a.logger.Printf("servers: %s added (%s)", entry.Name, entry.Address)
+	a.publishServers()
+	return a.snapshot(), nil
+}
+
+// ServersRemove takes one server out of the favourites, and its last status
+// with it.
+func (a *App) ServersRemove(id string) (State, error) {
+	store := a.currentServers()
+	if store == nil {
+		return a.snapshot(), errors.New("the favourites list could not be opened")
+	}
+	entry, removed, err := store.Remove(id)
+	if err != nil {
+		return a.snapshot(), err
+	}
+	if removed {
+		a.logger.Printf("servers: %s removed", entry.Address)
+	}
+	a.serverMu.Lock()
+	delete(a.statuses, entry.ID)
+	a.serverMu.Unlock()
+	a.publishServers()
+	return a.snapshot(), nil
+}
+
+// ServersRefresh asks every favourite for its status: one query each, in
+// parallel, every one of them bounded by the same timeout.
+//
+// A server that does not answer is reported unchecked with the reason. Nothing
+// here turns "no answer" into "offline with 0/0 players", because that would be
+// a number the launcher made up.
+func (a *App) ServersRefresh() (State, error) {
+	store := a.currentServers()
+	if store == nil {
+		return a.snapshot(), errors.New("the favourites list could not be opened")
+	}
+	list := store.List()
+	if len(list) == 0 {
+		a.publishServers()
+		return a.snapshot(), nil
+	}
+
+	results := make([]servers.Status, len(list))
+	var group sync.WaitGroup
+	for index := range list {
+		group.Add(1)
+		go func(index int) {
+			defer group.Done()
+			ctx, cancel := context.WithTimeout(a.ctx, config.ServerPingTimeout)
+			defer cancel()
+			results[index] = servers.Check(ctx, list[index].Address, config.ServerPingTimeout)
+		}(index)
+	}
+	group.Wait()
+
+	answered := 0
+	a.serverMu.Lock()
+	if a.statuses == nil {
+		a.statuses = map[string]servers.Status{}
+	}
+	for _, status := range results {
+		a.statuses[status.Address] = status
+		if status.Online {
+			answered++
+		}
+	}
+	a.serverMu.Unlock()
+	a.logger.Printf("servers: %d of %d answered", answered, len(list))
+	a.publishServers()
+	return a.snapshot(), nil
+}
+
+// openServers opens the favourites list next to the account vault. A list that
+// cannot be read is a line in the log and an empty page, not a launcher that
+// refuses to start.
+func (a *App) openServers() {
+	store, err := servers.Open(filepath.Join(paths.DataDir(), "servers.json"))
+	if err != nil {
+		a.logger.Printf("servers: %v", err)
+	}
+	a.mu.Lock()
+	a.servers = store
+	a.mu.Unlock()
+	a.publishServers()
+}
+
+func (a *App) currentServers() *servers.Store {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.servers
+}
+
+// publishServers fills the window's list from the store and the last check.
+func (a *App) publishServers() {
+	views := []ServerView{}
+	if store := a.currentServers(); store != nil {
+		for _, entry := range store.List() {
+			view := ServerView{ID: entry.ID, Name: entry.Name, Address: entry.Address}
+			a.serverMu.Lock()
+			status, known := a.statuses[entry.ID]
+			a.serverMu.Unlock()
+			if known {
+				view.Checked = status.Checked
+				view.Online = status.Online
+				view.Players = status.Players
+				view.Max = status.Max
+				view.Version = status.Version
+				view.MOTD = status.MOTD
+				view.LatencyMS = status.LatencyMS
+				view.Error = status.Error
+				view.CheckedAt = status.CheckedAt
+			}
+			views = append(views, view)
+		}
+	}
+	a.mu.Lock()
+	a.state.Servers = views
+	a.mu.Unlock()
+	a.emitState()
+}
+
+// recordLaunch remembers the run, so the home page can say when the game last
+// started and as which installation.
+func (a *App) recordLaunch() {
+	mode, _ := mc.ParseMode(a.prefs().Mode)
+	candidate := *a.prefs()
+	candidate.LastLaunchAt = time.Now().UTC().Truncate(time.Second).Format(time.RFC3339)
+	candidate.LastLaunchMode = string(mode)
+	candidate.LastLaunchVersion = a.snapshot().ClientVersion
+	candidate.LastExitCode = 0
+	candidate.LastUptimeMS = 0
+	candidate.LastExited = false
+	if err := settings.Save(&candidate); err != nil {
+		a.logger.Printf("settings: the last launch could not be saved: %v", err)
+		return
+	}
+	a.mu.Lock()
+	*a.settings = candidate
+	a.state.LastLaunch = lastLaunch(&candidate)
+	a.mu.Unlock()
+}
+
+// recordExit remembers how the last run ended.
+func (a *App) recordExit(code int, uptime time.Duration) {
+	candidate := *a.prefs()
+	if strings.TrimSpace(candidate.LastLaunchAt) == "" {
+		return
+	}
+	candidate.LastExitCode = code
+	candidate.LastUptimeMS = uptime.Milliseconds()
+	candidate.LastExited = true
+	if err := settings.Save(&candidate); err != nil {
+		a.logger.Printf("settings: the last exit could not be saved: %v", err)
+		return
+	}
+	a.mu.Lock()
+	*a.settings = candidate
+	a.state.LastLaunch = lastLaunch(&candidate)
+	a.mu.Unlock()
+}
+
+// lastLaunch is the home page's record of the previous run.
+func lastLaunch(prefs *settings.Settings) *LaunchRecord {
+	if prefs == nil || strings.TrimSpace(prefs.LastLaunchAt) == "" {
+		return nil
+	}
+	return &LaunchRecord{
+		At:        prefs.LastLaunchAt,
+		Mode:      prefs.LastLaunchMode,
+		Client:    prefs.LastLaunchVersion,
+		Minecraft: config.MinecraftVersion,
+		ExitCode:  prefs.LastExitCode,
+		UptimeMS:  prefs.LastUptimeMS,
+		Exited:    prefs.LastExited,
+	}
+}
+
+// applyPreferencesLocked copies the player's choices into the state. The caller
+// holds the lock.
+func (a *App) applyPreferencesLocked() {
+	prefs := a.settings
+	if prefs == nil {
+		return
+	}
+	mode, _ := mc.ParseMode(prefs.Mode)
+	a.state.Mode = string(mode)
+	a.state.ModeLabel = mode.Label()
+	a.state.WindowWidth = prefs.WindowWidth
+	a.state.WindowHeight = prefs.WindowHeight
+	a.state.JVMArgs = prefs.JVMArgs
+	a.state.Animations = !prefs.AnimationsOff
+	a.state.LastLaunch = lastLaunch(prefs)
+}
+
+// profileInfo is the Minecraft installation the launcher prepares, as the
+// Versions page shows it. A profile is prepared when its version json is on
+// disk and not empty, which is what the preparation writes last.
+func profileInfo(gameDir string, status *client.State) ProfileInfo {
+	info := ProfileInfo{
+		Name:      config.VersionDir,
+		Minecraft: config.MinecraftVersion,
+		Forge:     config.ForgeVersion,
+		Dir:       mc.VersionDir(gameDir, config.VersionDir),
+	}
+	jsonPath := mc.VersionJSONPath(gameDir, config.VersionDir)
+	if entry, err := os.Stat(jsonPath); err == nil && !entry.IsDir() && entry.Size() > 0 {
+		info.Prepared = true
+	}
+	if status != nil {
+		info.ClientReady = status.Installed && status.Healthy
+	}
+	return info
+}
+
 // ---------- internals ----------
 
 func (a *App) prefs() *settings.Settings {
@@ -1720,8 +2338,11 @@ func (a *App) refresh() {
 		a.state.ClientVersion = ""
 		a.state.ModJar = ""
 	}
+	a.state.Profile = profileInfo(a.state.GameDir, status)
+	a.applyPreferencesLocked()
 	a.state.Account = describeAccount(a.session)
 	a.mu.Unlock()
+	a.refreshOptiFine()
 	a.emitState()
 }
 
@@ -2120,6 +2741,12 @@ func (a *App) runGame(ctx context.Context, cancel context.CancelFunc) {
 		a.fail(accountCode(err), err)
 		return
 	}
+	// The chosen installation decides whether OptiFine is in mods/ before the
+	// game starts: Forge alone must not have it, and Forge + OptiFine must.
+	if err := a.ensureOptiFine(ctx); err != nil {
+		a.fail("optifine", err)
+		return
+	}
 
 	runner := &play.Runner{
 		Logger:        a.logger,
@@ -2214,6 +2841,7 @@ func (a *App) runGame(ctx context.Context, cancel context.CancelFunc) {
 		clientVersion = result.Client.Version
 	}
 	a.logger.Printf("launch: started with client %s in %s (install folder %s)", clientVersion, gameDir, installDir)
+	a.recordLaunch()
 
 	go a.watchProcess(result.Process, cancel)
 }
@@ -2240,6 +2868,11 @@ func (a *App) startGame(ctx context.Context, report func(play.Step), gameDir str
 		UserType:    "msa",
 		MemoryMB:    player.MemoryMB,
 		VersionName: config.VersionDir,
+		// The player's own switches and the game window's size. Both are
+		// theirs, and the window is where they are set.
+		ExtraJVMArgs: settings.SplitArgs(player.JVMArgs),
+		WindowWidth:  player.WindowWidth,
+		WindowHeight: player.WindowHeight,
 	})
 	if err != nil {
 		return nil, err
@@ -2295,6 +2928,7 @@ func (a *App) watchProcess(process *launch.Process, cancel context.CancelFunc) {
 		}
 	}
 	a.logger.Printf("game exited: code=%d uptime=%s", code, uptime.Round(time.Second))
+	a.recordExit(code, uptime)
 	a.emit(eventExit, ExitPayload{Code: code, Message: message, UptimeMS: uptime.Milliseconds()})
 	a.emitState()
 }

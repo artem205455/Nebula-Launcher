@@ -2020,3 +2020,648 @@ select.input {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+
+/* --------------------------- the window's own bar ------------------------ */
+
+/* The top bar carries the product, the notifications and the account. It is
+   the same 46-pixel strip the frameless window always had; what is new is that
+   the player and what the launcher has to say live in it. */
+
+.top-btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-xs);
+  color: var(--muted);
+  transition: background 140ms var(--ease), color 140ms var(--ease);
+}
+
+.top-btn:hover {
+  background: var(--panel-hover);
+  color: var(--text);
+}
+
+.top-btn .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, var(--blue-bright), var(--blue));
+  color: #fff;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.badge[hidden] {
+  display: none;
+}
+
+.menu-anchor {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.top-account {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 220px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: var(--radius-xs);
+  color: var(--muted);
+  transition: background 140ms var(--ease), color 140ms var(--ease);
+}
+
+.top-account:hover {
+  background: var(--panel-hover);
+  color: var(--text);
+}
+
+.top-face,
+.top-letter {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+}
+
+.top-letter {
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(53, 184, 255, 0.35);
+  background: linear-gradient(150deg, rgba(22, 140, 255, 0.35), rgba(18, 100, 206, 0.12));
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.top-letter[hidden] {
+  display: none;
+}
+
+.top-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.top-account .caret {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+}
+
+.menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 290px;
+  padding: 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: rgba(16, 23, 34, 0.98);
+  box-shadow: var(--shadow);
+  animation: rise 160ms var(--ease) both;
+}
+
+.menu[hidden] {
+  display: none;
+}
+
+.menu-title {
+  padding: 2px 8px 7px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.menu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 9px;
+  border-radius: var(--radius-xs);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  transition: background 130ms var(--ease);
+}
+
+.menu-item:hover {
+  background: rgba(173, 198, 228, 0.08);
+}
+
+.menu-item.is-active {
+  background: rgba(22, 140, 255, 0.12);
+}
+
+.menu-item:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+.menu-item .icon {
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+}
+
+.menu-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px 9px;
+  border-radius: var(--radius-xs);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.menu-notice .icon {
+  width: 15px;
+  height: 15px;
+  margin-top: 1px;
+  color: var(--blue-bright);
+}
+
+.menu-notice[data-tone="warn"] .icon {
+  color: var(--warn);
+}
+
+.menu-notice[data-tone="bad"] .icon {
+  color: var(--bad);
+}
+
+.menu-notice[data-tone="ok"] .icon {
+  color: var(--ok);
+}
+
+.menu-rule {
+  height: 1px;
+  margin: 6px 4px;
+  border: 0;
+  background: var(--line);
+}
+
+.menu-empty {
+  padding: 8px 9px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.menu-empty[hidden] {
+  display: none;
+}
+
+/* ------------------------------ sidebar links ---------------------------- */
+
+.sidebar-links {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: auto;
+  padding-top: 14px;
+}
+
+/* The foot follows the links instead of claiming the free space twice: two
+   auto margins would split the gap between them. */
+.sidebar-foot {
+  margin-top: 12px;
+}
+
+.side-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  border-radius: var(--radius-xs);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  transition: background 140ms var(--ease), color 140ms var(--ease);
+}
+
+.side-link:hover {
+  background: rgba(173, 198, 228, 0.06);
+  color: var(--text);
+}
+
+.side-link.is-active {
+  color: var(--blue-bright);
+}
+
+.side-link .icon {
+  width: 15px;
+  height: 15px;
+}
+
+/* ---------------------------- launch bar --------------------------------- */
+
+/* Version, installation and what will be installed: the three things a player
+   picks before pressing Play, in one row under the hero. */
+
+.launch-bar {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.launch-field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.launch-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.launch-value {
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.launch-field-mode .segmented {
+  align-self: flex-start;
+}
+
+/* ------------------------------ last launch ------------------------------ */
+
+.last-launch {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.last-launch[hidden] {
+  display: none;
+}
+
+.last-launch-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.last-launch-head h2 {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.last-launch .kv {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px 18px;
+}
+
+.last-launch .kv div {
+  grid-template-columns: 84px minmax(0, 1fr);
+}
+
+/* ----------------------------- profile card ------------------------------ */
+
+.profile-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 320px);
+  gap: 14px;
+  align-items: stretch;
+}
+
+.profile-card-main {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background:
+    radial-gradient(120% 150% at 0% 0%, rgba(22, 140, 255, 0.14), transparent 55%),
+    linear-gradient(160deg, rgba(22, 32, 46, 0.9), rgba(13, 19, 29, 0.95));
+}
+
+.profile-card-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.profile-card-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.profile-card-title {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.profile-card-sub {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.profile-card-main .segmented {
+  align-self: flex-start;
+}
+
+.profile-actions {
+  flex-wrap: wrap;
+}
+
+.profile-card-side {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.profile-card-side .field-row {
+  margin-top: auto;
+}
+
+/* -------------------------------- toolbar -------------------------------- */
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.search {
+  position: relative;
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+}
+
+.search .icon {
+  position: absolute;
+  left: 10px;
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.search .input {
+  padding-left: 32px;
+}
+
+.toolbar-select {
+  flex: 0 0 190px;
+}
+
+/* -------------------------------- servers -------------------------------- */
+
+.server-row {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 13px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  animation: rise 240ms var(--ease) both;
+}
+
+.server-reason {
+  grid-column: 2 / -1;
+  font-size: 11.5px;
+  color: var(--warn);
+}
+
+.server-row .versions-side {
+  gap: 8px;
+}
+
+/* ------------------------------- settings -------------------------------- */
+
+/* The categories are a rail, not a row of pills: seven of them do not fit
+   across a 1180-pixel window, and a list keeps the panel it opens beside it. */
+
+.settings {
+  display: grid;
+  grid-template-columns: 214px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.settings-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-soft);
+  position: sticky;
+  top: 0;
+}
+
+.rail-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  transition: background 150ms var(--ease), color 150ms var(--ease);
+}
+
+.rail-item:hover {
+  color: var(--text);
+  background: rgba(173, 198, 228, 0.05);
+}
+
+.rail-item.is-active {
+  background: rgba(22, 140, 255, 0.16);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px rgba(53, 184, 255, 0.32);
+}
+
+.rail-item .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.settings-body {
+  min-width: 0;
+}
+
+.input-short {
+  width: 96px;
+}
+
+.mul {
+  align-self: center;
+  color: var(--muted);
+}
+
+/* --------------------------------- switch -------------------------------- */
+
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.switch input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.switch-track {
+  position: relative;
+  width: 38px;
+  height: 20px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel-soft);
+  transition: background 160ms var(--ease), border-color 160ms var(--ease);
+}
+
+.switch-track::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform 160ms var(--ease), background 160ms var(--ease);
+}
+
+.switch input:checked + .switch-track {
+  border-color: rgba(53, 184, 255, 0.55);
+  background: rgba(22, 140, 255, 0.24);
+}
+
+.switch input:checked + .switch-track::after {
+  transform: translateX(18px);
+  background: var(--blue-bright);
+}
+
+.switch input:focus-visible + .switch-track {
+  outline: 2px solid rgba(53, 184, 255, 0.75);
+  outline-offset: 2px;
+}
+
+.switch-text {
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+/* --------------------------- motion, and off ---------------------------- */
+
+/* The player's own switch, beside prefers-reduced-motion: a launcher on a
+   machine with 8 GB of memory should not spend frames on decoration. */
+
+body[data-motion="off"] *,
+body[data-motion="off"] *::before,
+body[data-motion="off"] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+}
+
+body[data-motion="off"] .bar-fill::after,
+body[data-motion="off"] .play[data-mode="running"]::before,
+body[data-motion="off"] .pulse {
+  animation: none !important;
+}
+
+@media (max-width: 1140px) {
+  .profile-card {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .launch-bar {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .launch-field-info {
+    grid-column: 1 / -1;
+  }
+
+  .settings {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-rail {
+    flex-direction: row;
+    flex-wrap: wrap;
+    position: static;
+  }
+
+  .rail-item {
+    padding: 7px 11px;
+  }
+}
+
+@media (max-width: 1020px) {
+  .sidebar-links span,
+  .top-name {
+    display: none;
+  }
+}
