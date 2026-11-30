@@ -2665,3 +2665,16 @@ body[data-motion="off"] .pulse {
     display: none;
   }
 }
+
+
+/* A segmented control the launcher owns while a run is in flight is not a
+   choice the player has: it reads as unavailable instead of looking pressable
+   and answering nothing. */
+.segment:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.segment:disabled:hover {
+  color: var(--muted);
+}

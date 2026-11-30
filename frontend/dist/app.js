@@ -1182,8 +1182,13 @@
 
   function renderLaunchBar(view) {
     if (el.homeVersion) el.homeVersion.value = view.minecraftVersion || "1.8.9";
+    // The installation is what the next launch installs, so it is chosen while
+    // nothing is running: a switch mid-run would describe a build the running
+    // game does not have, and Go refuses it for the same reason.
+    const locked = !!view.busy || !!view.running;
     for (const node of $$("#home-mode [data-mode]")) {
       node.classList.toggle("is-active", node.dataset.mode === (view.mode || "forge"));
+      node.disabled = locked;
     }
     if (el.homeModeLabel) {
       const label = modeLabel(view.mode);

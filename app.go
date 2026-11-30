@@ -1656,6 +1656,12 @@ func (a *App) SetMode(mode string) (State, error) {
 	if !ok {
 		return a.snapshot(), mc.ErrMode
 	}
+	// The choice decides what goes into mods/ at the next launch. A run in
+	// flight has already prepared its own, so the switch waits rather than
+	// describing an installation the running game does not have.
+	if current := a.snapshot(); current.Busy || current.Running {
+		return current, errors.New("finish the run before changing the installation")
+	}
 	candidate := *a.prefs()
 	candidate.Mode = string(parsed)
 	if err := settings.Save(&candidate); err != nil {
@@ -1933,7 +1939,13 @@ func (a *App) RemoveProfile() (State, error) {
 	if gameDir == "" {
 		return current, errors.New("the game folder is not known yet")
 	}
-	target := mc.VersionDir(gameDir, config.VersionDir)
+	// The folder is the one the preparation wrote, and it is proved to be
+	// inside versions/ before anything is deleted: worlds, mods, screenshots
+	// and the client's own settings live in the same game folder.
+	target, err := mc.RemovableProfile(gameDir)
+	if err != nil {
+		return current, err
+	}
 	if err := os.RemoveAll(target); err != nil {
 		return current, err
 	}
