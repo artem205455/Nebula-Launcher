@@ -209,6 +209,11 @@ func (s *Store) Add(name, address string) (Server, error) {
 }
 
 // Remove takes one server out of the list.
+//
+// A server that is already gone is not a failure: the second press of the same
+// button, or a list the launcher reloaded while the page still showed it, must
+// not answer with an error the player has to read. Only a list that cannot be
+// written is one.
 func (s *Store) Remove(id string) (Server, bool, error) {
 	if s == nil {
 		return Server{}, false, ErrNotFound
@@ -220,13 +225,18 @@ func (s *Store) Remove(id string) (Server, bool, error) {
 		if !strings.EqualFold(entry.ID, key) {
 			continue
 		}
-		s.servers = append(s.servers[:index], s.servers[index+1:]...)
+		// The three-index slice is what keeps the write from touching the
+		// array the previous list still points at, so a failed save can put
+		// the entry back instead of leaving the memory and the disk apart.
+		previous := s.servers
+		s.servers = append(s.servers[:index:index], s.servers[index+1:]...)
 		if err := s.save(); err != nil {
+			s.servers = previous
 			return Server{}, false, err
 		}
 		return entry, true, nil
 	}
-	return Server{}, false, ErrNotFound
+	return Server{}, false, nil
 }
 
 // save writes the list atomically. The caller holds the lock.
