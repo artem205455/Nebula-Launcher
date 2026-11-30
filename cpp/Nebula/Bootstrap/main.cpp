@@ -39,18 +39,6 @@ std::wstring to_wide(std::string_view utf8) {
   return wide;
 }
 
-// UTF-16 -> UTF-8, for the one message Windows itself produces.
-std::string to_utf8(std::wstring_view wide) {
-  if (wide.empty()) return {};
-  const int size =
-      WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), nullptr, 0, nullptr,
-                          nullptr);
-  if (size <= 0) return {};
-  std::string utf8(static_cast<size_t>(size), '\0');
-  WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), utf8.data(), size,
-                      nullptr, nullptr);
-  return utf8;
-}
 #endif
 
 void show_failure(const std::string& install_dir, const std::string& log_path,
