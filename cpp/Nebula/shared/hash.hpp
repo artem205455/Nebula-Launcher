@@ -1,0 +1,74 @@
+// Digests and signatures. Everything here is implemented in this repository:
+// SHA-1, SHA-256 and SHA-512 are the three the launcher's publishers state,
+// and Ed25519 is the one that signs a release manifest and this executable's
+// own update. Every check can be reproduced with sha1sum/sha256sum and with
+// the signature bytes, which is why nothing here is a "trust me" helper.
+#ifndef NEBULA_HASH_HPP
+#define NEBULA_HASH_HPP
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace nebula {
+
+class Sha256 {
+ public:
+  Sha256();
+  void update(const void* data, size_t size);
+  void final(uint8_t out[32]);
+  static std::string hex(std::string_view data);
+
+ private:
+  void block(const uint8_t* data);
+  uint32_t state_[8];
+  uint64_t length_ = 0;
+  uint8_t buffer_[64];
+  size_t buffered_ = 0;
+};
+
+class Sha1 {
+ public:
+  Sha1();
+  void update(const void* data, size_t size);
+  void final(uint8_t out[20]);
+  static std::string hex(std::string_view data);
+
+ private:
+  void block(const uint8_t* data);
+  uint32_t state_[5];
+  uint64_t length_ = 0;
+  uint8_t buffer_[64];
+  size_t buffered_ = 0;
+};
+
+void sha512(const void* data, size_t size, uint8_t out[64]);
+std::string sha512_hex(std::string_view data);
+
+// CRC-32, the IEEE polynomial a ZIP entry stores.
+uint32_t crc32(const void* data, size_t size);
+
+// File digests: the file is streamed, so a 200 MB jar is never held in memory.
+bool file_digest(const std::string& path, int kind, std::string& hex_out, uint64_t* size_out);
+enum class DigestKind { Sha1, Sha256, Sha512 };
+std::string sha1_hex_file(const std::string& path);
+std::string sha256_hex_file(const std::string& path);
+
+// Ed25519 verification, RFC 8032. `signature` is 64 bytes, `public_key` 32.
+// The public key is the one a build embeds; nothing is fetched over the
+// network to decide whether a signature is good.
+bool ed25519_verify(const uint8_t signature[64], const uint8_t public_key[32], const uint8_t* message,
+                    size_t message_size);
+
+// The hexadecimal forms the keyring uses.
+bool ed25519_verify_hex(std::string_view signature_hex, std::string_view public_key_hex,
+                        std::string_view message);
+// A manifest's canonical signing bytes are signed as UTF-8; a keyring entry is
+// 64 hex characters. A keyring that carries nothing refuses every release.
+bool keyring_configured(std::string_view public_key_hex);
+
+}  // namespace nebula
+
+#endif  // NEBULA_HASH_HPP

@@ -1,0 +1,128 @@
+name: cpp
+
+# The C++ rewrite, built and tested on the project's own Debian 13 x64 runner.
+#
+# Two jobs, no GitHub-hosted runner:
+#   test  native build with GCC + CTest, and the digest/signature/manifest
+#         primitives checked against published vectors
+#   build the same tree cross-compiled to Windows x64 with mingw-w64, which is
+#         how Nebula.exe is produced without a Windows machine in CI
+#
+# Qt is not needed yet: this stage is the bootstrap, the engine and the shared
+# layer, and none of them links Qt on purpose (the window is loaded, never
+# linked). When the Qt modules land, their packages are added to the runner
+# once, and this workflow gains a third job rather than a new runner.
+on:
+  push:
+    branches: [main]
+    paths: ['cpp/**', '.github/workflows/cpp.yml']
+  pull_request:
+    paths: ['cpp/**', '.github/workflows/cpp.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cpp-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test
+    runs-on: [self-hosted, linux, x64]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Report the runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          uname -a
+          cat /etc/os-release || true
+          test "$(uname -s)" = "Linux" || { echo "::error::this job needs the Linux runner"; exit 1; }
+
+      - name: Ensure a toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          need=""
+          command -v cmake >/dev/null || need="$need cmake"
+          command -v g++ >/dev/null || need="$need build-essential"
+          if [ -n "$need" ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq $need
+          fi
+          cmake --version | head -1
+          g++ --version | head -1
+
+      - name: Configure
+        shell: bash
+        run: cmake -S cpp -B build/linux -DCMAKE_BUILD_TYPE=Release -DNEBULA_BUILD_TESTS=ON -DNEBULA_WARNINGS_AS_ERRORS=ON
+
+      - name: Build
+        shell: bash
+        run: cmake --build build/linux --parallel "$(nproc)"
+
+      - name: Test
+        shell: bash
+        run: ctest --test-dir build/linux --output-on-failure
+
+  build:
+    name: build
+    runs-on: [self-hosted, linux, x64]
+    needs: test
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Ensure the cross compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v x86_64-w64-mingw32-g++ >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq mingw-w64
+          fi
+          x86_64-w64-mingw32-g++ --version | head -1
+
+      - name: Configure for Windows x64
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S cpp -B build/windows \
+            -DCMAKE_SYSTEM_NAME=Windows \
+            -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc \
+            -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++ \
+            -DNEBULA_BUILD_TESTS=OFF \
+            -DNEBULA_WARNINGS_AS_ERRORS=ON
+
+      - name: Build for Windows x64
+        shell: bash
+        run: cmake --build build/windows --parallel "$(nproc)"
+
+      # The executable the installer records, and the only name a shortcut
+      # points at. A build that produced another name is stopped here.
+      - name: Check the executable
+        shell: bash
+        run: |
+          set -euo pipefail
+          exe="build/windows/Nebula.exe"
+          test -f "$exe" || { echo "::error::$exe was not produced"; exit 1; }
+          size=$(wc -c < "$exe")
+          echo "Nebula.exe is $size bytes"
+          # It must carry the version of the engine it was built with, because
+          # the window and the log both report it.
+          if ! grep -qa "1.0.0" "$exe"; then
+            echo "::error::$exe does not carry the launcher version"
+            exit 1
+          fi
+          sha256sum "$exe" | tee "$exe.sha256"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: nebula-cpp-windows
+          path: |
+            build/windows/Nebula.exe
+            build/windows/Nebula.exe.sha256
+          if-no-files-found: error
+          retention-days: 14
