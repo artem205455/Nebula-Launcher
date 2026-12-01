@@ -52,7 +52,9 @@ The Windows x64 build is the same tree with the mingw-w64 compiler:
 ```bash
 python3 -m aqt install-qt windows desktop 6.7.3 win64_mingw \
       --archives qtbase --outputdir "$HOME/qt"
-export CROSS_QT="$HOME/qt/6.7.3/win64_mingw"
+# aqt writes the tree into `mingw_64` for `win64_mingw`: it is the folder with
+# `lib/cmake/Qt6Widgets/Qt6WidgetsConfig.cmake`, and it is what CMake is given.
+export CROSS_QT="$HOME/qt/6.7.3/mingw_64"
 cmake -S cpp -B build/windows -DCMAKE_SYSTEM_NAME=Windows \
       -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc \
       -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++ \

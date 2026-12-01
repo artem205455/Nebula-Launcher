@@ -175,6 +175,10 @@ jobs:
       # therefore fetched once and reused by every later run. Only `qtbase` is
       # taken — Core, Gui, Widgets and Network, which is what the window uses.
       #
+      # aqtinstall names that folder `mingw_64` for `win64_mingw`, so the tree
+      # is found by its own CMake package instead of by a guessed path: a wrong
+      # folder name is a job that downloads 50 MB and then compiles nothing.
+      #
       # The runner's own `python3` is a conda interpreter with no pip
       # ("No module named pip"), so the step finds a Python that can install a
       # package: one with pip, one with ensurepip, or one that get-pip is run
@@ -184,46 +188,66 @@ jobs:
         run: |
           set -euo pipefail
           qt="$HOME/nebula-qt"
-          root="$qt/6.7.3/win64_mingw"
-          if [ -f "$root/lib/libQt6Widgets.a" ] && [ -f "$root/include/QtWidgets/QApplication" ] \
-             && [ -f "$root/bin/Qt6Widgets.dll" ]; then
+
+          # The tree root is the folder that carries Qt6Widgets' own CMake
+          # package: `6.7.3/mingw_64` with the name aqt uses today.
+          find_qt_root() {
+            local config
+            config=$(find "$qt" -maxdepth 6 -type f \
+              -path '*/lib/cmake/Qt6Widgets/Qt6WidgetsConfig.cmake' 2>/dev/null | head -1)
+            [ -n "$config" ] || return 1
+            printf '%s\n' "${config%/lib/cmake/Qt6Widgets/Qt6WidgetsConfig.cmake}"
+          }
+
+          root=""
+          if root=$(find_qt_root); then
             echo "the Qt 6 tree is already in $root"
-            echo "CROSS_QT=$root" >> "$GITHUB_ENV"
-            exit 0
+          else
+            ensure_pip() {
+              local candidate="$1"
+              "$candidate" -m pip --version >/dev/null 2>&1 && return 0
+              "$candidate" -m ensurepip --user >/dev/null 2>&1 &&
+                "$candidate" -m pip --version >/dev/null 2>&1 && return 0
+              "$candidate" -c 'import sys, urllib.request; urllib.request.urlretrieve("https://bootstrap.pypa.io/get-pip.py", sys.argv[1])' \
+                "$RUNNER_TEMP/get-pip.py" >/dev/null 2>&1 || return 1
+              "$candidate" "$RUNNER_TEMP/get-pip.py" --user --quiet >/dev/null 2>&1 || return 1
+              "$candidate" -m pip --version >/dev/null 2>&1
+            }
+            py=""
+            for candidate in python3 /usr/bin/python3 python3.12 python3.11 python; do
+              command -v "$candidate" >/dev/null 2>&1 || continue
+              if ensure_pip "$candidate"; then py="$candidate"; break; fi
+              echo "$candidate cannot install a package"
+            done
+            test -n "$py" || { echo "::error::the runner has no Python with pip, ensurepip or get-pip"; exit 1; }
+            echo "using $py ($("$py" --version 2>&1))"
+            "$py" -m pip install --user --quiet aqtinstall 2>/dev/null ||
+              "$py" -m pip install --user --quiet --break-system-packages aqtinstall
+            "$py" -m aqt install-qt windows desktop 6.7.3 win64_mingw \
+              --archives qtbase --outputdir "$qt" || {
+                echo "::error::Qt 6 for Windows could not be installed"; exit 1; }
+            if ! root=$(find_qt_root); then
+              echo "::error::aqtinstall wrote no Qt6WidgetsConfig.cmake into $qt"
+              find "$qt" -maxdepth 3 -type d 2>/dev/null | head -20
+              exit 1
+            fi
           fi
 
-          # A Python that can install aqtinstall.
-          ensure_pip() {
-            local candidate="$1"
-            "$candidate" -m pip --version >/dev/null 2>&1 && return 0
-            "$candidate" -m ensurepip --user >/dev/null 2>&1 &&
-              "$candidate" -m pip --version >/dev/null 2>&1 && return 0
-            "$candidate" -c 'import sys, urllib.request; urllib.request.urlretrieve("https://bootstrap.pypa.io/get-pip.py", sys.argv[1])' \
-              "$RUNNER_TEMP/get-pip.py" >/dev/null 2>&1 || return 1
-            "$candidate" "$RUNNER_TEMP/get-pip.py" --user --quiet >/dev/null 2>&1 || return 1
-            "$candidate" -m pip --version >/dev/null 2>&1
-          }
-          py=""
-          for candidate in python3 /usr/bin/python3 python3.12 python3.11 python; do
-            command -v "$candidate" >/dev/null 2>&1 || continue
-            if ensure_pip "$candidate"; then py="$candidate"; break; fi
-            echo "$candidate cannot install a package"
-          done
-          test -n "$py" || { echo "::error::the runner has no Python with pip, ensurepip or get-pip"; exit 1; }
-          echo "using $py ($("$py" --version 2>&1))"
-          "$py" -m pip install --user --quiet aqtinstall 2>/dev/null ||
-            "$py" -m pip install --user --quiet --break-system-packages aqtinstall
-          "$py" -m aqt install-qt windows desktop 6.7.3 win64_mingw \
-            --archives qtbase --outputdir "$qt" || {
-              echo "::error::Qt 6 for Windows could not be installed"; exit 1; }
-          test -f "$root/lib/libQt6Widgets.a" || {
-            echo "::error::the Qt 6 tree carries no libQt6Widgets.a"; exit 1; }
+          test -f "$root/lib/libQt6Widgets.a" || test -f "$root/lib/libQt6Widgets.dll.a" || {
+            echo "::error::$root carries no Qt6Widgets import library"
+            ls "$root/lib" 2>/dev/null | head -20
+            exit 1; }
           test -f "$root/include/QtWidgets/QApplication" || {
-            echo "::error::the Qt 6 tree carries no QtWidgets headers"; exit 1; }
+            echo "::error::$root carries no QtWidgets headers"
+            ls "$root/include" 2>/dev/null | head -20
+            exit 1; }
           test -f "$root/bin/Qt6Widgets.dll" || {
-            echo "::error::the Qt 6 tree carries no Qt6Widgets.dll"; exit 1; }
+            echo "::error::$root carries no Qt6Widgets.dll"
+            ls "$root/bin" 2>/dev/null | head -20
+            exit 1; }
           echo "CROSS_QT=$root" >> "$GITHUB_ENV"
-          ls "$root/lib" | grep -i 'Qt6' | head -10
+          echo "Qt 6 for Windows: $root"
+          ls "$root/bin" | grep -i '^Qt6' | head -8
 
       # The manifest tool is a build tool: it runs on the runner, not on the
       # player's machine, so the Windows build needs a native copy of it.
