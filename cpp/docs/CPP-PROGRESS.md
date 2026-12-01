@@ -21,10 +21,25 @@ fast-forwarded into it: PR #31 is **merged** and cannot be reopened. Further
 work continues on `feature/cpp20-modular-rewrite` and is fast-forwarded into
 `main` at the end of each stage.
 
-## State at `695ba3b`
+## State at `57fbba7`
 
-Every part is implemented; `main` and `feature/cpp20-modular-rewrite` are the
-same commit.
+Every part is implemented; `main` and `feature/cpp20-modular-rewrite` carry the
+same C++ code. The Linux job is the one that has been green on this code
+(`7383a02`: `test` 1 m 6 s, `actionlint`, `gitleaks`); the Windows job has not
+completed yet, and each of its attempts so far stopped before compiling.
+
+| Attempt | What happened |
+| --- | --- |
+| `0d69aea` | `build` failed at **Ensure Qt 6 for Windows**: the runner's `python3` is a conda interpreter with no pip (`No module named pip`) |
+| `7d5bca9` | the step finds a Python with pip, ensurepip or get-pip; **aqtinstall names the tree `6.7.3/mingw_64` for `win64_mingw`**, so the old hard-coded `win64_mingw` path could never match |
+| `57fbba7` | the tree root is found by `lib/cmake/Qt6Widgets/Qt6WidgetsConfig.cmake`, with a fallback to `include/QtWidgets/QApplication`; the Qt headers are included as `SYSTEM`, so a warning inside Qt is not this project's failure |
+
+The manifest, the C ABI check and the artefact assembly in that job are
+unchanged: once the tree is found, the build compiles `Nebula.UI` against it,
+writes the manifest, checks the exports, ships the Qt DLLs, the platform plugin
+and the C++ runtime next to `Nebula.exe`, and uploads `nebula-cpp-windows`.
+
+The Go and Wails launcher is kept, unchanged, in `Nebula-Launcher-Legacy`.
 
 | Part | State |
 | --- | --- |
