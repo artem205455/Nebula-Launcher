@@ -2326,7 +2326,69 @@ class Core final : public nebula::Module {
     return out;
   }
 
+  // A release check is a network round trip, so it runs on a posted worker and
+  // answers at once: the window keeps drawing while the manifest is fetched, and
+  // the state it polls carries the answer when the check is done. Fetching on the
+  // thread that asked for the check froze the window for as long as the release
+  // server took to answer.
   int32_t update_check(const JsonValue& args, std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    const std::string component =
+        nebula::lower(nebula::trim(args.string_or("component", "launcher")));
+    if (component != "launcher" && component != "client") {
+      error = "a release is the launcher's or the client's, not " + component;
+      return NEBULA_E_ARGUMENT;
+    }
+    {
+      std::lock_guard<std::mutex> lock(run_mutex_);
+      if (job_busy_ || running_) {
+        error = "the launcher is busy";
+        return NEBULA_E_STATE;
+      }
+    }
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      job_args_ = args;
+    }
+    begin_job("update", "checking the " + component + " release");
+    if (host().post("core:update", &Core::update_task, this) == nullptr) {
+      end_job(false, "the release check cannot be started");
+      error = "the release check cannot be started";
+      return NEBULA_E_STATE;
+    }
+    out = state_json();
+    return NEBULA_OK;
+  }
+
+  static void NEBULA_CALL update_task(void* user) {
+    if (user == nullptr) return;
+    static_cast<Core*>(user)->run_update_check();
+  }
+
+  void run_update_check() {
+    JsonValue args;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      args = job_args_;
+    }
+    const std::string component =
+        nebula::lower(nebula::trim(args.string_or("component", "launcher")));
+    std::string answer;
+    std::string failure;
+    const int32_t status = update_check_now(args, answer, failure);
+    if (status == NEBULA_OK) {
+      end_job(true, "the " + component + " release is checked");
+    } else {
+      const std::string message =
+          failure.empty() ? "the release check failed" : failure;
+      end_job(false, message);
+      host().emit("core:error",
+                  "{\"code\":\"update\",\"message\":" + nebula::json_quote(message) + "}");
+    }
+    host().emit("core:state", state_json());
+  }
+
+  int32_t update_check_now(const JsonValue& args, std::string& out, std::string& error) {
     if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
     const std::string component =
         nebula::lower(nebula::trim(args.string_or("component", "launcher")));

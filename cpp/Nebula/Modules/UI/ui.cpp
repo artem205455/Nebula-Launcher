@@ -1069,8 +1069,14 @@ class LauncherWindow final : public QMainWindow {
       return client->get("package");
     };
     if (package_of() == nullptr) {
-      act("update.check", "{\"component\":\"client\"}");
-      poll();
+      // The check is a network round trip and Core runs it on its own worker, so
+      // the answer arrives in the state the window polls; reading it right here
+      // would be reading the state from before the check.
+      if (act("update.check", "{\"component\":\"client\"}")) {
+        statusBar()->showMessage(
+            "checking the client release: press Install client again when it is listed", 8000);
+      }
+      return false;
     }
     const JsonValue* client = node("update").get("client");
     const JsonValue* package = package_of();
