@@ -82,6 +82,19 @@ const char kMicrosoftClientID[] = "ff21113e-815a-4837-bd33-5b32978c4e19";
 // The Nebula Skins API: a path on the address the product already publishes,
 // with the gateway port and the prefix (docs/CONTRACT-SKINS.md).
 const char kSkinsBaseURL[] = "https://installer.nebula.xyz.ci:39079/api/skins";
+// The two release manifests, on the same gateway address the Skins API answers
+// on: the client's and the launcher's own. The installer's release documents
+// publish them under these names, so a build that names no address still reads
+// what the product publishes rather than nothing.
+const char kClientManifestURL[] =
+    "https://installer.nebula.xyz.ci:39079/client/stable/client-manifest.json";
+const char kLauncherManifestURL[] =
+    "https://installer.nebula.xyz.ci:39079/launcher/stable/launcher-manifest.json";
+// The public half of `launcher-release-1`, the key the installer's own keyring
+// carries. A public key is not a secret, and shipping it is what lets the
+// launcher verify its own update without a setting a player would have to find.
+// The client's key belongs to its release and is configured in `clientKey`.
+const char kLauncherReleaseKey[] = "vsrlW7yitFY3hf9pEyWdN56CBgJJl0FS/27V1KF1Ns0=";
 // The Forge this launcher prepares, and the page OptiFine comes from. The
 // launcher opens that page and installs the file the player saves from it.
 const char kForgeVersion[] = "11.15.1.2318";
@@ -2239,6 +2252,74 @@ class Core final : public nebula::Module {
   // A release is believed only when its Ed25519 signature verifies against the
   // key this build carries: the document without its signature is the message,
   // exactly as the installer's own signer writes it.
+  // The bytes a release manifest is signed over. The installer's own tool signs
+  // the canonical document below — this field order, the component and the
+  // package digest normalised, an empty optional field left out — and it writes
+  // the values as a struct rather than as a map, so both ends agree byte for
+  // byte. Verifying the document as it arrived is a different message: its field
+  // order, its `key_id`, the writer's spacing and an uppercase digest all
+  // change the bytes, so a genuine signature would never verify here.
+  static std::string release_payload(const JsonValue& document) {
+    JsonValue payload = object_value();
+    set_field(payload, "schema", integer_value(document.integer_or("schema", 0)));
+    set_field(payload, "component",
+              text_value(nebula::lower(nebula::trim(document.string_or("component")))));
+    set_field(payload, "channel", text_value(document.string_or("channel")));
+    set_field(payload, "version", text_value(document.string_or("version")));
+    set_field(payload, "released_at", text_value(document.string_or("released_at")));
+    for (const char* optional : {"notes", "entrypoint", "required_installer"}) {
+      const std::string value = document.string_or(optional);
+      if (!value.empty()) set_field(payload, optional, text_value(value));
+    }
+    JsonValue package = object_value();
+    const JsonValue* given = document.get("package");
+    if (given != nullptr && given->is_object()) {
+      set_field(package, "url", text_value(given->string_or("url")));
+      set_field(package, "size", integer_value(given->integer_or("size", 0)));
+      set_field(package, "sha256",
+                text_value(nebula::lower(nebula::trim(given->string_or("sha256")))));
+      set_field(package, "format", text_value(given->string_or("format")));
+      const std::string compression = given->string_or("compression");
+      if (!compression.empty()) set_field(package, "compression", text_value(compression));
+      if (given->bool_or("encrypted", false)) {
+        set_field(package, "encrypted", bool_value(true));
+      }
+      const std::string package_key = given->string_or("key_id");
+      if (!package_key.empty()) set_field(package, "key_id", text_value(package_key));
+    }
+    set_field(payload, "package", std::move(package));
+    return nebula::json_write(payload);
+  }
+
+  // A signature and a public key are written by the release tool in base64 and
+  // the Security module verifies hex; the same bytes are meant, so a value that
+  // is not hex is decoded as base64 first. A value that is neither is passed on
+  // as it is, and the module refuses it.
+  static std::string release_hex(const std::string& text) {
+    const std::string value = nebula::trim(text);
+    if (value.empty()) return value;
+    bool hex = value.size() % 2 == 0;
+    for (const char character : value) {
+      const bool digit = (character >= '0' && character <= '9') ||
+                         (character >= 'a' && character <= 'f') ||
+                         (character >= 'A' && character <= 'F');
+      if (!digit) {
+        hex = false;
+        break;
+      }
+    }
+    if (hex) return value;
+    std::string raw;
+    if (!nebula::base64_decode(value, raw) || raw.empty()) return value;
+    std::string out;
+    static const char kDigits[] = "0123456789abcdef";
+    for (const char byte : raw) {
+      out += kDigits[(static_cast<unsigned char>(byte) >> 4) & 0x0f];
+      out += kDigits[static_cast<unsigned char>(byte) & 0x0f];
+    }
+    return out;
+  }
+
   int32_t update_check(const JsonValue& args, std::string& out, std::string& error) {
     if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
     const std::string component =
@@ -2260,6 +2341,10 @@ class Core final : public nebula::Module {
                       : nebula::trim(client_.string_or("version"));
       }
     }
+    if (url.empty()) {
+      url = component == "launcher" ? kLauncherManifestURL : kClientManifestURL;
+    }
+    if (key.empty() && component == "launcher") key = kLauncherReleaseKey;
     JsonValue info = object_value();
     set_field(info, "component", text_value(component));
     set_field(info, "current", text_value(current));
@@ -2297,17 +2382,11 @@ class Core final : public nebula::Module {
       set_update(component, info);
       return NEBULA_E_INTEGRITY;
     }
-    JsonValue unsigned_document = *document;
-    JsonValue kept = object_value();
-    for (const auto& field : unsigned_document.object) {
-      if (field.first == "signature") continue;
-      set_field(kept, field.first, field.second);
-    }
     std::string verified;
     std::string verify_error;
-    const std::string request = "{\"signature\":" + nebula::json_quote(signature) +
-                                ",\"publicKey\":" + nebula::json_quote(key) +
-                                ",\"message\":" + nebula::json_quote(nebula::json_write(kept)) +
+    const std::string request = "{\"signature\":" + nebula::json_quote(release_hex(signature)) +
+                                ",\"publicKey\":" + nebula::json_quote(release_hex(key)) +
+                                ",\"message\":" + nebula::json_quote(release_payload(*document)) +
                                 "}";
     if (module_call("Nebula.Security", "verify", request, verified, verify_error) != NEBULA_OK) {
       set_field(info, "message", text_value("the release manifest's signature does not verify"));
@@ -2329,7 +2408,9 @@ class Core final : public nebula::Module {
     set_field(info, "latest", text_value(version));
     set_field(info, "channel", text_value(document->string_or("channel", "stable")));
     set_field(info, "notes", text_value(document->string_or("notes")));
-    set_field(info, "releasedAt", text_value(document->string_or("releasedAt")));
+    std::string released = document->string_or("released_at");
+    if (released.empty()) released = document->string_or("releasedAt");
+    set_field(info, "releasedAt", text_value(released));
     if (package != nullptr && package->is_object()) {
       set_field(info, "size", integer_value(package->integer_or("size", 0)));
       set_field(info, "package", *package);
@@ -2984,7 +3065,35 @@ class Core final : public nebula::Module {
       const auto settings = nebula::parse_json(normalized_settings(*refused), nullptr);
       note(settings && settings->string_or("jvmArgs").empty(), "settings-refusal");
     }
+    // A release manifest's signed bytes are the installer's canonical document,
+    // not the document as it arrived: an uppercase digest is normalised, an
+    // empty optional field is left out, and the field order is the tool's own.
+    // The vector is what that tool signs for the same values, so the launcher
+    // and the tool agree byte for byte.
+    const auto manifest = nebula::parse_json(
+        "{\"schema\":1,\"component\":\" CLIENT \",\"channel\":\"stable\","
+        "\"version\":\"1.0.0\",\"released_at\":\"2026-01-02T03:04:05Z\",\"notes\":\"n\","
+        "\"entrypoint\":\"\",\"package\":{\"url\":\"https://example.invalid/x.zip\","
+        "\"size\":123,\"sha256\":\"AB\",\"format\":\"zip\",\"compression\":\"\","
+        "\"encrypted\":false,\"key_id\":\"client-release-1\"},\"signature\":\"AA==\"}",
+        nullptr);
+    note(manifest.has_value() &&
+             release_payload(*manifest) ==
+                 "{\"schema\":1,\"component\":\"client\",\"channel\":\"stable\","
+                 "\"version\":\"1.0.0\",\"released_at\":\"2026-01-02T03:04:05Z\","
+                 "\"notes\":\"n\",\"package\":{\"url\":\"https://example.invalid/x.zip\","
+                 "\"size\":123,\"sha256\":\"ab\",\"format\":\"zip\","
+                 "\"key_id\":\"client-release-1\"}}",
+         "release-payload");
+    // A key and a signature are written in base64 and verified in hex: the same
+    // bytes are meant, so the conversion is part of reading them. A value that is
+    // already hex is left exactly as it was written.
+    const std::string key_bytes("\xbe\xca\xe5\x5b\xbc\x9a\xb1\x56", 8);
+    note(release_hex(nebula::base64_encode(key_bytes)) == "becae55bbc9ab156" &&
+             release_hex("BECAE55BBC9AB156") == "BECAE55BBC9AB156",
+         "release-encoding");
     // A setting that survives a restart must survive normalization too: the
+
     // mode, start-anyway and the remembered accounts are part of that contract.
     const auto remembered = nebula::parse_json(
         "{\"mode\":\"forge-optifine\",\"skipIntegrity\":true,"
