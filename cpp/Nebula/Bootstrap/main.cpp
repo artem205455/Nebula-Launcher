@@ -20,9 +20,14 @@
 #include <string>
 
 #ifdef _WIN32
+// windows.h first. shellapi.h uses DECLARE_HANDLE (minwindef.h) and
+// EXTERN_C (winnt.h) for every declaration it makes, and those two headers
+// arrive with windows.h: included before it, shellapi.h cannot be parsed at
+// all, which is why the compiler reported DECLARE_HANDLE(HDROP) at its line 60
+// and then "ShellExecuteW was not declared".
+#  include <windows.h>
 #  include <cwchar>
 #  include <shellapi.h>
-#  include <windows.h>
 #endif
 
 namespace {
