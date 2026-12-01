@@ -685,7 +685,7 @@ class LauncherWindow final : public QMainWindow {
         running ? QStringLiteral("The launcher can be closed: the game keeps running")
                 : (busy ? QStringLiteral("Cancel stops between two files, so nothing is half-written")
                         : (signed_in && entitled
-                               ? QStringLiteral("Starts Minecraft 1.8.9 as " + player)
+                               ? QStringLiteral("Starts Minecraft 1.8.9 as ") + player
                                : QStringLiteral("Play installs what is missing, then starts the game"))));
     if (!failed) banner_->setVisible(false);
     else if (!banner_->isVisible()) {
