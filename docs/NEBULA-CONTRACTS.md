@@ -16,7 +16,7 @@ code that writes it, the code that reads it, and what proves the two agree.
 
 | Field | Type | Rule |
 | --- | --- | --- |
-| `schema` | int | `1`; another value is refused |
+| `schema` | int | `2`; any other value is refused by both the installer and the launcher |
 | `component` | string | `launcher` or `client`, compared in lower case |
 | `channel` | string | `stable` |
 | `version` | string | without a leading `v` |

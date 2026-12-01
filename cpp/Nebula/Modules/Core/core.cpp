@@ -95,6 +95,10 @@ const char kLauncherManifestURL[] =
 // launcher verify its own update without a setting a player would have to find.
 // The client's key belongs to its release and is configured in `clientKey`.
 const char kLauncherReleaseKey[] = "vsrlW7yitFY3hf9pEyWdN56CBgJJl0FS/27V1KF1Ns0=";
+// The manifest schema the installer writes and understands (`manifest.SupportedSchema`),
+// so a release of a newer format is refused here as well rather than verified
+// against a document whose fields may mean something else now.
+constexpr int kReleaseSchema = 2;
 // The Forge this launcher prepares, and the page OptiFine comes from. The
 // launcher opens that page and installs the file the player saves from it.
 const char kForgeVersion[] = "11.15.1.2318";
@@ -2444,6 +2448,15 @@ class Core final : public nebula::Module {
       set_update(component, info);
       return NEBULA_E_INTEGRITY;
     }
+    const int schema = static_cast<int>(document->integer_or("schema", 0));
+    if (schema != kReleaseSchema) {
+      const std::string message = "the release manifest has schema " + std::to_string(schema) +
+                                  "; this launcher understands " + std::to_string(kReleaseSchema);
+      set_field(info, "message", text_value(message));
+      set_update(component, info);
+      error = message;
+      return NEBULA_E_ARGUMENT;
+    }
     const std::string signature = nebula::trim(document->string_or("signature"));
     if (signature.empty()) {
       set_field(info, "message", text_value("the release manifest carries no signature"));
@@ -3139,7 +3152,7 @@ class Core final : public nebula::Module {
     // The vector is what that tool signs for the same values, so the launcher
     // and the tool agree byte for byte.
     const auto manifest = nebula::parse_json(
-        "{\"schema\":1,\"component\":\" CLIENT \",\"channel\":\"stable\","
+        "{\"schema\":2,\"component\":\" CLIENT \",\"channel\":\"stable\","
         "\"version\":\"1.0.0\",\"released_at\":\"2026-01-02T03:04:05Z\",\"notes\":\"n\","
         "\"entrypoint\":\"\",\"package\":{\"url\":\"https://example.invalid/x.zip\","
         "\"size\":123,\"sha256\":\"AB\",\"format\":\"zip\",\"compression\":\"\","
@@ -3147,7 +3160,7 @@ class Core final : public nebula::Module {
         nullptr);
     note(manifest.has_value() &&
              release_payload(*manifest) ==
-                 "{\"schema\":1,\"component\":\"client\",\"channel\":\"stable\","
+                 "{\"schema\":2,\"component\":\"client\",\"channel\":\"stable\","
                  "\"version\":\"1.0.0\",\"released_at\":\"2026-01-02T03:04:05Z\","
                  "\"notes\":\"n\",\"package\":{\"url\":\"https://example.invalid/x.zip\","
                  "\"size\":123,\"sha256\":\"ab\",\"format\":\"zip\","
