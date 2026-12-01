@@ -21,9 +21,63 @@ fast-forwarded into it: PR #31 is **merged** and cannot be reopened. Further
 work continues on `feature/cpp20-modular-rewrite` and is fast-forwarded into
 `main` at the end of each stage.
 
-## State during the icon / interface / audit pass (uncommitted)
+## Final state at `b499239`
 
-Work in progress on top of `08e5854` (green CI and artefact):
+`main` and `feature/cpp20-modular-rewrite` are both at `b499239`. The four
+jobs of [run 46645472557](https://github.com/artem205455/Nebula-Launcher/actions/runs/46645472557)
+passed:
+
+| Job | Time | What it proved |
+| --- | --- | --- |
+| `test` | 1 m 4 s | native GCC `-Werror` build and all four CTest suites |
+| `build` | 2 m 38 s | Windows x64 build with Qt 6.7.3, icon resources, manifest, imports, package |
+| `actionlint` | 11 s | the workflows parse |
+| `gitleaks` | 16 s | no key, token or password in any commit |
+
+The artefact is [nebula-cpp-windows (zip, 22 744 760 bytes)](https://github.com/artem205455/Nebula-Launcher/actions/runs/46645472557/artifacts/15487927735),
+23 files: both EXEs, the eight modules, Qt6Core/Gui/Widgets/Network,
+`platforms/qwindows.dll`, three TLS backends, the three mingw runtime DLLs,
+`manifest.json` and `SHA256SUMS`. `SHA256SUMS` names exactly the 22 shipped
+files besides itself, and the build verifies that before upload.
+
+The icon is the installer's own 1024×1024 `logo.png`, resampled into seven
+ICO frames (16–256 px) by `nebula-icon` with the vendored puff inflate. Both
+EXEs compile it as a real `RT_GROUP_ICON`/`RT_ICON` resource;
+`nebula-ico-check` reads each PE's resource directory and compares every
+frame with the ICO's bytes, so a default Windows icon or a stub cannot pass.
+The window uses the same icon from its own EXE resource, and its sidebar
+shows it too. A rebuild regenerates the ICO before either EXE is linked,
+so the resource cannot silently disappear.
+
+### What was fixed in the functional audit
+
+* `act()` was applying partial command answers (from `run.start`, `run.cancel`,
+  `update.check`) as the whole window state, wiping the account and pages.
+  The window now always takes authoritative state from `state` and treats a
+  command's answer only as a message.
+* `normalized_settings` silently dropped `mode`, `skipIntegrity`,
+  `accountUUID` and the release URLs/keys. Those are now kept, with a
+  selftest vector for the round trip.
+* The account switcher was empty after a restart: the remembered names and
+  `active` flag are now loaded from `launcher.json`, saved on sign-in/out and
+  only rebuilt when they actually change.
+* "Install client" claimed nothing was configured before a signed release
+  had been checked. It now checks the release first and shows Core's own
+  sentence when no trusted package exists.
+* A `Stop` button was drawn over the game process that the launcher cannot
+  stop. It is now an honest `Play` state plus `Cancel` during preparation.
+* The language selector no longer offers Russian strings this build does not
+  contain; the setting itself is still saved.
+* QSS is one token set for all five pages with hover, pressed, checked and
+  disabled states, and a 160 ms fade on page change when animations are on.
+
+No OAuth, licence, game, OptiFine, skins or updater result is claimed by CI:
+those remain the owner's Windows 11 checks in
+[MANUAL-TESTING-WINDOWS.md](MANUAL-TESTING-WINDOWS.md).
+
+## Earlier history
+
+Work began on top of `08e5854` (green CI and artefact):
 the installer's original `logo.png` is now compiled into a seven-frame ICO and
 embedded as an `RT_GROUP_ICON`/`RT_ICON` resource in both `Nebula.exe` and
 `NebulaUpdater.exe`; the PE resource frames are checked byte for byte in CI.
@@ -41,10 +95,6 @@ release had been checked; a Stop button that could not stop the game; and a
 language selector offering Russian strings that do not exist. All remain
 honest: no OAuth, licence, game, OptiFine, skins or update result is claimed by
 CI.
-
-CI has not yet run on these changes at the time of writing; the next step is
-commit, push, read all four job logs, fix any real compile/test failure, then
-record the final SHA and results here.
 
 Every part is implemented, the parity table has no partial row left, and the
 Windows job builds the whole tree — `Nebula.UI` against Qt 6 included — and
