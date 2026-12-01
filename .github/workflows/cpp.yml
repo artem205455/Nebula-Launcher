@@ -444,7 +444,8 @@ jobs:
 
           # Every file the package carries, and every name those files import.
           package() {
-            find build/windows -maxdepth 2 -type f \( -name '*.exe' -o -name '*.dll' \) | sort
+            find build/windows -maxdepth 2 -type f \
+              \( -name 'Nebula.exe' -o -name 'NebulaUpdater.exe' -o -name '*.dll' \) | sort
           }
           imports_of() {
             "$objdump_bin" -p "$1" | awk '/DLL Name:/ {print $3}' | sort -u
@@ -512,11 +513,23 @@ jobs:
         run: |
           set -euo pipefail
           cd build/windows
-          # Every file the package carries, whatever the Qt tree brought with
-          # it this time: a list written by hand would go stale the moment a
-          # Qt DLL imports one library more.
-          find . -maxdepth 2 -type f ! -name SHA256SUMS -printf '%P\n' | sort |
-            xargs -d '\n' sha256sum | tee SHA256SUMS
+          # A digest for exactly what the artefact carries: the build folder
+          # also holds CMake files, import libraries and host tools, which the
+          # package does not ship and must not appear in its checksum list.
+          shipped() {
+            find . -maxdepth 2 -type f \
+              \( -name 'Nebula.exe' -o -name 'NebulaUpdater.exe' -o -name '*.dll' \
+                 -o -name 'manifest.json' \) -printf '%P\n' | sort
+          }
+          shipped > /tmp/nebula-shipped.txt
+          xargs -d '\n' sha256sum < /tmp/nebula-shipped.txt > SHA256SUMS
+          cut -d' ' -f3- SHA256SUMS | sort > /tmp/nebula-sums.txt
+          test "$(comm -3 /tmp/nebula-shipped.txt /tmp/nebula-sums.txt | wc -l)" -eq 0 || {
+            echo "::error::SHA256SUMS does not name exactly the shipped files"
+            exit 1
+          }
+          echo "SHA256SUMS names $(wc -l < SHA256SUMS) shipped files:"
+          cat SHA256SUMS
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
