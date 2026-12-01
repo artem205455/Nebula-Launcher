@@ -56,6 +56,7 @@
 #include <QtWidgets/QScrollArea>
 #include <QtWidgets/QSpinBox>
 #include <QtWidgets/QStackedWidget>
+#include <QtWidgets/QStatusBar>
 #include <QtWidgets/QStyle>
 #include <QtWidgets/QVBoxLayout>
 #include <QtWidgets/QWidget>
@@ -281,7 +282,6 @@ class LauncherWindow final : public QMainWindow {
     const JsonValue& skins = node("skins");
     const JsonValue& servers = node("servers");
     const JsonValue& last = node("lastLaunch");
-    const JsonValue& update = node("update");
     const JsonValue& sign_in = node("signIn");
 
     // --- home ------------------------------------------------------------
@@ -315,7 +315,6 @@ class LauncherWindow final : public QMainWindow {
     const QString mode = field(state_, "mode");
     const QString mode_label = field(state_, "modeLabel");
     hero_mode_->setText(mode_label);
-    mode_label_value_->setText(QStringLiteral("Forge 11.15.1.2318"));
     for (QPushButton* segment : {mode_forge_, mode_optifine_, profile_forge_, profile_optifine_}) {
       if (segment == nullptr) continue;
       const bool active = segment->property("modeValue").toString() == mode;
@@ -1679,6 +1678,7 @@ class LauncherWindow final : public QMainWindow {
   QLabel* hero_status_copy_ = nullptr;
   QLabel* hero_client_ = nullptr;
   QLabel* hero_status_ = nullptr;
+  QLabel* hero_mode_ = nullptr;
   QLabel* hero_dot_ = nullptr;
   QLabel* hero_face_ = nullptr;
   QLabel* hero_account_ = nullptr;
