@@ -155,6 +155,15 @@ jobs:
             echo "::error::the cross compiler is not installed and its packages cannot be downloaded"
             exit 1
           }
+          # The Windows runtime DLLs are a package of their own on Debian
+          # (`gcc-mingw-w64-x86-64-posix-runtime`, which carries
+          # libstdc++-6.dll and libgcc_s_seh-1.dll), and `apt-get download`
+          # resolves no dependencies: without it the build produces binaries
+          # that link here and start nowhere.
+          apt-get download gcc-mingw-w64-x86-64-posix-runtime || {
+            echo "::error::the compiler's own runtime package cannot be downloaded"
+            exit 1
+          }
           for deb in *.deb; do dpkg-deb -x "$deb" "$folder"; done
           echo "$folder/usr/bin" >> "$GITHUB_PATH"
           export PATH="$folder/usr/bin:$PATH"
@@ -371,7 +380,25 @@ jobs:
         run: |
           set -euo pipefail
           objdump_bin="${CROSS_OBJDUMP:-x86_64-w64-mingw32-objdump}"
-          runtime=$(dirname "$("${CROSS_CXX:-x86_64-w64-mingw32-g++}" -print-libgcc-file-name)")
+          cxx="${CROSS_CXX:-x86_64-w64-mingw32-g++}"
+          runtime=$(dirname "$("$cxx" -print-libgcc-file-name)")
+          toolroot=$(dirname "$(dirname "$(dirname "$(readlink -f "$cxx")")")")
+
+          # Where Debian's mingw packages keep the Windows runtime: libstdc++
+          # and libgcc in the compiler's own lib directory — the one
+          # `-print-libgcc-file-name` names — and libwinpthread in the target
+          # library directory. Anything else is searched for in the unpacked
+          # toolchain, because the version segment of those paths is the GCC
+          # major and nothing here writes it down.
+          find_runtime() {
+            local candidate
+            for candidate in "$runtime/$1" "$toolroot/usr/x86_64-w64-mingw32/lib/$1"; do
+              if [ -f "$candidate" ]; then printf '%s\n' "$candidate"; return 0; fi
+            done
+            candidate=$(find "$toolroot" -maxdepth 6 -name "$1" 2>/dev/null | head -1)
+            [ -n "$candidate" ] || return 1
+            printf '%s\n' "$candidate"
+          }
           for dll in Qt6Core.dll Qt6Gui.dll Qt6Widgets.dll Qt6Network.dll; do
             test -f "$CROSS_QT/bin/$dll" || { echo "::error::$dll is missing from the Qt tree"; exit 1; }
             cp -v "$CROSS_QT/bin/$dll" build/windows/
@@ -388,8 +415,11 @@ jobs:
             cp -v "$CROSS_QT/plugins/tls/"*.dll build/windows/tls/
           fi
           for dll in libstdc++-6.dll libgcc_s_seh-1.dll libwinpthread-1.dll; do
-            test -f "$runtime/$dll" || { echo "::error::$dll is missing from the cross toolchain"; exit 1; }
-            cp -v "$runtime/$dll" build/windows/
+            dll_source=$(find_runtime "$dll") || {
+              echo "::error::$dll is not in the cross toolchain: looked in $runtime and $toolroot"
+              find "$toolroot" -name '*.dll' | head -20
+              exit 1; }
+            cp -v "$dll_source" build/windows/
           done
 
           # Every file the package carries, and every name those files import.
@@ -404,9 +434,10 @@ jobs:
           # system, never to this folder.
           resolve() {
             if [ -f "build/windows/$1" ]; then return 0; fi
-            if [ -f "$CROSS_QT/bin/$1" ]; then cp -v "$CROSS_QT/bin/$1" build/windows/; return 0; fi
-            if [ -f "$runtime/$1" ]; then cp -v "$runtime/$1" build/windows/; return 0; fi
-            return 1
+            local found=""
+            if [ -f "$CROSS_QT/bin/$1" ]; then found="$CROSS_QT/bin/$1"; fi
+            if [ -z "$found" ]; then found=$(find_runtime "$1") || return 1; fi
+            cp -v "$found" build/windows/
           }
           while :; do
             added=0
@@ -425,7 +456,7 @@ jobs:
           for file in $(package); do
             for name in $(imports_of "$file"); do
               if [ -f "build/windows/$name" ]; then continue; fi
-              if [ -f "$CROSS_QT/bin/$name" ] || [ -f "$runtime/$name" ]; then
+              if [ -f "$CROSS_QT/bin/$name" ] || find_runtime "$name" >/dev/null; then
                 echo "::error::$file imports $name and the package does not carry it"
                 missing=1
               fi
