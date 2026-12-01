@@ -1,10 +1,11 @@
 > **Where the Go file names below live.** This document was written for the Go
 > and Wails implementation, which is now kept, unchanged, in
 > [Nebula-Launcher-Legacy](https://github.com/artem205455/Nebula-Launcher-Legacy).
-> Every `internal/...` path here refers to that repository. The C++ project in
-> this repository implements the same chain in `Nebula.Auth.dll`, which is not
-> written yet; the chain, the refusals and the rule that no token is ever stored
-> in clear text are the same in both.
+> Every `internal/...` path here refers to that repository, and so do the `go`
+> and `wails` commands: they build that implementation, not this one. The C++
+> project in this repository implements the same chain in `Nebula.Auth.dll`, which
+> is not written yet; the chain, the refusals and the rule that no token is ever
+> stored in clear text are the same in both.
 
 
 # The Microsoft account

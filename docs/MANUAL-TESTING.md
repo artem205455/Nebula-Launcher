@@ -1,3 +1,12 @@
+> **Where the Go commands below live.** This document was written while the
+> launcher was Go and Wails; that implementation is now kept, unchanged, in
+> [Nebula-Launcher-Legacy](https://github.com/artem205455/Nebula-Launcher-Legacy),
+> so `go test`, `go vet` and every `internal/...` path here refer to that
+> repository or to the Nebula Skins service beside it. The checks themselves —
+> what a person starts, what they watch and what the launcher must show — are the
+> same for the C++ launcher and are the list the Qt window is tested against.
+
+
 # Nebula: what the owner checks by hand
 
 Every check below needs something this repository cannot do: a real Microsoft
