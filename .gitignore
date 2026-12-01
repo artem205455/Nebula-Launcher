@@ -1,13 +1,20 @@
-# Build output
-/build/bin/
-/dist/
-# Generated from frontend/dist/logo.png by cmd/nebula-icon (wails.json's
-# preBuildHook and every workflow): never a hand-prepared source file.
-/build/windows/
-/build/appicon.png
+# Build output. Nothing built is ever committed: CI builds the tree and the
+# manifest is written from what it built.
+/build/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+CMakeUserPresets.json
+*.o
+*.obj
+*.a
+*.lib
 *.exe
 *.dll
-*.syso
+*.pdb
+*.ilk
+*.exp
+compile_commands.json
 
 # Signing material must never be committed
 *.key
@@ -23,7 +30,3 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
-
-# Local payload staging
-/payload/**
-!/payload/README.md

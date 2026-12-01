@@ -1,12 +1,12 @@
 name: Security
 
-# Two scanners on the launcher, whose own history and module graph have the same
-# questions to answer as the installer's: gitleaks over every commit, and
-# govulncheck over the transitive modules the launcher builds.
+# One scanner over the launcher, whose own history has the same question to
+# answer as the installer's: does a commit carry a key, a token or a password.
 #
-# The same configuration as Nebula-Installer's security workflow: every action is
-# pinned by commit, no checkout keeps credentials, and both jobs read the
-# repository only.
+# The configuration is the one Nebula-Installer uses: the action is pinned by
+# commit, the checkout keeps no credentials, and the job reads the repository
+# only. The Go vulnerability scanner that used to run beside it is gone with the
+# Go module graph: this repository carries no Go code.
 on:
   push:
     branches: [main]
@@ -46,44 +46,3 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"
-
-  govulncheck:
-    name: govulncheck
-    runs-on: [self-hosted, linux, x64]
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          go-version: "1.26.x"
-
-      - name: Use the Go toolchain selected by setup-go
-        shell: bash
-        run: |
-          set -euo pipefail
-          GO_BIN="$(readlink -f "$(command -v go)")"
-          GO_ROOT="$(dirname "$(dirname "$GO_BIN")")"
-          test -d "$GO_ROOT/src/iter"
-          echo "GOROOT=$GO_ROOT" >> "$GITHUB_ENV"
-          go version
-          go env GOROOT
-
-      # The scanner needs the module graph, and this repository carries no
-      # go.sum: the same resolution its CI does.
-      - name: Resolve modules
-        run: go mod tidy
-
-      # A pinned scanner, not @latest: the newest x/vuln needs Go 1.26, and this
-      # launcher is built with Go 1.22.
-      - name: Install govulncheck
-        run: go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
-
-      # The Wails package at the root needs GTK to load, so the packages that
-      # matter are asked for by name.
-      - name: The launcher and its dependencies
-        run: govulncheck ./internal/...
-
-      - name: The launcher's own entry point
-        run: govulncheck ./cmd/...

@@ -1,3 +1,11 @@
+> **Where the Go file names below live.** This document was written while the
+> launcher was Go and Wails; that implementation is now kept, unchanged, in
+> [Nebula-Launcher-Legacy](https://github.com/artem205455/Nebula-Launcher-Legacy),
+> and every `internal/...`, `cmd/...` and `frontend/...` path here refers to it.
+> The API itself — the routes, the JSON, the limits and the tokens — is unchanged
+> and is what `Nebula.Skins.dll` will call.
+
+
 # Nebula Skins — contract
 
 The agreement between **Nebula Skins** (the service in `Nebula-Installer/skins`,

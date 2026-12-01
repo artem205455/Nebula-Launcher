@@ -3,9 +3,10 @@
 This file is the running record of the migration from Go/Wails to C++20. It is
 updated with every stage, and the next session starts by reading it.
 
-The Go launcher is **still the shipping implementation**. Nothing in `main.go`,
-`app.go` or `internal/` has been removed, and `cpp/` builds on its own so the
-two can be compared until the migration is finished.
+The Go and Wails implementation is **no longer in this repository**: it is kept,
+unchanged, in `artem205455/Nebula-Launcher-Legacy`, with its own Go CI, its own
+frontend, its own docs and its own history. This repository holds only the C++20
+project.
 
 ## State at this commit
 
@@ -21,9 +22,9 @@ two can be compared until the migration is finished.
 | `Nebula.Auth.dll` | not started |
 | `Nebula.Core.dll` | not started |
 | `Nebula.Skins.dll` | not started |
-| `Nebula.UI.dll` | not started (Qt 6 Widgets; the design is in `frontend/dist`) |
+| `Nebula.UI.dll` | not started (Qt 6 Widgets; the design is in `cpp/design`) |
 | `NebulaUpdater.exe` | not started (`Nebula-Installer`) |
-| Go/Wails removal | not started, on purpose |
+| Go/Wails removal | **done**: the Go implementation is kept in `Nebula-Launcher-Legacy` |
 
 `cpp/Resources/manifest.src.json` lists only modules that exist, because a
 manifest that names a DLL nobody built is a launcher that refuses to start.
@@ -108,7 +109,7 @@ five ABI symbols and no C++ symbol, and that no DLL is a stub.
    `nebula.json` for the mod.
 4. `Nebula.UI.dll` — Qt 6 Widgets, the seven pages, the existing palette.
 5. `NebulaUpdater.exe` in `Nebula-Installer`, repair and uninstall.
-6. Only then remove Go/Wails.
+6. Nothing else moves to `Nebula-Launcher-Legacy`, and nothing is removed from it.
 
 ### What `Nebula.Minecraft.dll` does not do yet
 
@@ -182,7 +183,7 @@ Not built yet, in this order:
 3. `Nebula.Skins.dll` — link start/poll, `/v1/me`, history, upload/delete,
    `nebula.json` for the mod.
 4. `Nebula.UI.dll` — Qt 6 Widgets, QSS, the seven pages of
-   `frontend/dist/index.html` and its palette; every control calls Core.
+   `cpp/design/index.html` and its palette; every control calls Core.
 5. `NebulaUpdater.exe` in `Nebula-Installer` — version/manifest check,
    download with progress, SHA-256 + signature before replacing, backup and
    rollback, repair, uninstall confirmation.
@@ -207,7 +208,7 @@ Notes for the next session:
   `NEBULA_E_UNSUPPORTED` with a sentence.
 * Qt for Windows on the Debian runner is unresolved. The Linux build can use
   `qt6-base-dev`; linking a Windows Qt needs a Windows Qt tree (aqtinstall).
-  Do not delete the Go launcher until that is decided and the C++ build passes
-  the manual Windows checks.
+  The Go launcher is archived in `Nebula-Launcher-Legacy`, so nothing depends on
+  keeping it here while this is decided.
 * Nebula Account stays `not_configured` until the panel endpoints exist. Do not
   invent them; the documents in `docs/` are the only source of truth.

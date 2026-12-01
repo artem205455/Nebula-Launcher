@@ -1,3 +1,10 @@
+> **Where the Go file names below live.** This document was written for the Go
+> and Wails implementation, which is now kept, unchanged, in
+> [Nebula-Launcher-Legacy](https://github.com/artem205455/Nebula-Launcher-Legacy).
+> Every `internal/...` path here refers to that repository. The supported and
+> tested Windows versions it states are the ones this C++ launcher targets too.
+
+
 # Platform support
 
 ## Supported
