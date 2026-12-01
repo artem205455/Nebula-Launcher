@@ -30,10 +30,12 @@
 #include <vector>
 
 #ifdef _WIN32
-#  include <windows.h>
-#  include <winhttp.h>
+// winsock2.h must be included before windows.h: mingw says so with a
+// #warning, and this build treats a warning as an error.
 #  include <winsock2.h>
 #  include <ws2tcpip.h>
+#  include <windows.h>
+#  include <winhttp.h>
 #endif
 
 namespace {

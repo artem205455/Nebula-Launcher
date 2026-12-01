@@ -28,8 +28,10 @@
 #include <vector>
 
 #ifdef _WIN32
-#  include <dpapi.h>
+// windows.h first: dpapi.h uses macros that header defines
+// (WINAPI_FAMILY_PARTITION), and included before it, dpapi.h does not parse.
 #  include <windows.h>
+#  include <dpapi.h>
 #endif
 
 namespace {
@@ -260,7 +262,7 @@ class Security final : public nebula::Module {
     return NEBULA_OK;
   }
 
-  static int32_t vault_save(const JsonValue& args, std::string& out, std::string& error) {
+  int32_t vault_save(const JsonValue& args, std::string& out, std::string& error) const {
     const std::string name = args.string_or("name");
     const std::string data = args.string_or("data");
     if (name.empty() || name.find("..") != std::string::npos ||
@@ -310,7 +312,7 @@ class Security final : public nebula::Module {
 #endif
   }
 
-  static int32_t vault_load(const JsonValue& args, std::string& out, std::string& error) {
+  int32_t vault_load(const JsonValue& args, std::string& out, std::string& error) const {
     const std::string name = args.string_or("name");
     if (name.empty()) {
       error = "the vault entry needs a name";
@@ -337,7 +339,7 @@ class Security final : public nebula::Module {
 #endif
   }
 
-  static int32_t vault_remove(const JsonValue& args, std::string& out, std::string& error) {
+  int32_t vault_remove(const JsonValue& args, std::string& out, std::string& error) const {
     const std::string name = args.string_or("name");
     if (name.empty()) {
       error = "the vault entry needs a name";
