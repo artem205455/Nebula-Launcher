@@ -1724,6 +1724,31 @@ class Minecraft final : public nebula::Module {
       error = "the client package cannot be downloaded: " + error;
       return NEBULA_E_NETWORK;
     }
+    const std::string relative = "mods/NebulaClient-" + name + ".jar";
+    // The package is checked as a list before it is unpacked: exactly the two
+    // entries of the contract, each one inside the game folder, within limits.
+    // This is the only point at which the check still prevents the write —
+    // after `zip.extract` the world it named is already on the player's disk.
+    std::string entries_answer;
+    if (bridge("Nebula.Network", "zip.entries",
+               "{\"archive\":" + nebula::json_quote(archive) + "}", entries_answer,
+               error) != NEBULA_OK) {
+      return NEBULA_E_INTEGRITY;
+    }
+    const auto listing = nebula::parse_json(entries_answer, nullptr);
+    const JsonValue* entries = listing && listing->is_object() ? listing->get("entries") : nullptr;
+    if (entries == nullptr || !entries->is_array()) {
+      error = "the client package cannot be listed";
+      return NEBULA_E_INTEGRITY;
+    }
+    const std::string check_request =
+        "{\"entries\":" + nebula::json_write(*entries) + ",\"allow\":[" +
+        nebula::json_quote(relative) + ",\"nebula-files.json\"],\"maxFiles\":2,\"maxBytes\":" +
+        std::to_string(64 * 1024 * 1024) + "}";
+    std::string check_answer;
+    if (bridge("Nebula.Network", "zip.check", check_request, check_answer, error) != NEBULA_OK) {
+      return NEBULA_E_INTEGRITY;
+    }
     std::string extract_error;
     if (bridge("Nebula.Network", "zip.extract",
                "{\"archive\":" + nebula::json_quote(archive) +
@@ -1732,7 +1757,6 @@ class Minecraft final : public nebula::Module {
       error = "the client package cannot be unpacked: " + extract_error;
       return NEBULA_E_IO;
     }
-    const std::string relative = "mods/NebulaClient-" + name + ".jar";
     const std::string jar = nebula::path_join(nebula::path_join(game_dir, "mods"),
                                               "NebulaClient-" + name + ".jar");
     uint64_t bytes = 0;
