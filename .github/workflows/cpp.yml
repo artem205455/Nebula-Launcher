@@ -170,6 +170,35 @@ jobs:
           echo "CROSS_OBJDUMP=$objdump_bin" >> "$GITHUB_ENV"
           "$cxx" --version | head -1
 
+      # Qt 6 for Windows, without root: `aqtinstall` writes the official tree
+      # into the job's folder. Only `qtbase` is taken — Core, Gui, Widgets and
+      # Network, which is what the window uses — and the tree is cached by the
+      # runner between runs, so this downloads once.
+      - name: Ensure Qt 6 for Windows
+        shell: bash
+        run: |
+          set -euo pipefail
+          qt="$RUNNER_TEMP/qt"
+          root="$qt/6.7.3/win64_mingw"
+          if [ ! -f "$root/lib/libQt6Widgets.a" ]; then
+            if ! python3 -m aqt version >/dev/null 2>&1; then
+              python3 -m pip install --user --quiet aqtinstall 2>/dev/null ||
+                python3 -m pip install --user --break-system-packages --quiet aqtinstall
+            fi
+            python3 -m aqt install-qt windows desktop 6.7.3 win64_mingw \
+              --archives qtbase --outputdir "$qt" || {
+                echo "::error::Qt 6 for Windows could not be installed"; exit 1; }
+          fi
+          test -f "$root/lib/libQt6Widgets.a" || {
+            echo "::error::the Qt 6 tree carries no libQt6Widgets.a"; exit 1; }
+          test -f "$root/include/QtWidgets/QApplication" || {
+            echo "::error::the Qt 6 tree carries no QtWidgets headers"; exit 1; }
+          test -f "$root/bin/Qt6Widgets.dll" || {
+            echo "::error::the Qt 6 tree carries no Qt6Widgets.dll"; exit 1; }
+          echo "CROSS_QT=$root" >> "$GITHUB_ENV"
+          cat "$root/mkspecs/qconfig.pri" 2>/dev/null | head -5 || true
+          ls "$root/lib" | head -5
+
       # The manifest tool is a build tool: it runs on the runner, not on the
       # player's machine, so the Windows build needs a native copy of it.
       - name: Build the manifest tool natively
@@ -188,7 +217,9 @@ jobs:
             -DCMAKE_C_COMPILER="${CROSS_CC:-x86_64-w64-mingw32-gcc}" \
             -DCMAKE_CXX_COMPILER="${CROSS_CXX:-x86_64-w64-mingw32-g++}" \
             -DNEBULA_BUILD_TESTS=OFF \
-            -DNEBULA_WARNINGS_AS_ERRORS=ON
+            -DNEBULA_WARNINGS_AS_ERRORS=ON \
+            -DNEBULA_WITH_QT=ON \
+            -DNEBULA_QT_ROOT="$CROSS_QT"
 
       - name: Build for Windows x64
         shell: bash
@@ -263,19 +294,65 @@ jobs:
             test "$extra" -eq 0 || { echo "::error::$name exports symbols beyond the C ABI"; exit 1; }
           done
 
+      # The launcher is one executable, its modules and the Qt it was built
+      # against: what is shipped next to Nebula.exe is the tree the window
+      # links, and the C++ runtime the whole build was compiled with. The
+      # runtime DLLs come from the cross toolchain — never from the Qt package
+      # — because the modules were compiled by that compiler.
+      - name: Bring the Qt runtime and the C++ runtime next to the launcher
+        shell: bash
+        run: |
+          set -euo pipefail
+          for dll in Qt6Core.dll Qt6Gui.dll Qt6Widgets.dll Qt6Network.dll; do
+            test -f "$CROSS_QT/bin/$dll" || { echo "::error::$dll is missing from the Qt tree"; exit 1; }
+            cp -v "$CROSS_QT/bin/$dll" build/windows/
+          done
+          mkdir -p build/windows/platforms
+          test -f "$CROSS_QT/plugins/platforms/qwindows.dll" || {
+            echo "::error::the Qt tree carries no qwindows platform plugin"; exit 1; }
+          cp -v "$CROSS_QT/plugins/platforms/qwindows.dll" build/windows/platforms/
+          runtime=$(dirname "$("${CROSS_CXX}" -print-libgcc-file-name)")
+          for dll in libstdc++-6.dll libgcc_s_seh-1.dll libwinpthread-1.dll; do
+            test -f "$runtime/$dll" || { echo "::error::$dll is missing from the cross toolchain"; exit 1; }
+            cp -v "$runtime/$dll" build/windows/
+          done
+
+      # A module that links Qt must say so: the window is a real DLL against
+      # the real Qt, and the updater is a real executable.
+      - name: Check the window and the updater
+        shell: bash
+        run: |
+          set -euo pipefail
+          ui="build/windows/Nebula.UI.dll"
+          test -f "$ui" || { echo "::error::$ui was not produced"; exit 1; }
+          imports=$("${CROSS_OBJDUMP:-x86_64-w64-mingw32-objdump}" -p "$ui")
+          for dll in Qt6Widgets.dll Qt6Gui.dll Qt6Core.dll Qt6Network.dll; do
+            grep -q "DLL Name: $dll" <<<"$imports" || {
+              echo "::error::Nebula.UI.dll does not link $dll"; exit 1; }
+          done
+          updater="build/windows/NebulaUpdater.exe"
+          test -f "$updater" || { echo "::error::$updater was not produced"; exit 1; }
+          bytes=$(wc -c < "$updater")
+          echo "NebulaUpdater.exe is $bytes bytes"
+          test "$bytes" -gt 20000 || { echo "::error::NebulaUpdater.exe is too small"; exit 1; }
+          test -f build/windows/platforms/qwindows.dll || {
+            echo "::error::the platform plugin is not next to the launcher"; exit 1; }
+
       - name: Checksums
         shell: bash
         run: |
           set -euo pipefail
           cd build/windows
-          sha256sum Nebula.exe manifest.json *.dll | tee SHA256SUMS
+          sha256sum Nebula.exe NebulaUpdater.exe manifest.json *.dll platforms/*.dll | tee SHA256SUMS
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: nebula-cpp-windows
           path: |
             build/windows/Nebula.exe
+            build/windows/NebulaUpdater.exe
             build/windows/*.dll
+            build/windows/platforms/*.dll
             build/windows/manifest.json
             build/windows/SHA256SUMS
           if-no-files-found: error

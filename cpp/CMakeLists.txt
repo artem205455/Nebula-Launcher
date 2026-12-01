@@ -245,8 +245,65 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
-# Tools and tests
+# Nebula.UI.dll — the window, on Qt 6 Widgets
 # ---------------------------------------------------------------------------
+# The Windows build links the Qt 6 tree `aqtinstall` writes, by naming its
+# headers and its import libraries rather than by asking Qt's CMake package for
+# them: that package wants a host Qt whenever the target is not the host, while
+# the tree itself is complete. Nothing about the build is relaxed — the
+# compiler options are the ones every other module gets — and a build that was
+# told to use Qt but was handed no tree stops here instead of producing a
+# module that opens nothing.
+option(NEBULA_WITH_QT "Build Nebula.UI against Qt 6 for Windows" OFF)
+if(NEBULA_WITH_QT)
+  set(NEBULA_QT_ROOT "$ENV{CROSS_QT}" CACHE PATH "Qt 6 tree for the target")
+  if(NOT EXISTS "${NEBULA_QT_ROOT}/include/QtWidgets/QApplication")
+    message(FATAL_ERROR
+      "NEBULA_WITH_QT is on and NEBULA_QT_ROOT (or CROSS_QT) does not name a Qt 6 tree")
+  endif()
+  add_library(Nebula.UI SHARED Nebula/Modules/UI/ui.cpp)
+  target_link_libraries(Nebula.UI PRIVATE nebula_shared
+    "${NEBULA_QT_ROOT}/lib/libQt6Widgets.a"
+    "${NEBULA_QT_ROOT}/lib/libQt6Gui.a"
+    "${NEBULA_QT_ROOT}/lib/libQt6Network.a"
+    "${NEBULA_QT_ROOT}/lib/libQt6Core.a")
+  target_include_directories(Nebula.UI PRIVATE
+    "${NEBULA_QT_ROOT}/include"
+    "${NEBULA_QT_ROOT}/include/QtCore"
+    "${NEBULA_QT_ROOT}/include/QtGui"
+    "${NEBULA_QT_ROOT}/include/QtWidgets"
+    "${NEBULA_QT_ROOT}/include/QtNetwork"
+    "${NEBULA_QT_ROOT}/mkspecs/win32-g++")
+  target_compile_definitions(Nebula.UI PRIVATE
+    UNICODE _UNICODE QT_CORE_LIB QT_GUI_LIB QT_WIDGETS_LIB QT_NETWORK_LIB)
+else()
+  # A build with no Qt still carries the module, and it refuses to open a
+  # window rather than pretending to: the manifest names one file on every build.
+  add_library(Nebula.UI SHARED Nebula/Modules/UI/ui_stub.cpp)
+  target_link_libraries(Nebula.UI PRIVATE nebula_shared)
+endif()
+set_target_properties(Nebula.UI PROPERTIES
+  PREFIX ""
+  OUTPUT_NAME "Nebula.UI"
+  CXX_VISIBILITY_PRESET hidden
+  VISIBILITY_INLINES_HIDDEN ON
+)
+if(WIN32)
+  set_target_properties(Nebula.UI PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+else()
+  add_custom_command(TARGET Nebula.UI POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:Nebula.UI>
+            ${CMAKE_BINARY_DIR}/Nebula.UI.dll
+    COMMENT "Naming the module as the manifest does"
+  )
+endif()
+
+# ---------------------------------------------------------------------------
+# NebulaUpdater.exe — the replacement a running launcher cannot do to itself
+# ---------------------------------------------------------------------------
+add_executable(NebulaUpdater Nebula/Updater/main.cpp)
+target_link_libraries(NebulaUpdater PRIVATE nebula_shared)
+set_target_properties(NebulaUpdater PROPERTIES OUTPUT_NAME "NebulaUpdater")
 add_executable(nebula-manifest tools/nebula-manifest/main.cpp)
 target_link_libraries(nebula-manifest PRIVATE nebula_shared)
 set_target_properties(nebula-manifest PROPERTIES OUTPUT_NAME "nebula-manifest")
@@ -256,6 +313,10 @@ if(NEBULA_BUILD_TESTS)
   add_executable(nebula-tests Nebula/Tests/tests.cpp)
   target_link_libraries(nebula-tests PRIVATE nebula_shared)
   add_test(NAME nebula-tests COMMAND $<TARGET_FILE:nebula-tests>)
+
+  # The updater's own vectors: its ZIP reader, its path rules and its record,
+  # on the machine that builds it and without touching an installation.
+  add_test(NAME nebula-updater COMMAND $<TARGET_FILE:NebulaUpdater> --selftest)
 
   # The manifest is written by the same tool a release uses, from the modules
   # that were just built, and the bootstrap then has to accept it: a fixture
@@ -273,6 +334,7 @@ if(NEBULA_BUILD_TESTS)
 endif()
 
 install(TARGETS Nebula RUNTIME DESTINATION .)
-install(TARGETS Nebula.Security Nebula.Network LIBRARY DESTINATION . RUNTIME DESTINATION .)
+install(TARGETS Nebula.Security Nebula.Network Nebula.UI LIBRARY DESTINATION . RUNTIME DESTINATION .)
+install(TARGETS NebulaUpdater RUNTIME DESTINATION .)
 install(TARGETS nebula-manifest RUNTIME DESTINATION tools)
 install(FILES Resources/manifest.src.json DESTINATION .)

@@ -64,6 +64,14 @@
         { "name": "Nebula.Auth", "minVersion": "1.0.0" },
         { "name": "Nebula.Skins", "minVersion": "1.0.0" }
       ]
+    },
+    {
+      "name": "Nebula.UI",
+      "file": "Nebula.UI.dll",
+      "version": "1.0.0",
+      "required": true,
+      "iface": "Nebula.UI",
+      "dependencies": [{ "name": "Nebula.Core", "minVersion": "1.0.0" }]
     }
   ]
 }
