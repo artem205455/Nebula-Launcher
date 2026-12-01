@@ -2473,8 +2473,25 @@ class Core final : public nebula::Module {
     return merged;
   }
 
+  // A session whose Minecraft token has expired is renewed before the command
+  // line is built: a game started with a dead token is a game that cannot join
+  // a server. The timestamps are ISO 8601 in UTC, so comparing them as text is
+  // comparing them as time.
+  bool needs_renewal() const {
+    std::string expires;
+    std::string refresh;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      expires = nebula::trim(account_.string_or("expiresAt"));
+      refresh = nebula::trim(account_.string_or("refresh"));
+    }
+    if (expires.empty() || refresh.empty()) return false;
+    return expires <= iso_now();
+  }
+
   int32_t run_start(const JsonValue& args, std::string& out, std::string& error) {
     if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    if (needs_renewal()) run_refresh();
     // The arguments are built before the slot is taken: the account and the
     // settings are read under their own lock, and the run slot is a short one.
     const JsonValue launch = launch_arguments(args);

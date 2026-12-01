@@ -47,6 +47,8 @@
 
 namespace {
 
+using nebula::JsonValue;
+
 // The one function the shared layer's vendored puff provides. It is declared
 // here rather than included, because this executable is built on its own and
 // links no module.
