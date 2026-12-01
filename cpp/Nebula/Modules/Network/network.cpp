@@ -13,6 +13,8 @@
 //   selftest                      a stored ZIP written and read back, CRC checked
 //   zip.extract {archive,dest}    safe extraction, limits, per-entry CRC
 //   http.fetch  {url,maxBytes}    a small document (a manifest, an API answer)
+//   http.request{method,url,headers,body,maxBytes}  one request with a body,
+//                                 which is what an OAuth token endpoint needs
 //   download    {url,dest,sha256,size,resume}  resumed, digest-checked
 //   ping        {address,timeoutMs}            Minecraft Server List Ping
 #include "abi.hpp"
@@ -324,8 +326,13 @@ struct HttpResult {
   uint64_t total = 0;
 };
 
-bool http_get(const std::string& url, const std::vector<std::wstring>& headers, uint64_t max_bytes,
-              uint64_t skip, std::ofstream* sink, HttpResult& result, std::string& error) {
+// One HTTP request, GET or POST. The OAuth token endpoints are POSTs with a
+// form body, and a second function would duplicate the WinHTTP sequence that
+// is already here; `body` is empty for a GET.
+bool http_request(const std::string& method, const std::string& url,
+                  const std::vector<std::wstring>& headers, const std::string& body,
+                  uint64_t max_bytes, uint64_t skip, std::ofstream* sink, HttpResult& result,
+                  std::string& error) {
   Url parts;
   if (!split_url(url, parts)) {
     error = "the address cannot be parsed";
@@ -344,7 +351,8 @@ bool http_get(const std::string& url, const std::vector<std::wstring>& headers, 
     return false;
   }
   const DWORD flags = parts.secure ? WINHTTP_FLAG_SECURE : 0;
-  HINTERNET request = WinHttpOpenRequest(connection, L"GET", parts.path.c_str(), nullptr,
+  const std::wstring verb = widen(method.empty() ? "GET" : method);
+  HINTERNET request = WinHttpOpenRequest(connection, verb.c_str(), parts.path.c_str(), nullptr,
                                          WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
   if (request == nullptr) {
     error = "the request cannot be built";
@@ -354,9 +362,14 @@ bool http_get(const std::string& url, const std::vector<std::wstring>& headers, 
   }
   std::wstring all;
   for (const std::wstring& header : headers) all += header + L"\r\n";
+  // A body is the request's optional data, and its length is the total length
+  // too: without that WinHTTP sends a chunked request, which the token
+  // endpoints reject.
   const bool sent = WinHttpSendRequest(
       request, all.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : all.c_str(),
-      all.empty() ? 0 : static_cast<DWORD>(all.size()), WINHTTP_NO_REQUEST_DATA, 0, 0, 0);
+      all.empty() ? 0 : static_cast<DWORD>(all.size()),
+      body.empty() ? WINHTTP_NO_REQUEST_DATA : const_cast<char*>(body.data()),
+      static_cast<DWORD>(body.size()), static_cast<DWORD>(body.size()), 0);
   const bool received = sent && WinHttpReceiveResponse(request, nullptr);
   if (!received) {
     error = "the request failed (error " + std::to_string(GetLastError()) + ")";
@@ -563,6 +576,7 @@ class Network final : public nebula::Module {
     }
     if (command == "zip.extract") return zip_extract(*document, out, error);
     if (command == "http.fetch") return http_fetch(*document, out, error);
+    if (command == "http.request") return http_request_command(*document, out, error);
     if (command == "download") return download(*document, out, error);
     if (command == "ping") return ping(*document, out, error);
     error = "unknown command " + command;
@@ -636,7 +650,8 @@ class Network final : public nebula::Module {
 #ifdef _WIN32
     const int64_t max_bytes = args.integer_or("maxBytes", 1 << 20);
     HttpResult result;
-    if (!http_get(url, {}, static_cast<uint64_t>(max_bytes), 0, nullptr, result, error)) {
+    if (!http_request("GET", url, {}, "", static_cast<uint64_t>(max_bytes), 0, nullptr, result,
+                      error)) {
       return NEBULA_E_NETWORK;
     }
     if (result.status != 200) {
@@ -644,6 +659,64 @@ class Network final : public nebula::Module {
       return NEBULA_E_NETWORK;
     }
     out = "{\"status\":200,\"body\":" + nebula::json_quote(result.body) + "}";
+    return NEBULA_OK;
+#else
+    error = "HTTPS uses WinHTTP; this build is not Windows";
+    return NEBULA_E_UNSUPPORTED;
+#endif
+  }
+
+  // One request with a method, headers and a body: the Microsoft token
+  // endpoints take a form body and answer JSON, and a GET cannot carry either.
+  // The same limits apply as for every other answer, and a non-2xx status is a
+  // refusal with the host's own body in it, which is what an OAuth error is.
+  static int32_t http_request_command(const JsonValue& args, std::string& out,
+                                      std::string& error) {
+    constexpr size_t kMaxBodyBytes = 1u << 20;
+    const std::string url = args.string_or("url");
+    if (url.empty()) {
+      error = "http.request needs a URL";
+      return NEBULA_E_ARGUMENT;
+    }
+    const std::string method = nebula::lower(args.string_or("method", "GET"));
+    if (method != "get" && method != "post" && method != "put" && method != "delete" &&
+        method != "patch") {
+      error = "http.request supports GET, POST, PUT, DELETE and PATCH, not " + method;
+      return NEBULA_E_ARGUMENT;
+    }
+    const std::string body = args.string_or("body");
+    if (body.size() > kMaxBodyBytes) {
+      error = "the request body is larger than " + std::to_string(kMaxBodyBytes) + " bytes";
+      return NEBULA_E_ARGUMENT;
+    }
+#ifdef _WIN32
+    std::vector<std::wstring> headers;
+    const JsonValue* given = args.get("headers");
+    if (given != nullptr) {
+      if (!given->is_object()) {
+        error = "`headers` is an object of strings";
+        return NEBULA_E_ARGUMENT;
+      }
+      for (const auto& field : given->object) {
+        if (!field.second.is_string()) {
+          error = "the header " + field.first + " is not a string";
+          return NEBULA_E_ARGUMENT;
+        }
+        headers.push_back(widen(field.first + ": " + field.second.text));
+      }
+    }
+    const int64_t max_bytes = args.integer_or("maxBytes", 1 << 20);
+    HttpResult result;
+    if (!http_request(method, url, headers, body, static_cast<uint64_t>(max_bytes), 0, nullptr,
+                      result, error)) {
+      return NEBULA_E_NETWORK;
+    }
+    if (result.status < 200 || result.status >= 300) {
+      error = "the host answered " + std::to_string(result.status) + ": " + result.body;
+      return NEBULA_E_NETWORK;
+    }
+    out = "{\"status\":" + std::to_string(result.status) +
+          ",\"body\":" + nebula::json_quote(result.body) + "}";
     return NEBULA_OK;
 #else
     error = "HTTPS uses WinHTTP; this build is not Windows";
@@ -677,8 +750,8 @@ class Network final : public nebula::Module {
       return NEBULA_E_IO;
     }
     HttpResult result;
-    if (!http_get(url, headers, static_cast<uint64_t>(size > 0 ? size : (2ll << 30)), already, &sink,
-                  result, error)) {
+    if (!http_request("GET", url, headers, "", static_cast<uint64_t>(size > 0 ? size : (2ll << 30)),
+                      already, &sink, result, error)) {
       return NEBULA_E_NETWORK;
     }
     sink.flush();
