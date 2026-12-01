@@ -45,7 +45,13 @@ explainable, so keep it with any report.
 
 | Step | Expected |
 | --- | --- |
-| Double-click `Nebula.exe` | The window opens in a second: graphite surface, blue accents, the sidebar with Home, Versions, Servers, Skins, Settings |
+| Double-click `Nebula.exe` | The window opens in a second: graphite surface, blue accents, a narrow rail on the left with five drawn icons (Home, Versions, Servers, Skins, Settings) and the account at its foot |
+| Look at the rail | The page that is open has the cyan bar on the left of its icon and a rounded highlight; hovering another icon lights it |
+| Click each icon | The page changes with a short fade; the icon that is now current is the only one with the bar |
+| Drag the window narrower than about 1060 px | The rail becomes 84 px and its labels and the account card disappear, leaving the icons; the page keeps its padding and nothing is clipped |
+| Drag it wider than about 1340 px | The four Home tiles are in one row; between about 1050 and 1340 px they are two by two, and below that one under another |
+| Drag it to the smallest size it allows (940 × 600) | No horizontal scrollbar, no half a card, no text cut in the middle of a word |
+| Turn **Smooth transitions** off in Settings, change page | The page appears at once, without the fade |
 | Look at the log | `%LOCALAPPDATA%\Nebula\logs\launcher.log` names the install folder, the manifest version and every module it loaded |
 | Start it a second time | "Nebula is already running." and nothing else happens |
 | Rename `Nebula.Core.dll`, start again | A dialog names the missing module and offers `Nebula-Setup.exe`; the launcher does **not** open half a window |
@@ -67,9 +73,14 @@ explainable, so keep it with any report.
 
 | Step | Expected |
 | --- | --- |
-| Home with no Java 8 installed → **Play** | The bar moves through Java (the runtime is downloaded from Adoptium, its SHA-256 checked), then the client, then the profile, then the game starts |
-| Watch the bar | Stage names and a per-cent that never moves backwards; **Cancel** stops it between two files |
+| A machine with no Java at all: Home | The Java 8 tile says "Java 8 is not installed" with the sentence Core gave, and both **Install Java 8** and **Choose…** are offered |
+| Home → **Install Java 8** | The bar names the java step while Adoptium's Windows x64 JRE is downloaded, its SHA-256 is checked and the archive is unpacked into `<install>\runtime\jre-8`; the tile then names the runtime and its path |
+| Look at `launcher.json` after that | `javaPath` names the `java.exe` of that runtime, and starting the launcher again finds Java without a download |
+| Home → Java 8 → **Choose…**, pick a Java 8 `java.exe` | The path is checked by starting it, saved, and the tile shows its version; picking a Java 17 says "Minecraft 1.8.9 needs Java 8, this is Java 17 (…)" and saves nothing |
+| Settings → Java 8 → **Find again** | The state is recomputed without a download |
+| Watch the bar during a run | Stage names and a per-cent that never moves backwards; **Cancel** stops it between two files |
 | After the first run, press **Play** again | Nothing is downloaded twice: the files are checked, not fetched |
+| Home with no Java installed → **Play** | The run installs Java 8 first (stage `java`), then the client and the profile, and the game starts; the same button and the same bar are used, and **Cancel** stops it |
 | Look at the game folder | `versions/1.8.9/1.8.9.json`, `versions/1.8.9/1.8.9.jar`, `versions/1.8.9-forge/1.8.9-forge.json`, `libraries/`, `assets/`, `versions/1.8.9-forge/natives/` |
 | Corrupt one library file (append a byte) and press **Play** | The file is replaced, and the launch still works |
 | Corrupt `versions/1.8.9/1.8.9.json` and press **Play** | The metadata is fetched again from Mojang and the launch continues |
@@ -87,7 +98,7 @@ explainable, so keep it with any report.
 | Set the memory to 4 GB and launch | The game receives `-Xmx4096M` (the log shows the command line with the token redacted) |
 | Add `-XX:+UseG1GC` to the JVM arguments and launch | The switch is passed after the launcher's own |
 | Type `-cp something.jar` in the JVM arguments | The launcher refuses it and says the class path is its own |
-| Press **Play**, then **Stop** while the bar is moving | The preparation stops, the state says it was cancelled, Play is available again |
+| Press **Play**, then **Cancel** while the bar is moving | The preparation stops between two files, the state says it was cancelled, Play is available again; while the game itself runs there is no Cancel, because the game is the player's own process |
 
 ## 5. OptiFine
 

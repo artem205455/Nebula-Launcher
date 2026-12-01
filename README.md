@@ -24,7 +24,7 @@ rewrite. The two are independent: no file is shared and neither builds the other
 | `Nebula.Skins.dll` | the Nebula Skins API (`docs/CONTRACT-SKINS.md`): link start and poll, `/v1/me`, skins, capes, refresh, logout, and the `nebula.json` the mod reads. |
 | `Nebula.Minecraft.dll` | Java 8 discovery and install, Maven coordinate paths, argument templates, the whole Minecraft 1.8.9 + Forge installation (Mojang's metadata, the client jar, every library from two repositories, the natives, the assets, the Forge installer's own profile), OptiFine install and remove, the client package with its own checksum manifest, the launch command line. |
 | `Nebula.Core.dll` | the coordinator: one state document for the window, the settings, the Microsoft account with its session in the vault, Nebula Skins, the favourites, the five-step run with its progress and cancellation, the launch history, and the handover to the updater. |
-| `Nebula.UI.dll` | the window, on **Qt 6 Widgets**: Home, Versions, Servers, Skins and Settings, the graphite palette and blue/cyan accents of `cpp/design`, and every control calling a `Nebula.Core` command. |
+| `Nebula.UI.dll` | the window, on **Qt 6 Widgets**: a painted rail, Home, Versions, Servers, Skins and Settings, the graphite palette and blue/cyan accents of `cpp/design`, grids that reflow with the window, and every control calling a `Nebula.Core` command — Java 8 has its own install button in the window |
 | `NebulaUpdater.exe` | the launcher's own replacement: SHA-256 of the package, staging, a copy of every replaced file, a restore when a write fails, the retired-file sweep, `--repair`, `--rollback`, `--uninstall`, `--selftest`. |
 
 The Go and Wails launcher this project replaces is kept, unchanged, in

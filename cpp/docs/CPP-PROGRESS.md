@@ -210,14 +210,51 @@ staged file into place, removes the files the previous version had and this one
 does not, and writes `<install>\.nebula-update.json`. On the first failed move it
 puts the backup back, and the launcher starts at the version it had.
 
+## The window and Java 8, at `dd35122`
+
+The window is no longer a form with a style sheet over it. The rail paints its
+own navigation — one geometric glyph per page, a cyan bar and a rounded
+highlight on the current one, a focus ring — so it reads at 84 px and at
+244 px, and the window can change width without re-laying it out by hand. Every
+page is one header and the same card system, and the grids reflow from four
+columns to two to one: the old Home grid was built once and never rearranged,
+which is why four cards were squeezed until their text was clipped.
+
+| Page | What it does |
+| --- | --- |
+| Home | the account and the licence; the installation (Forge or Forge + OptiFine); one Play button that says what it will do; the run bar with a Cancel that exists only while a preparation can be cancelled; the client, integrity, Java and game-folder tiles; the last launch; the "the run stopped" banner |
+| Versions | the 1.8.9-forge profile with `prepare`, `client.install`, `refresh` and `remove`; OptiFine install from the player's own file, remove, the official page; what is on disk |
+| Servers | add, remove and one Server List Ping for every favourite, with each server's own players, version and latency |
+| Skins | link start and poll, cancel, disconnect, refresh, a PNG chosen from disk, upload classic or slim, delete, the texture history |
+| Settings | the game folder, Java 8 (install, choose, find again), the client check, memory, the game window, the JVM arguments (refused when they carry a class path), animations, the launcher's own update, the logs, the installation record, start anyway, and the versions |
+
+Java 8 was the one facility that existed and was never used. `Nebula.Minecraft`
+`java.install` downloads Adoptium's Windows x64 JRE, checks the SHA-256 Adoptium
+publishes and starts it once to prove it is Java 8; nothing ever called it, so
+a machine that never had a runtime stopped at the run's java step with "no Java
+8 runtime is configured", which the window showed on every page. Core now owns
+one install path — used by a new `java.install` command and by the run's java
+step — the runtime lands under the launcher's own folder, and the path it
+answers with is saved as `javaPath`, so a restart and the next launch find it.
+`java.find` searches one level down in a runtime folder, because the Adoptium
+archive unpacks into a folder of its own.
+
+The four jobs of the run for `dd35122`
+([run 46658671118](https://github.com/artem205455/Nebula-Launcher/actions/runs/46658671118)):
+`test` 1 m 9 s, `build` 2 m 26 s, `actionlint` 11 s, `gitleaks` 17 s. The
+artefact `nebula-cpp-windows` of that run is 22 766 143 bytes in 22 files, and
+`SHA256SUMS` names exactly those.
+
 ## What is left
 
 1. **The manual checks on Windows 11** in
    [MANUAL-TESTING-WINDOWS.md](MANUAL-TESTING-WINDOWS.md). Everything there
    needs a Microsoft account, a real network and a screen: no automated test of a
-   real sign-in, of a real launch or of the window exists, and none is claimed.
-   The artefact `nebula-cpp-windows` of the run for `f42e59a` is what those
-   checks start from.
+   real sign-in, of a real launch, of the window or of a Java 8 download exists,
+   and none is claimed. That now includes the layout at every window size, the
+   rail, the fade, the Java 8 tile's Install and Choose buttons, and a Play on a
+   machine with no Java at all. The artefact `nebula-cpp-windows` of the run for
+   `dd35122` is what those checks start from.
 
 ## What cost the most, and what to remember
 
