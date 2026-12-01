@@ -190,13 +190,21 @@ jobs:
           qt="$HOME/nebula-qt"
 
           # The tree root is the folder that carries Qt6Widgets' own CMake
-          # package: `6.7.3/mingw_64` with the name aqt uses today.
+          # package (`6.7.3/mingw_64` with the name aqt uses today), and a
+          # tree that ships the headers without the CMake files is found by
+          # its own `QtWidgets/QApplication`.
           find_qt_root() {
-            local config
+            local config header
             config=$(find "$qt" -maxdepth 6 -type f \
               -path '*/lib/cmake/Qt6Widgets/Qt6WidgetsConfig.cmake' 2>/dev/null | head -1)
-            [ -n "$config" ] || return 1
-            printf '%s\n' "${config%/lib/cmake/Qt6Widgets/Qt6WidgetsConfig.cmake}"
+            if [ -n "$config" ]; then
+              printf '%s\n' "${config%/lib/cmake/Qt6Widgets/Qt6WidgetsConfig.cmake}"
+              return 0
+            fi
+            header=$(find "$qt" -maxdepth 6 -type f \
+              -path '*/include/QtWidgets/QApplication' 2>/dev/null | head -1)
+            [ -n "$header" ] || return 1
+            printf '%s\n' "${header%/include/QtWidgets/QApplication}"
           }
 
           root=""
