@@ -488,10 +488,26 @@ class Core final : public nebula::Module {
     set_field(client, "installed", bool_value(installed));
     set_field(client, "healthy", bool_value(healthy));
     if (check && check->is_object()) set_field(client, "jar", text_value(check->string_or("jar")));
+    // The package's own manifest: how many files were checked, and how many of
+    // them are missing, changed or not part of it. The window shows the
+    // sentence and the counts, and the run refuses with the same words.
+    const JsonValue* files = check != nullptr ? check->get("files") : nullptr;
+    std::string files_detail;
+    if (files != nullptr && files->is_object()) {
+      set_field(client, "files", *files);
+      set_field(client, "filesChecked", integer_value(files->integer_or("checked", 0)));
+      set_field(client, "filesMismatched", integer_value(files->integer_or("mismatched", 0)));
+      set_field(client, "filesMissing", integer_value(files->integer_or("missing", 0)));
+      set_field(client, "filesExtra", integer_value(files->integer_or("extra", 0)));
+      files_detail = files->string_or("detail");
+    }
     set_field(client, "detail",
-              text_value(!installed ? "the client jar is not in the game folder"
-                                    : (healthy ? "client " + version + " is installed"
-                                               : "the client jar does not match its recorded digest")));
+              text_value(!installed
+                             ? "the client jar is not in the game folder"
+                             : (healthy ? "client " + version + " is installed"
+                                        : (files_detail.empty()
+                                               ? "the client jar does not match its recorded digest"
+                                               : files_detail))));
     return client;
   }
 

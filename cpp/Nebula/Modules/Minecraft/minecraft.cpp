@@ -618,7 +618,12 @@ class Minecraft final : public nebula::Module {
                                               "NebulaClient-" + name + ".jar");
     std::error_code filesystem_error;
     if (!std::filesystem::exists(nebula::fs_path(jar), filesystem_error)) {
-      out = "{\"installed\":false,\"healthy\":false,\"jar\":" + nebula::json_quote(jar) + "}";
+      FilesReport absent;
+      absent.status = "unchecked";
+      absent.detail = "the client jar is not installed";
+      out = std::string("{\"installed\":false,\"healthy\":false,\"jarHealthy\":false") +
+            ",\"jar\":" + nebula::json_quote(jar) +
+            ",\"files\":" + report_json(absent) + "}";
       return NEBULA_OK;
     }
     std::string answer;
@@ -637,9 +642,18 @@ class Minecraft final : public nebula::Module {
       error = "Nebula.Security answered without a digest for " + jar;
       return NEBULA_E_INTEGRITY;
     }
-    const bool healthy = nebula::constant_time_equal(expected, hex);
+    // The jar is one file of the package: the package's own manifest decides
+    // about the rest of them, and an installation is healthy only when both
+    // agree with what was published.
+    const bool jar_healthy = nebula::constant_time_equal(expected, hex);
+    FilesReport report;
+    std::string report_error;
+    check_files(game_dir, report, report_error);
+    const bool healthy = jar_healthy && report.status == "ok";
     out = std::string("{\"installed\":true,\"healthy\":") + (healthy ? "true" : "false") +
-          ",\"jar\":" + nebula::json_quote(jar) + ",\"sha256\":" + nebula::json_quote(hex) + "}";
+          ",\"jarHealthy\":" + (jar_healthy ? "true" : "false") +
+          ",\"jar\":" + nebula::json_quote(jar) + ",\"sha256\":" + nebula::json_quote(hex) +
+          ",\"files\":" + report_json(report) + "}";
     return NEBULA_OK;
   }
 
@@ -1704,6 +1718,20 @@ class Minecraft final : public nebula::Module {
       error = "the client package holds no " + relative;
       return NEBULA_E_INTEGRITY;
     }
+    // The package ships its own checksum manifest. It is kept beside the record,
+    // where an integrity pass reads it, and the copy in the game folder's root
+    // is not left behind: the game folder belongs to the player.
+    const std::string shipped = nebula::path_join(game_dir, "nebula-files.json");
+    std::string manifest_text;
+    if (read_text(shipped, manifest_text)) {
+      const auto document = nebula::parse_json(manifest_text, nullptr);
+      if (document && document->is_object()) {
+        std::string manifest_error;
+        write_text(files_manifest_path(game_dir), manifest_text, manifest_error);
+        std::error_code ignored_error;
+        std::filesystem::remove(nebula::fs_path(shipped), ignored_error);
+      }
+    }
     std::string jar_digest;
     if (digest_file(jar, "sha256", jar_digest, error) != NEBULA_OK) return NEBULA_E_INTEGRITY;
     const std::string record = "{\"version\":" + nebula::json_quote(name) +
@@ -2031,6 +2059,187 @@ class Minecraft final : public nebula::Module {
     return NEBULA_OK;
   }
 
+  // -------------------------------------------------------------------------
+  // The client package's own checksum manifest
+  // -------------------------------------------------------------------------
+  // The package ships `nebula-files.json`: every file it installs, with the
+  // size and the SHA-256 of each. It is kept beside the client's record as
+  // `.nebula/client-files.json`, and it is what an integrity pass reads. The
+  // checks here do not go through the host, so the module's own vectors can
+  // exercise them on any machine.
+  struct FilesReport {
+    std::string status = "unchecked";
+    std::string detail;
+    int checked = 0;
+    int mismatched = 0;
+    int missing = 0;
+    int extra = 0;
+    std::vector<std::string> problems;
+  };
+
+  static std::string files_manifest_path(const std::string& game_dir) {
+    return nebula::path_join(nebula::path_join(game_dir, ".nebula"), "client-files.json");
+  }
+
+  static void note_problem(FilesReport& report, const std::string& problem) {
+    for (const std::string& known : report.problems) {
+      if (known == problem) return;
+    }
+    // A manifest that named a thousand files must not become a thousand lines
+    // in the window: the count stays exact and the list is bounded.
+    if (report.problems.size() < 24) report.problems.push_back(problem);
+  }
+
+  static int32_t read_files_manifest(const std::string& game_dir, JsonValue& manifest,
+                                     std::string& error) {
+    std::string text;
+    {
+      std::ifstream input(nebula::fs_path(files_manifest_path(game_dir)), std::ios::binary);
+      if (!input) {
+        error = "the client package's checksum manifest is not installed";
+        return NEBULA_E_NOT_FOUND;
+      }
+      text.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+    }
+    if (text.empty()) {
+      error = "the client package's checksum manifest is empty";
+      return NEBULA_E_INTEGRITY;
+    }
+    const auto document = nebula::parse_json(text, nullptr);
+    if (!document || !document->is_object()) {
+      error = "the client package's checksum manifest is not a JSON object";
+      return NEBULA_E_INTEGRITY;
+    }
+    const JsonValue* files = document->get("files");
+    if (files == nullptr || !files->is_array()) {
+      error = "the client package's checksum manifest names no file";
+      return NEBULA_E_INTEGRITY;
+    }
+    manifest = *document;
+    return NEBULA_OK;
+  }
+
+  // Every file the manifest names, hashed on disk, and every Nebula jar in
+  // `mods/` the manifest does not: a file that is missing, one that changed,
+  // and one that this launcher did not install are three different sentences.
+  static int32_t check_files(const std::string& game_dir, FilesReport& report,
+                             std::string& error) {
+    report = FilesReport{};
+    JsonValue manifest;
+    const int32_t status = read_files_manifest(game_dir, manifest, error);
+    if (status != NEBULA_OK) {
+      // An installation with no manifest is not an installation that passed:
+      // the jar can still be checked, and this is what the window says.
+      report.status = status == NEBULA_E_NOT_FOUND ? "unchecked" : "mismatch";
+      report.detail = error;
+      if (status != NEBULA_E_NOT_FOUND) note_problem(report, error);
+      error.clear();
+      return NEBULA_OK;
+    }
+    std::vector<std::string> named;
+    const JsonValue* files = manifest.get("files");
+    for (const JsonValue& entry : files->array) {
+      if (!entry.is_object()) {
+        report.mismatched += 1;
+        note_problem(report, "the checksum manifest has an entry that is not an object");
+        continue;
+      }
+      const std::string relative = nebula::trim(entry.string_or("path"));
+      const std::string digest = nebula::lower(nebula::trim(entry.string_or("sha256")));
+      const int64_t size = entry.integer_or("size", 0);
+      if (relative.empty() || !nebula::is_hex_digest(digest)) {
+        report.mismatched += 1;
+        note_problem(report, "the checksum manifest has an entry without a path and a SHA-256");
+        continue;
+      }
+      // A manifest may not reach outside the game folder, and one that tries is
+      // a refusal rather than a file that is read.
+      const auto target = nebula::safe_join(game_dir, relative);
+      if (!target) {
+        report.mismatched += 1;
+        note_problem(report, "the checksum manifest names a path outside the game folder: " +
+                                 relative);
+        continue;
+      }
+      named.push_back(*target);
+      std::error_code filesystem_error;
+      if (!std::filesystem::is_regular_file(nebula::fs_path(*target), filesystem_error)) {
+        report.missing += 1;
+        note_problem(report, relative + " is missing");
+        continue;
+      }
+      const auto present = std::filesystem::file_size(nebula::fs_path(*target), filesystem_error);
+      if (filesystem_error || (size > 0 && present != static_cast<uint64_t>(size))) {
+        report.mismatched += 1;
+        note_problem(report, relative + " is not the size the manifest states");
+        continue;
+      }
+      const std::string actual = nebula::file_digest(*target, nebula::DigestKind::Sha256);
+      if (!nebula::constant_time_equal(actual, digest)) {
+        report.mismatched += 1;
+        note_problem(report, relative + " does not match its SHA-256");
+        continue;
+      }
+      report.checked += 1;
+    }
+
+    // The launcher owns the Nebula jars in mods/: one there that the manifest
+    // does not name is a file of an older client, and it is reported rather
+    // than deleted here.
+    const std::string mods = nebula::path_join(game_dir, "mods");
+    std::error_code filesystem_error;
+    if (std::filesystem::is_directory(nebula::fs_path(mods), filesystem_error)) {
+      for (const auto& entry : std::filesystem::directory_iterator(nebula::fs_path(mods),
+                                                                   filesystem_error)) {
+        if (filesystem_error) break;
+        std::error_code entry_error;
+        if (!entry.is_regular_file(entry_error)) continue;
+        const std::string name = nebula::utf8_path(entry.path().filename());
+        if (!nebula::starts_with(name, "NebulaClient")) continue;
+        const std::string path = nebula::utf8_path(entry.path());
+        bool known = false;
+        for (const std::string& candidate : named) {
+          if (nebula::equal_fold(candidate, path)) {
+            known = true;
+            break;
+          }
+        }
+        if (known) continue;
+        report.extra += 1;
+        note_problem(report, "mods/" + name + " is not part of this client package");
+      }
+    }
+
+    const bool clean = report.mismatched == 0 && report.missing == 0 && report.extra == 0;
+    report.status = clean ? "ok" : "mismatch";
+    if (clean) {
+      report.detail = "every file of the client package matches its manifest (" +
+                      std::to_string(report.checked) + " checked)";
+    } else {
+      std::string detail = std::to_string(report.mismatched) + " file(s) do not match";
+      if (report.missing > 0) detail += ", " + std::to_string(report.missing) + " are missing";
+      if (report.extra > 0) detail += ", " + std::to_string(report.extra) + " are not part of it";
+      report.detail = detail;
+    }
+    error.clear();
+    return NEBULA_OK;
+  }
+
+  static std::string report_json(const FilesReport& report) {
+    std::string problems;
+    for (const std::string& problem : report.problems) {
+      if (!problems.empty()) problems += ",";
+      problems += nebula::json_quote(problem);
+    }
+    return "{\"status\":" + nebula::json_quote(report.status) +
+           ",\"detail\":" + nebula::json_quote(report.detail) +
+           ",\"checked\":" + std::to_string(report.checked) +
+           ",\"mismatched\":" + std::to_string(report.mismatched) +
+           ",\"missing\":" + std::to_string(report.missing) +
+           ",\"extra\":" + std::to_string(report.extra) +
+           ",\"problems\":[" + problems + "]}";
+  }
+
   static int32_t selftest(std::string& out, std::string& error) {
     std::string path;
     const bool maven = maven_relative_path("net.minecraftforge:forge:1.8.9-11.15.1.2318",
@@ -2183,6 +2392,64 @@ class Minecraft final : public nebula::Module {
     note(optifine_preview, "optifine-preview");
     note(optifine_other, "optifine-other");
     note(optifine_refusal, "optifine-refusal");
+
+    // The client package's own manifest: a clean installation, a changed file, a
+    // missing file, a Nebula jar the manifest does not name, a manifest that is
+    // not JSON and one that names a path outside the game folder. Every case is
+    // one the window shows a sentence for.
+    const std::string temp_root = nebula::utf8_path(std::filesystem::temp_directory_path());
+    const std::string root = nebula::path_join(temp_root, "nebula-minecraft-files-selftest");
+    std::error_code ignored;
+    std::filesystem::remove_all(nebula::fs_path(root), ignored);
+    std::filesystem::create_directories(nebula::fs_path(nebula::path_join(root, "mods")), ignored);
+    std::filesystem::create_directories(nebula::fs_path(nebula::path_join(root, ".nebula")),
+                                        ignored);
+    const std::string jar_path =
+        nebula::path_join(root, "mods/NebulaClient-1.0.0.jar");
+    auto write_file = [](const std::string& path, const std::string& text) {
+      std::ofstream output(nebula::fs_path(path), std::ios::binary | std::ios::trunc);
+      output << text;
+    };
+    write_file(jar_path, "client jar");
+    const std::string jar_digest = nebula::file_digest(jar_path, nebula::DigestKind::Sha256);
+    const std::string entry = "{\"path\":\"mods/NebulaClient-1.0.0.jar\",\"size\":10,\"sha256\":" +
+                              nebula::json_quote(jar_digest) + "}";
+    write_file(files_manifest_path(root), "{\"schema\":1,\"client\":\"1.0.0\",\"files\":[" + entry + "]}");
+
+    FilesReport clean;
+    std::string files_error;
+    const bool files_clean = check_files(root, clean, files_error) == NEBULA_OK &&
+                             clean.status == "ok" && clean.checked == 1;
+    write_file(jar_path, "other bytes");
+    FilesReport changed;
+    const bool files_changed = check_files(root, changed, files_error) == NEBULA_OK &&
+                               changed.status == "mismatch" && changed.mismatched == 1;
+    std::filesystem::remove(nebula::fs_path(jar_path), ignored);
+    FilesReport absent;
+    const bool files_missing = check_files(root, absent, files_error) == NEBULA_OK &&
+                               absent.status == "mismatch" && absent.missing == 1;
+    write_file(jar_path, "client jar");
+    write_file(nebula::path_join(root, "mods/NebulaClient-0.9.0.jar"), "old");
+    FilesReport surplus;
+    const bool files_extra = check_files(root, surplus, files_error) == NEBULA_OK &&
+                             surplus.status == "mismatch" && surplus.extra == 1;
+    write_file(files_manifest_path(root), "not json");
+    FilesReport broken;
+    const bool files_broken = check_files(root, broken, files_error) == NEBULA_OK &&
+                              broken.status == "mismatch";
+    write_file(files_manifest_path(root),
+               "{\"files\":[{\"path\":\"../escape.dll\",\"size\":1,\"sha256\":" +
+                   nebula::json_quote(jar_digest) + "}]}");
+    FilesReport escaping;
+    const bool files_escape = check_files(root, escaping, files_error) == NEBULA_OK &&
+                              escaping.status == "mismatch" && escaping.mismatched == 1;
+    std::filesystem::remove_all(nebula::fs_path(root), ignored);
+    note(files_clean, "files-clean");
+    note(files_changed, "files-changed");
+    note(files_missing, "files-missing");
+    note(files_extra, "files-extra");
+    note(files_broken, "files-broken");
+    note(files_escape, "files-escape");
     if (!failed.empty()) {
       error = "failed: " + failed;
       return NEBULA_E_INTEGRITY;
