@@ -93,6 +93,24 @@ int clamp_int(int value, int low, int high) {
   return value;
 }
 
+// One field of a JSON object, replaced where it already exists: the launch
+// arguments the preparation adds are the same keys the window may have set.
+void set_field(JsonValue& object, std::string_view key, JsonValue value) {
+  for (auto& field : object.object) {
+    if (field.first != key) continue;
+    field.second = std::move(value);
+    return;
+  }
+  object.object.emplace_back(std::string(key), std::move(value));
+}
+
+JsonValue text_value(std::string text) {
+  JsonValue value;
+  value.kind = JsonValue::Kind::String;
+  value.text = std::move(text);
+  return value;
+}
+
 // One argument of a command line: a path with a space in it is quoted, and a
 // quote inside it is escaped the way CreateProcess parses one. It is only
 // compiled where a process is started, so a Linux build has no dead helper.
@@ -148,6 +166,10 @@ class Core final : public nebula::Module {
     }
     if (command == "run.cancel") {
       cancel_requested_ = true;
+      // The step that is running is Nebula.Minecraft's preparation: it stops
+      // between two files rather than finishing an installation nobody wants.
+      std::string answer;
+      host().call("Nebula.Minecraft", "mc.cancel", "{}", answer);
       out = status_json();
       return NEBULA_OK;
     }
@@ -461,10 +483,11 @@ class Core final : public nebula::Module {
       return {};
     }
     if (step == "prepare") {
-      // The 1.8.9 profile is Nebula.Minecraft's own command; when this
-      // module does not implement it yet, its "unknown command" is the
-      // sentence the player gets, and the run stops here rather than
-      // starting a game that was never prepared.
+      // The 1.8.9 profile is Nebula.Minecraft's own command: it fetches
+      // Mojang's metadata, the Forge profile, every library, the natives and
+      // the assets, and answers the class path it assembled. When that module
+      // does not implement it, its own sentence is what the player gets, and
+      // the run stops rather than starting a game that was never prepared.
       std::string error;
       if (module_call("Nebula.Minecraft", "mc.prepare",
                        "{\"gameDir\":" + nebula::json_quote(game_dir) + "}", answer,
@@ -472,12 +495,28 @@ class Core final : public nebula::Module {
         failure = error;
         return failure;
       }
+      prepare_answer_ = answer;
       return {};
     }
     if (step == "launch") {
+      // The command line is built from what the preparation produced: the class
+      // path it assembled, the folders it wrote and the main class the merged
+      // profile names. A launch that guessed them would start a game whose
+      // libraries are not the ones on disk.
+      JsonValue merged = launch_args_;
+      const auto prepared = nebula::parse_json(prepare_answer_, nullptr);
+      if (prepared && prepared->is_object()) {
+        for (const char* field : {"classpath", "mainClass", "assetIndex", "assetsDir",
+                                   "nativesDir"}) {
+          const JsonValue* value = prepared->get(field);
+          if (value != nullptr) set_field(merged, field, *value);
+        }
+        const std::string id = prepared->string_or("id");
+        if (!id.empty()) set_field(merged, "versionId", text_value(id));
+      }
       std::string error;
-      if (module_call("Nebula.Minecraft", "launch.command",
-                       nebula::json_write(launch_args_), answer, error) != NEBULA_OK) {
+      if (module_call("Nebula.Minecraft", "launch.command", nebula::json_write(merged), answer,
+                       error) != NEBULA_OK) {
         failure = error;
         return failure;
       }
@@ -638,6 +677,9 @@ class Core final : public nebula::Module {
   mutable std::mutex run_mutex_;
   std::atomic<bool> cancel_requested_{false};
   JsonValue launch_args_;
+  // What the preparation answered: the class path, the folders and the main
+  // class the launch command line is built from.
+  std::string prepare_answer_;
   std::string stage_ = "idle";
   double percent_ = 0;
   std::string detail_;

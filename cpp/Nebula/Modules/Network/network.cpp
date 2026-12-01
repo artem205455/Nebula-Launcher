@@ -173,8 +173,59 @@ bool read_zip(const std::string& archive, std::vector<ZipEntry>& entries, std::s
   return true;
 }
 
+// The uncompressed bytes of one entry. Extraction and the single-entry read
+// share it, so an archive is decompressed in exactly one place.
+bool read_entry_bytes(std::ifstream& stream, const ZipEntry& entry, std::vector<uint8_t>& data,
+                      std::string& error) {
+  uint8_t local[30];
+  if (!read_at(stream, entry.local_offset, local, sizeof(local)) || le32(local) != 0x04034b50u) {
+    error = "the archive has a bad local header for " + entry.name;
+    return false;
+  }
+  const uint64_t data_offset = static_cast<uint64_t>(entry.local_offset) + 30 + le16(local + 26) +
+                               le16(local + 28);
+  std::vector<uint8_t> compressed(entry.compressed);
+  if (entry.compressed > 0 && !read_at(stream, data_offset, compressed.data(), compressed.size())) {
+    error = "the archive's bytes for " + entry.name + " cannot be read";
+    return false;
+  }
+  data.resize(entry.uncompressed);
+  if (entry.method == 0) {
+    if (data.size() != compressed.size()) {
+      error = "a stored entry has the wrong size: " + entry.name;
+      return false;
+    }
+    if (!data.empty()) std::memcpy(data.data(), compressed.data(), data.size());
+  } else {
+    unsigned long dest_length = static_cast<unsigned long>(data.size());
+    unsigned long source_length = static_cast<unsigned long>(compressed.size());
+    const int result = puff(data.data(), &dest_length, compressed.data(), &source_length);
+    if (result != 0 || dest_length != data.size()) {
+      error = "an entry is not a valid deflate stream: " + entry.name;
+      return false;
+    }
+  }
+  if (nebula::crc32(data.data(), data.size()) != entry.crc) {
+    error = "an entry does not match its CRC: " + entry.name;
+    return false;
+  }
+  return true;
+}
+
+// A prefix an extraction leaves out: `META-INF/` of a library jar is a
+// signature, not a file the game loads, and a library's own `extract.exclude`
+// list is the same kind of name.
+bool skipped_entry(std::string_view name, const std::vector<std::string>& prefixes) {
+  for (const std::string& prefix : prefixes) {
+    if (prefix.empty()) continue;
+    if (nebula::starts_with(name, prefix)) return true;
+  }
+  return false;
+}
+
 bool extract_zip(const std::string& archive, const std::string& destination, std::string& error,
-                 uint64_t* written_out = nullptr) {
+                 uint64_t* written_out = nullptr,
+                 const std::vector<std::string>& skip = {}) {
   std::vector<ZipEntry> entries;
   if (!read_zip(archive, entries, error)) return false;
   if (entries.size() > static_cast<size_t>(20000)) {
@@ -185,6 +236,7 @@ bool extract_zip(const std::string& archive, const std::string& destination, std
   uint64_t total = 0;
   uint64_t written = 0;
   for (const ZipEntry& entry : entries) {
+    if (skipped_entry(entry.name, skip)) continue;
     total += entry.uncompressed;
     if (total > (8ull << 30)) {
       error = "the archive expands beyond the limit";
@@ -200,38 +252,8 @@ bool extract_zip(const std::string& archive, const std::string& destination, std
       std::filesystem::create_directories(nebula::fs_path(*target), filesystem_error);
       continue;
     }
-    uint8_t local[30];
-    if (!read_at(stream, entry.local_offset, local, sizeof(local)) || le32(local) != 0x04034b50u) {
-      error = "the archive has a bad local header for " + entry.name;
-      return false;
-    }
-    const uint64_t data_offset = static_cast<uint64_t>(entry.local_offset) + 30 + le16(local + 26) +
-                                 le16(local + 28);
-    std::vector<uint8_t> compressed(entry.compressed);
-    if (entry.compressed > 0 && !read_at(stream, data_offset, compressed.data(), compressed.size())) {
-      error = "the archive's bytes for " + entry.name + " cannot be read";
-      return false;
-    }
-    std::vector<uint8_t> data(entry.uncompressed);
-    if (entry.method == 0) {
-      if (data.size() != compressed.size()) {
-        error = "a stored entry has the wrong size: " + entry.name;
-        return false;
-      }
-      std::memcpy(data.data(), compressed.data(), data.size());
-    } else {
-      unsigned long dest_length = static_cast<unsigned long>(data.size());
-      unsigned long source_length = static_cast<unsigned long>(compressed.size());
-      const int result = puff(data.data(), &dest_length, compressed.data(), &source_length);
-      if (result != 0 || dest_length != data.size()) {
-        error = "an entry is not a valid deflate stream: " + entry.name;
-        return false;
-      }
-    }
-    if (nebula::crc32(data.data(), data.size()) != entry.crc) {
-      error = "an entry does not match its CRC: " + entry.name;
-      return false;
-    }
+    std::vector<uint8_t> data;
+    if (!read_entry_bytes(stream, entry, data, error)) return false;
     std::error_code filesystem_error;
     std::filesystem::create_directories(nebula::fs_path(nebula::parent_path(*target)),
                                         filesystem_error);
@@ -575,6 +597,8 @@ class Network final : public nebula::Module {
       return NEBULA_E_ARGUMENT;
     }
     if (command == "zip.extract") return zip_extract(*document, out, error);
+    if (command == "zip.entries") return zip_entries(*document, out, error);
+    if (command == "zip.read") return zip_read(*document, out, error);
     if (command == "http.fetch") return http_fetch(*document, out, error);
     if (command == "http.request") return http_request_command(*document, out, error);
     if (command == "download") return download(*document, out, error);
@@ -620,6 +644,29 @@ class Network final : public nebula::Module {
     return NEBULA_OK;
   }
 
+  // The folders an extraction may land in: the launcher's own data and cache,
+  // its installation, and the game folder the player chose. Every one of them is
+  // the launcher's to write, and a destination outside all of them is refused
+  // rather than believed.
+  std::vector<std::string> writable_roots() const {
+    std::vector<std::string> roots;
+    for (const char* which : {"data", "cache", "install"}) {
+      const std::string path = host().path(which);
+      if (!path.empty()) roots.push_back(path);
+    }
+    if (host().available("Nebula.Storage")) {
+      std::string answer;
+      if (host().call("Nebula.Storage", "path", "{\"which\":\"game\"}", answer) == NEBULA_OK) {
+        const auto document = nebula::parse_json(answer, nullptr);
+        if (document && document->is_object()) {
+          const std::string game = document->string_or("path");
+          if (!game.empty()) roots.push_back(game);
+        }
+      }
+    }
+    return roots;
+  }
+
   int32_t zip_extract(const JsonValue& args, std::string& out, std::string& error) const {
     const std::string archive = args.string_or("archive");
     const std::string destination = args.string_or("dest");
@@ -629,16 +676,88 @@ class Network final : public nebula::Module {
     }
     // The destination must be inside a folder the launcher owns, which is what
     // keeps an archive from naming `..\..\Windows` and being believed.
-    const std::string data = host().path("data");
-    const std::string cache = host().path("cache");
-    if (!nebula::path_is_inside(data, destination) && !nebula::path_is_inside(cache, destination)) {
+    bool allowed = false;
+    for (const std::string& root : writable_roots()) {
+      if (nebula::path_is_inside(root, destination)) {
+        allowed = true;
+        break;
+      }
+    }
+    if (!allowed) {
       error = "the destination is outside the launcher's folders";
       return NEBULA_E_ARGUMENT;
     }
+    std::vector<std::string> skip;
+    const JsonValue* given = args.get("skip");
+    if (given != nullptr) {
+      if (!given->is_array()) {
+        error = "`skip` is an array of entry prefixes";
+        return NEBULA_E_ARGUMENT;
+      }
+      for (const JsonValue& prefix : given->array) {
+        if (!prefix.is_string()) {
+          error = "a skipped entry prefix is not a string";
+          return NEBULA_E_ARGUMENT;
+        }
+        skip.push_back(prefix.text);
+      }
+    }
     uint64_t written = 0;
-    if (!extract_zip(archive, destination, error, &written)) return NEBULA_E_INTEGRITY;
+    if (!extract_zip(archive, destination, error, &written, skip)) return NEBULA_E_INTEGRITY;
     out = "{\"bytes\":" + std::to_string(written) + "}";
     return NEBULA_OK;
+  }
+
+  // What an archive holds: the names the launcher can then read one at a time,
+  // which is how a Forge installer's own version profile is found.
+  static int32_t zip_entries(const JsonValue& args, std::string& out, std::string& error) {
+    const std::string archive = args.string_or("archive");
+    if (archive.empty()) {
+      error = "zip.entries needs an archive";
+      return NEBULA_E_ARGUMENT;
+    }
+    std::vector<ZipEntry> entries;
+    if (!read_zip(archive, entries, error)) return NEBULA_E_INTEGRITY;
+    std::string list;
+    for (const ZipEntry& entry : entries) {
+      if (!list.empty()) list += ",";
+      list += "{\"name\":" + nebula::json_quote(entry.name) +
+              ",\"bytes\":" + std::to_string(entry.uncompressed) +
+              ",\"dir\":" + (entry.directory ? "true" : "false") + "}";
+    }
+    out = "{\"entries\":[" + list + "]}";
+    return NEBULA_OK;
+  }
+
+  // One entry's bytes as text. It is bounded by the same single-entry limit as
+  // the extraction, so an archive cannot make the launcher read 512 MB into a
+  // string.
+  static int32_t zip_read(const JsonValue& args, std::string& out, std::string& error) {
+    const std::string archive = args.string_or("archive");
+    std::string name = args.string_or("name");
+    while (!name.empty() && (name.front() == '/' || name.front() == '\\')) name.erase(0, 1);
+    if (archive.empty() || name.empty()) {
+      error = "zip.read needs an archive and the name of an entry";
+      return NEBULA_E_ARGUMENT;
+    }
+    std::vector<ZipEntry> entries;
+    if (!read_zip(archive, entries, error)) return NEBULA_E_INTEGRITY;
+    for (const ZipEntry& entry : entries) {
+      if (entry.directory || entry.name != name) continue;
+      std::ifstream stream(nebula::fs_path(archive), std::ios::binary);
+      if (!stream) {
+        error = "the archive cannot be opened";
+        return NEBULA_E_IO;
+      }
+      std::vector<uint8_t> data;
+      if (!read_entry_bytes(stream, entry, data, error)) return NEBULA_E_INTEGRITY;
+      out = "{\"name\":" + nebula::json_quote(entry.name) +
+            ",\"bytes\":" + std::to_string(data.size()) +
+            ",\"data\":" + nebula::json_quote(std::string(data.begin(), data.end())) + "}";
+      return NEBULA_OK;
+    }
+    error = "the archive holds no " + name;
+    return NEBULA_E_NOT_FOUND;
   }
 
   static int32_t http_fetch(const JsonValue& args, std::string& out, std::string& error) {
