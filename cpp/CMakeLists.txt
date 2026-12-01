@@ -282,7 +282,11 @@ if(NEBULA_WITH_QT)
     list(APPEND NEBULA_QT_LIBS "${chosen}")
   endforeach()
   target_link_libraries(Nebula.UI PRIVATE nebula_shared ${NEBULA_QT_LIBS})
-  target_include_directories(Nebula.UI PRIVATE
+  # Qt is a third-party header tree: it is included as SYSTEM so that a warning
+  # inside Qt's own headers is not this project's build failure, while every
+  # warning in this project's code stays an error. Nothing about our own
+  # options changes.
+  target_include_directories(Nebula.UI SYSTEM PRIVATE
     "${NEBULA_QT_ROOT}/include"
     "${NEBULA_QT_ROOT}/include/QtCore"
     "${NEBULA_QT_ROOT}/include/QtGui"
