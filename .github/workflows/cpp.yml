@@ -235,7 +235,14 @@ jobs:
             bytes=$(wc -c < "$dll")
             echo "$name is $bytes bytes"
             test "$bytes" -gt 10000 || { echo "::error::$name is too small to carry any code"; exit 1; }
-            exports=$("${CROSS_OBJDUMP:-x86_64-w64-mingw32-objdump}" -p "$dll")
+            # The tool is read from the extracted toolchain: if it cannot read
+            # the file at all, that is a sentence in the job, not an exit code
+            # with no message.
+            if ! exports=$("${CROSS_OBJDUMP:-x86_64-w64-mingw32-objdump}" -p "$dll" 2>&1); then
+              echo "::error::$name cannot be read by objdump"
+              echo "$exports" | tail -5
+              exit 1
+            fi
             for symbol in nebula_module_abi nebula_module_info nebula_module_create nebula_module_get nebula_module_destroy; do
               if ! grep -q " $symbol$" <<<"$exports"; then
                 echo "::error::$name does not export $symbol"
@@ -244,7 +251,14 @@ jobs:
             done
             # Nothing else leaves a module: an exported C++ symbol would tie
             # the launcher to one compiler.
-            extra=$(grep -E '^\s+\[[0-9]+\] ' <<<"$exports" | grep -v 'nebula_module_' | wc -l)
+            #
+            # `|| true` belongs to the pipeline, not to the check: a module
+            # that exports nothing beyond the five symbols makes every line
+            # disappear at `grep -v`, and under `set -o pipefail` that "no
+            # match" (exit 1) stopped this step at the first module that was
+            # actually correct. A real extra symbol still makes `extra` non-zero
+            # and still fails the check below.
+            extra=$(grep -E '^\s+\[[0-9]+\] ' <<<"$exports" | grep -v 'nebula_module_' | wc -l || true)
             echo "$name exports $extra other symbol(s)"
             test "$extra" -eq 0 || { echo "::error::$name exports symbols beyond the C ABI"; exit 1; }
           done
