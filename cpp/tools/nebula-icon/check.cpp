@@ -179,7 +179,7 @@ bool read_ico(const std::string& path, std::vector<IcoFrame>& frames, std::strin
     error = "cannot open " + path;
     return false;
   }
-  const std::vector<uint8_t> bytes(std::istreambuf_iterator<char>(input),
+  const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(input)),
                                    std::istreambuf_iterator<char>());
   if (bytes.size() < 6 || le16(bytes.data()) != 0 || le16(bytes.data() + 2) != 1) {
     error = path + " is not an ICO";
