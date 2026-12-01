@@ -643,6 +643,13 @@ class LauncherWindow final : public QMainWindow {
     const bool failed = flag(run, "failed", false);
     const int percent = number(run, "percent", 0);
     const QString stage = field(run, "stage");
+    // A launch is one run: while it prepares, Core answers running with the
+    // step it is on, and only after the preparation does it name the game
+    // itself. Presenting a preparation as "Minecraft is running" hid the bar
+    // and the Cancel button for the one part of a run that can be stopped.
+    const bool running_game = running && (stage == "running" || stage == "done");
+    const bool preparing = running && !running_game;
+    const bool working = busy || preparing;
     const bool java_found = flag(java, "found", false);
     const QString java_version = field(java, "version");
 
@@ -674,19 +681,22 @@ class LauncherWindow final : public QMainWindow {
     percent_label_->setText(QString::number(percent) + "%");
     bar_->setValue(percent);
     progress_detail_->setText(field(run, "detail"));
-    progress_card_->setVisible(busy || failed);
+    progress_card_->setVisible(working || failed);
     // Cancel stops a preparation between two files; it cannot stop the game,
     // which is the player's own process. Presenting it as Stop was a lie.
-    cancel_->setVisible(busy);
+    cancel_->setVisible(working);
     play_->setEnabled(!running && !busy);
-    play_->setText(running ? QStringLiteral("Minecraft is running")
-                           : (busy ? QStringLiteral("Preparing…") : QStringLiteral("Play")));
+    play_->setText(running_game
+                       ? QStringLiteral("Minecraft is running")
+                       : (working ? QStringLiteral("Preparing…") : QStringLiteral("Play")));
     play_hint_->setText(
-        running ? QStringLiteral("The launcher can be closed: the game keeps running")
-                : (busy ? QStringLiteral("Cancel stops between two files, so nothing is half-written")
-                        : (signed_in && entitled
-                               ? QStringLiteral("Starts Minecraft 1.8.9 as ") + player
-                               : QStringLiteral("Play installs what is missing, then starts the game"))));
+        running_game
+            ? QStringLiteral("The launcher can be closed: the game keeps running")
+            : (working
+                   ? QStringLiteral("Cancel stops between two files, so nothing is half-written")
+                   : (signed_in && entitled
+                          ? QStringLiteral("Starts Minecraft 1.8.9 as ") + player
+                          : QStringLiteral("Play installs what is missing, then starts the game"))));
     if (!failed) banner_->setVisible(false);
     else if (!banner_->isVisible()) {
       banner_->setVisible(true);
@@ -716,7 +726,7 @@ class LauncherWindow final : public QMainWindow {
     client_action_->setVisible(!client_installed || !client_healthy);
     client_action_->setText(busy && stage == "client" ? QStringLiteral("Installing…")
                                                      : QStringLiteral("Install client"));
-    client_action_->setEnabled(!busy && !running);
+    client_action_->setEnabled(!working && !running_game);
 
     const QString integrity_status = field(integrity, "status");
     set_pill(integrity_state_,
@@ -737,22 +747,22 @@ class LauncherWindow final : public QMainWindow {
     java_problem_->setText(field(java, "problem"));
     java_problem_->setVisible(!java_found);
     java_path_->setText(field(java, "path"));
-    const bool installing_java = busy && stage == "java";
+    const bool installing_java = working && stage == "java";
     java_install_->setVisible(!java_found);
     java_install_->setText(installing_java ? QStringLiteral("Installing Java 8…")
                                            : QStringLiteral("Install Java 8"));
-    java_install_->setEnabled(!busy && !running);
+    java_install_->setEnabled(!working && !running_game);
     java_choose_->setVisible(!java_found);
-    java_choose_->setEnabled(!busy && !running);
+    java_choose_->setEnabled(!working && !running_game);
     set_java_->setText(java_found ? QStringLiteral("Java 8 · ") + java_version
                                   : QStringLiteral("Not found"));
     set_java_path_->setText(field(java, "path"));
     set_java_install_->setVisible(!java_found);
     set_java_install_->setText(installing_java ? QStringLiteral("Installing…")
                                                : QStringLiteral("Install Java 8"));
-    set_java_install_->setEnabled(!busy && !running);
+    set_java_install_->setEnabled(!working && !running_game);
     set_java_choose_->setVisible(!java_found);
-    set_java_choose_->setEnabled(!busy && !running);
+    set_java_choose_->setEnabled(!working && !running_game);
 
     const QString game_dir = field(state_, "gameDir");
     folder_value_->setText(game_dir);
