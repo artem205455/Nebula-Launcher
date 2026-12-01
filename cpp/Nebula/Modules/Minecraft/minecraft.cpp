@@ -22,6 +22,7 @@
 // Nothing here starts the game: the command line is Core's to run, and the
 // access token in it is never written to a log by this module.
 #include "abi.hpp"
+#include "hash.hpp"
 #include "text.hpp"
 
 #include <atomic>
@@ -30,6 +31,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -72,6 +74,14 @@ const char kAdoptiumAPI[] =
 const char kGameVersion[] = "1.8.9";
 const char kForgeVersion[] = "11.15.1.2318";
 const char kForgeProfile[] = "1.8.9-forge";
+
+// OptiFine is never downloaded here, and that is deliberate: its own site hands
+// a file to a browser after its page, and a program that walked around that page
+// would be taking what the site did not offer it. The launcher opens the page,
+// the player saves the file, and this installs exactly that file.
+const char kOptiFinePageURL[] = "https://optifine.net/downloads";
+const char kOptiFineBuild[] = "M5";
+const char kOptiFineFile[] = "OptiFine_1.8.9_HD_U_M5.jar";
 
 constexpr int64_t kMaxMetadataBytes = 8ll << 20;
 constexpr int64_t kMaxIndexBytes = 64ll << 20;
@@ -405,6 +415,10 @@ class Minecraft final : public nebula::Module {
     if (command == "mc.prepare") return mc_prepare(*document, out, error);
     if (command == "java.install") return java_install(*document, out, error);
     if (command == "client.install") return client_install(*document, out, error);
+    if (command == "optifine.info") return optifine_info(*document, out, error);
+    if (command == "optifine.install") return optifine_install(*document, out, error);
+    if (command == "optifine.remove") return optifine_remove(*document, out, error);
+    if (command == "profile.remove") return profile_remove(*document, out, error);
     error = "unknown command " + command;
     return NEBULA_E_NOT_FOUND;
   }
@@ -1708,6 +1722,315 @@ class Minecraft final : public nebula::Module {
     return NEBULA_OK;
   }
 
+  // -------------------------------------------------------------------------
+  // OptiFine, and the one folder a removal is allowed to touch
+  // -------------------------------------------------------------------------
+
+  // The official name: OptiFine_<minecraft>_HD_U_<build>[_preview].jar.
+  static bool parse_optifine_name(std::string_view name, std::string& minecraft,
+                                  std::string& build) {
+    const std::string text(name);
+    const std::string prefix = "OptiFine_";
+    const std::string suffix = ".jar";
+    if (!nebula::starts_with(text, prefix) || !nebula::ends_with(text, suffix)) return false;
+    std::string middle = text.substr(prefix.size(), text.size() - prefix.size() - suffix.size());
+    const std::string preview = "_preview";
+    if (nebula::ends_with(middle, preview)) middle.resize(middle.size() - preview.size());
+    const std::string marker = "_HD_U_";
+    const size_t at = middle.find(marker);
+    if (at == std::string::npos) return false;
+    const std::string version = middle.substr(0, at);
+    std::string build_text = middle.substr(at + marker.size());
+    if (version.empty() || build_text.empty()) return false;
+    for (char c : version) {
+      if (!std::isdigit(static_cast<unsigned char>(c)) && c != '.') return false;
+    }
+    for (char c : build_text) {
+      if (!std::isalnum(static_cast<unsigned char>(c))) return false;
+    }
+    minecraft = version;
+    build.clear();
+    for (char c : build_text) {
+      build += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    }
+    return true;
+  }
+
+  int32_t zip_entries(const std::string& archive, JsonValue& entries, std::string& error) const {
+    std::string answer;
+    if (bridge("Nebula.Network", "zip.entries",
+               "{\"archive\":" + nebula::json_quote(archive) + "}", answer, error) != NEBULA_OK) {
+      return NEBULA_E_ARGUMENT;
+    }
+    const auto document = nebula::parse_json(answer, nullptr);
+    const JsonValue* list = document && document->is_object() ? document->get("entries") : nullptr;
+    if (list == nullptr || !list->is_array()) {
+      error = "the archive's entries cannot be read";
+      return NEBULA_E_ARGUMENT;
+    }
+    entries = *list;
+    return NEBULA_OK;
+  }
+
+  // What the player saved has to be an OptiFine jar and not a patched game: the
+  // archive carries OptiFine's own package and no class of Minecraft's.
+  int32_t looks_like_optifine(const std::string& archive, std::string& error) const {
+    JsonValue entries;
+    if (zip_entries(archive, entries, error) != NEBULA_OK) {
+      error = "that file is not an OptiFine jar";
+      return NEBULA_E_ARGUMENT;
+    }
+    bool has_optifine = false;
+    bool has_game = false;
+    int classes = 0;
+    for (const JsonValue& entry : entries.array) {
+      const std::string name = nebula::lower(entry.string_or("name"));
+      if (nebula::ends_with(name, ".class")) ++classes;
+      if (nebula::starts_with(name, "net/minecraft/")) has_game = true;
+      if (name.find("optifine/") != std::string::npos) has_optifine = true;
+    }
+    if (has_game) {
+      error = "that file carries Minecraft's own classes: it is a patched game, not an OptiFine jar";
+      return NEBULA_E_ARGUMENT;
+    }
+    if (!has_optifine || classes == 0) {
+      error = "that file is not an OptiFine jar";
+      return NEBULA_E_ARGUMENT;
+    }
+    return NEBULA_OK;
+  }
+
+  static std::string optifine_record_path(const std::string& game_dir) {
+    return nebula::path_join(nebula::path_join(game_dir, ".nebula"), "optifine.json");
+  }
+
+  // The record is the only thing a removal trusts: a jar this launcher did not
+  // put there is never deleted, and a record whose jar changed is not an
+  // installation.
+  bool optifine_installed(const std::string& game_dir, JsonValue& record) const {
+    std::string text;
+    if (!read_text(optifine_record_path(game_dir), text)) return false;
+    const auto document = nebula::parse_json(text, nullptr);
+    if (!document || !document->is_object()) return false;
+    const std::string file = nebula::trim(document->string_or("file"));
+    const std::string digest = nebula::lower(nebula::trim(document->string_or("sha256")));
+    const int64_t size = document->integer_or("size", 0);
+    if (file.empty() || !nebula::is_hex_digest(digest) || size <= 0) return false;
+    const auto jar = nebula::safe_join(nebula::path_join(game_dir, "mods"), file);
+    if (!jar) return false;
+    uint64_t bytes = 0;
+    bool directory = false;
+    if (!stat_file(*jar, bytes, directory) || directory) return false;
+    if (bytes != static_cast<uint64_t>(size)) return false;
+    const std::string actual = nebula::file_digest(*jar, nebula::DigestKind::Sha256);
+    if (!nebula::constant_time_equal(actual, digest)) return false;
+    record = *document;
+    return true;
+  }
+
+  int32_t optifine_info(const JsonValue& args, std::string& out, std::string& error) const {
+    const std::string game_dir = nebula::trim(args.string_or("gameDir"));
+    if (game_dir.empty()) {
+      error = "optifine.info needs the game folder";
+      return NEBULA_E_ARGUMENT;
+    }
+    JsonValue record;
+    const bool installed = optifine_installed(game_dir, record);
+    std::string path;
+    if (installed) {
+      path = nebula::path_join(nebula::path_join(game_dir, "mods"), record.string_or("file"));
+    }
+    out = std::string("{\"installed\":") + (installed ? "true" : "false") +
+          ",\"known\":{\"version\":" + nebula::json_quote(kOptiFineBuild) +
+          ",\"file\":" + nebula::json_quote(kOptiFineFile) + "}" +
+          ",\"version\":" + nebula::json_quote(installed ? record.string_or("version") : "") +
+          ",\"file\":" + nebula::json_quote(installed ? record.string_or("file") : "") +
+          ",\"sha256\":" + nebula::json_quote(installed ? record.string_or("sha256") : "") +
+          ",\"path\":" + nebula::json_quote(path) +
+          ",\"pageUrl\":" + nebula::json_quote(kOptiFinePageURL) + "}";
+    return NEBULA_OK;
+  }
+
+  // One file, copied byte for byte, through a temporary in the same folder: a
+  // reader never sees half a mod, and a crash leaves the old one.
+  static bool copy_file(const std::string& source, const std::string& target,
+                        std::string& error) {
+    std::ifstream input(nebula::fs_path(source), std::ios::binary);
+    if (!input) {
+      error = "the OptiFine file cannot be read: " + source;
+      return false;
+    }
+    const std::string temporary = target + ".tmp";
+    {
+      std::ofstream output(nebula::fs_path(temporary), std::ios::binary | std::ios::trunc);
+      if (!output) {
+        error = "the OptiFine file cannot be written: " + target;
+        return false;
+      }
+      output << input.rdbuf();
+      output.flush();
+      if (!output) {
+        error = "the OptiFine file was not written completely: " + target;
+        return false;
+      }
+    }
+    std::error_code filesystem_error;
+    std::filesystem::remove(nebula::fs_path(target), filesystem_error);
+    filesystem_error.clear();
+    std::filesystem::rename(nebula::fs_path(temporary), nebula::fs_path(target),
+                            filesystem_error);
+    if (filesystem_error) {
+      std::error_code ignored;
+      std::filesystem::remove(nebula::fs_path(temporary), ignored);
+      error = "the OptiFine file cannot be put in place: " + filesystem_error.message();
+      return false;
+    }
+    return true;
+  }
+
+  // The build the player's file names is the build that is installed: a file
+  // that is newer than this launcher's table is still accepted, and one for
+  // another Minecraft version is not.
+  int32_t optifine_install(const JsonValue& args, std::string& out, std::string& error) const {
+    const std::string game_dir = nebula::trim(args.string_or("gameDir"));
+    const std::string source = nebula::trim(args.string_or("source"));
+    if (game_dir.empty()) {
+      error = "optifine.install needs the game folder";
+      return NEBULA_E_ARGUMENT;
+    }
+    JsonValue record;
+    if (optifine_installed(game_dir, record) &&
+        nebula::equal_fold(record.string_or("minecraftVersion"), kGameVersion)) {
+      out = std::string("{\"installed\":true,\"copied\":false,\"version\":") +
+            nebula::json_quote(record.string_or("version")) +
+            ",\"file\":" + nebula::json_quote(record.string_or("file")) +
+            ",\"path\":" + nebula::json_quote(nebula::path_join(nebula::path_join(game_dir, "mods"),
+                                                                record.string_or("file"))) +
+            ",\"sha256\":" + nebula::json_quote(record.string_or("sha256")) + "}";
+      return NEBULA_OK;
+    }
+    if (source.empty()) {
+      error = "the OptiFine file has to be chosen from the official page first (" +
+              std::string(kOptiFineFile) + ")";
+      return NEBULA_E_ARGUMENT;
+    }
+    std::error_code filesystem_error;
+    if (!std::filesystem::is_regular_file(nebula::fs_path(source), filesystem_error)) {
+      error = "the OptiFine file cannot be read: " + source;
+      return NEBULA_E_NOT_FOUND;
+    }
+    const std::string name = nebula::base_name(source);
+    std::string minecraft;
+    std::string build;
+    if (!parse_optifine_name(name, minecraft, build)) {
+      error = "that file is not an OptiFine jar: " + name;
+      return NEBULA_E_ARGUMENT;
+    }
+    if (!nebula::equal_fold(minecraft, kGameVersion)) {
+      error = "that file is for Minecraft " + minecraft + ", this launcher runs " + kGameVersion;
+      return NEBULA_E_ARGUMENT;
+    }
+    if (int32_t status = looks_like_optifine(source, error); status != NEBULA_OK) return status;
+    const std::string digest = nebula::file_digest(source, nebula::DigestKind::Sha256);
+    if (!nebula::is_hex_digest(digest)) {
+      error = "the OptiFine file cannot be hashed";
+      return NEBULA_E_INTEGRITY;
+    }
+    const auto size = std::filesystem::file_size(nebula::fs_path(source), filesystem_error);
+    if (filesystem_error || size == 0) {
+      error = "the OptiFine file is empty";
+      return NEBULA_E_INTEGRITY;
+    }
+    const std::string target_name =
+        "OptiFine_" + std::string(kGameVersion) + "_HD_U_" + build + ".jar";
+    const std::string mods = nebula::path_join(game_dir, "mods");
+    if (make_dir(mods, error) != NEBULA_OK) return NEBULA_E_IO;
+    const auto target = nebula::safe_join(mods, target_name);
+    if (!target) {
+      error = "the OptiFine file name names a path outside mods/";
+      return NEBULA_E_INTEGRITY;
+    }
+    if (!copy_file(source, *target, error)) return NEBULA_E_IO;
+    const std::string text = "{\"minecraftVersion\":" + nebula::json_quote(kGameVersion) +
+                             ",\"version\":" + nebula::json_quote(build) +
+                             ",\"file\":" + nebula::json_quote(target_name) +
+                             ",\"sha256\":" + nebula::json_quote(digest) +
+                             ",\"size\":" + std::to_string(size) + "}";
+    std::string answer;
+    std::string write_error;
+    if (write_text(optifine_record_path(game_dir), text, write_error) != NEBULA_OK) {
+      error = "the OptiFine record cannot be written: " + write_error;
+      return NEBULA_E_IO;
+    }
+    out = "{\"installed\":true,\"copied\":true,\"version\":" + nebula::json_quote(build) +
+          ",\"file\":" + nebula::json_quote(target_name) +
+          ",\"path\":" + nebula::json_quote(*target) +
+          ",\"sha256\":" + nebula::json_quote(digest) + "}";
+    return NEBULA_OK;
+  }
+
+  // Remove takes out the jar this launcher installed and the record that named
+  // it, and nothing else: an OptiFine the player put in mods/ by hand stays.
+  int32_t optifine_remove(const JsonValue& args, std::string& out, std::string& error) const {
+    const std::string game_dir = nebula::trim(args.string_or("gameDir"));
+    if (game_dir.empty()) {
+      error = "optifine.remove needs the game folder";
+      return NEBULA_E_ARGUMENT;
+    }
+    std::string text;
+    const std::string record_path = optifine_record_path(game_dir);
+    if (!read_text(record_path, text)) {
+      out = "{\"removed\":false,\"reason\":\"this launcher installed no OptiFine\"}";
+      return NEBULA_OK;
+    }
+    const auto document = nebula::parse_json(text, nullptr);
+    const std::string file =
+        document && document->is_object() ? nebula::trim(document->string_or("file")) : std::string();
+    bool removed = false;
+    if (!file.empty()) {
+      const auto jar = nebula::safe_join(nebula::path_join(game_dir, "mods"), file);
+      if (jar) {
+        std::error_code filesystem_error;
+        removed = std::filesystem::remove(nebula::fs_path(*jar), filesystem_error) &&
+                  !filesystem_error;
+      }
+    }
+    std::string answer;
+    std::string remove_error;
+    bridge("Nebula.Storage", "remove", "{\"path\":" + nebula::json_quote(record_path) + "}", answer,
+           remove_error);
+    out = std::string("{\"removed\":") + (removed ? "true" : "false") + "}";
+    return NEBULA_OK;
+  }
+
+  // The one folder a removal is allowed to delete: the version the launcher
+  // prepared. Worlds, mods, resource packs, screenshots and the client's own
+  // settings live beside it and are never a target.
+  int32_t profile_remove(const JsonValue& args, std::string& out, std::string& error) const {
+    const std::string game_dir = nebula::trim(args.string_or("gameDir"));
+    if (game_dir.empty()) {
+      error = "profile.remove needs the game folder";
+      return NEBULA_E_ARGUMENT;
+    }
+    const std::string versions = nebula::path_join(game_dir, "versions");
+    const std::string folder = nebula::path_join(versions, kForgeProfile);
+    if (!nebula::path_is_inside(versions, folder)) {
+      error = "the profile folder is not inside versions/";
+      return NEBULA_E_STATE;
+    }
+    std::error_code filesystem_error;
+    const bool existed = std::filesystem::is_directory(nebula::fs_path(folder), filesystem_error);
+    filesystem_error.clear();
+    std::filesystem::remove_all(nebula::fs_path(folder), filesystem_error);
+    if (filesystem_error) {
+      error = "the profile folder cannot be removed: " + filesystem_error.message();
+      return NEBULA_E_IO;
+    }
+    out = std::string("{\"removed\":") + (existed ? "true" : "false") +
+          ",\"path\":" + nebula::json_quote(folder) + "}";
+    return NEBULA_OK;
+  }
+
   static int32_t selftest(std::string& out, std::string& error) {
     std::string path;
     const bool maven = maven_relative_path("net.minecraftforge:forge:1.8.9-11.15.1.2318",
@@ -1832,6 +2155,34 @@ class Minecraft final : public nebula::Module {
     note(status_of("the host answered 404: no") == NEBULA_E_NOT_FOUND &&
              status_of("the host answered 500: no") == NEBULA_E_NETWORK,
          "status");
+
+    // The OptiFine name is read the way the official file names its build, and
+    // a file for another game is refused rather than installed.
+    std::string optifine_minecraft;
+    std::string optifine_build;
+    const bool optifine_name =
+        parse_optifine_name("OptiFine_1.8.9_HD_U_M5.jar", optifine_minecraft, optifine_build) &&
+        optifine_minecraft == "1.8.9" && optifine_build == "M5";
+    std::string preview_minecraft;
+    std::string preview_build;
+    const bool optifine_preview =
+        parse_optifine_name("OptiFine_1.8.9_HD_U_M5_preview.jar", preview_minecraft,
+                            preview_build) &&
+        preview_minecraft == "1.8.9" && preview_build == "M5";
+    std::string other_minecraft;
+    std::string other_build;
+    const bool optifine_other =
+        parse_optifine_name("OptiFine_1.12.2_HD_U_G5.jar", other_minecraft, other_build) &&
+        other_minecraft == "1.12.2";
+    std::string not_minecraft;
+    std::string not_build;
+    const bool optifine_refusal =
+        !parse_optifine_name("OptiFine_1.8.9.jar", not_minecraft, not_build) &&
+        !parse_optifine_name("some-mod.jar", not_minecraft, not_build);
+    note(optifine_name, "optifine-name");
+    note(optifine_preview, "optifine-preview");
+    note(optifine_other, "optifine-other");
+    note(optifine_refusal, "optifine-refusal");
     if (!failed.empty()) {
       error = "failed: " + failed;
       return NEBULA_E_INTEGRITY;

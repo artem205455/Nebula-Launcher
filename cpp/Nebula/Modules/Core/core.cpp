@@ -29,13 +29,17 @@
 #include "text.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <fstream>
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -69,6 +73,18 @@ constexpr int kMaxWindowWidth = 3840;
 constexpr int kMinWindowHeight = 400;
 constexpr int kMaxWindowHeight = 2160;
 constexpr size_t kMaxJvmArgumentChars = 800;
+
+// The Microsoft application this launcher signs in with. It is a public
+// identifier and never a secret (docs/AUTH.md), and it is the registration the
+// Go launcher used; a build may name another one in its settings.
+const char kMicrosoftClientID[] = "ff21113e-815a-4837-bd33-5b32978c4e19";
+// The Nebula Skins API: a path on the address the product already publishes,
+// with the gateway port and the prefix (docs/CONTRACT-SKINS.md).
+const char kSkinsBaseURL[] = "https://installer.nebula.xyz.ci:39079/api/skins";
+// The Forge this launcher prepares, and the page OptiFine comes from. The
+// launcher opens that page and installs the file the player saves from it.
+const char kForgeVersion[] = "11.15.1.2318";
+const char kOptiFinePageURL[] = "https://optifine.net/downloads";
 
 // A JVM argument that names the class path or the jar would start something
 // other than the game.
@@ -180,10 +196,33 @@ class Core final : public nebula::Module {
       return NEBULA_E_ARGUMENT;
     }
     if (command == "state") return state(*document, out, error);
+    if (command == "refresh") return refresh(out, error);
     if (command == "settings.get") return settings_get(out, error);
     if (command == "settings.set") return settings_set(*document, out, error);
     if (command == "java.detect") return java_detect(*document, out, error);
     if (command == "client.check") return client_check(*document, out, error);
+    if (command == "account.signin") return account_signin(out, error);
+    if (command == "account.cancel") return account_cancel(out, error);
+    if (command == "account.signout") return account_signout(out, error);
+    if (command == "account.refresh") return account_refresh(out, error);
+    if (command == "account.switch") return account_switch(*document, out, error);
+    if (command == "skins.connect") return skins_connect(out, error);
+    if (command == "skins.cancel") return skins_cancel(out, error);
+    if (command == "skins.disconnect") return skins_disconnect(out, error);
+    if (command == "skins.refresh") return skins_refresh(out, error);
+    if (command == "skins.upload") return skins_upload(*document, out, error);
+    if (command == "skins.delete") return skins_delete(out, error);
+    if (command == "servers.add") return servers_add(*document, out, error);
+    if (command == "servers.remove") return servers_remove(*document, out, error);
+    if (command == "servers.refresh") return servers_refresh(out, error);
+    if (command == "profile.prepare") return profile_prepare(*document, out, error);
+    if (command == "profile.remove") return profile_remove(out, error);
+    if (command == "client.install") return client_install(*document, out, error);
+    if (command == "optifine.install") return optifine_install(*document, out, error);
+    if (command == "optifine.remove") return optifine_remove(out, error);
+    if (command == "shell.open") return shell_open(*document, out, error);
+    if (command == "update.check") return update_check(*document, out, error);
+    if (command == "update.apply") return update_apply(*document, out, error);
     if (command == "servers.load") return module_call("Nebula.Storage", "servers.load", "{}", out,
                                                      error);
     if (command == "servers.save") return module_call("Nebula.Storage", "servers.save", args, out,
@@ -218,34 +257,504 @@ class Core final : public nebula::Module {
     return NEBULA_OK;
   }
 
-  // The settings the launcher keeps: one document in the launcher's own data
-  // folder, read and written by Nebula.Storage.
-  int32_t settings_get(std::string& out, std::string& error) const {
+  // -------------------------------------------------------------------------
+  // The document the window renders
+  // -------------------------------------------------------------------------
+  // It is one object, built from what every module answered, and it carries no
+  // token: the window never needs one, and a token in a document is a token in
+  // another process's memory. The account's own tokens live in the vault and
+  // leave it only into the game's command line.
+  static JsonValue object_value() {
+    JsonValue value;
+    value.kind = JsonValue::Kind::Object;
+    return value;
+  }
+  static JsonValue bool_value(bool flag) {
+    JsonValue value;
+    value.kind = JsonValue::Kind::Bool;
+    value.boolean = flag;
+    return value;
+  }
+  static JsonValue number_value(double amount) {
+    JsonValue value;
+    value.kind = JsonValue::Kind::Number;
+    value.number = amount;
+    return value;
+  }
+  static JsonValue integer_value(long long amount) {
+    return number_value(static_cast<double>(amount));
+  }
+
+  // The settings with the defaults and the clamps this launcher states, from
+  // the text Storage keeps. A damaged document costs a setting, not a launch.
+  static JsonValue settings_document(std::string_view text) {
+    JsonValue document = object_value();
+    const auto parsed = nebula::parse_json(text, nullptr);
+    if (parsed && parsed->is_object()) document = *parsed;
+    const auto normalized = nebula::parse_json(normalized_settings(document), nullptr);
+    if (normalized && normalized->is_object()) return *normalized;
+    return object_value();
+  }
+
+  std::string default_game_dir() const {
+    const char* roaming = std::getenv("APPDATA");
+    if (roaming != nullptr && *roaming != '\0') return nebula::path_join(roaming, ".nebula");
+    const std::string data = host().path("data");
+    return data.empty() ? std::string(".") : nebula::path_join(data, "game");
+  }
+
+  std::string game_dir_lockfree() const {
+    const std::string given = nebula::trim(settings_.string_or("gameDir"));
+    return given.empty() ? default_game_dir() : given;
+  }
+
+  // --- the vault ------------------------------------------------------------
+  // It is Nebula.Security's DPAPI entry behind Nebula.Storage: the bytes are
+  // read back as base64, and written back as they are.
+  bool vault_load(const std::string& name, JsonValue& document) const {
     std::string answer;
-    const int32_t status = module_call("Nebula.Storage", "settings.load", "{}", answer, error);
-    if (status != NEBULA_OK) return status;
-    const auto document = nebula::parse_json(answer, nullptr);
-    const std::string text = document && document->is_object()
-                                 ? document->string_or("data", "{}")
-                                 : std::string("{}");
-    const auto settings = nebula::parse_json(text, nullptr);
-    if (!settings || !settings->is_object()) {
-      error = "the settings document is not a JSON object";
-      return NEBULA_E_INTEGRITY;
+    std::string error;
+    if (module_call("Nebula.Storage", "vault.load", "{\"name\":" + nebula::json_quote(name) + "}",
+                    answer, error) != NEBULA_OK) {
+      return false;
     }
-    out = normalized_settings(*settings);
+    const auto outer = nebula::parse_json(answer, nullptr);
+    if (!outer || !outer->is_object()) return false;
+    std::string bytes;
+    if (!nebula::base64_decode(outer->string_or("data"), bytes) || bytes.empty()) return false;
+    const auto inner = nebula::parse_json(bytes, nullptr);
+    if (!inner || !inner->is_object()) return false;
+    document = *inner;
+    return true;
+  }
+
+  bool vault_save(const std::string& name, const JsonValue& document) const {
+    std::string answer;
+    std::string error;
+    return module_call("Nebula.Storage", "vault.save",
+                       "{\"name\":" + nebula::json_quote(name) +
+                           ",\"data\":" + nebula::json_quote(nebula::json_write(document)) + "}",
+                       answer, error) == NEBULA_OK;
+  }
+
+  void vault_remove(const std::string& name) const {
+    std::string answer;
+    std::string error;
+    module_call("Nebula.Storage", "vault.remove", "{\"name\":" + nebula::json_quote(name) + "}",
+                answer, error);
+  }
+
+  // --- loading ---------------------------------------------------------------
+  int32_t ensure_loaded(std::string& error) {
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      if (loaded_) return NEBULA_OK;
+    }
+    std::lock_guard<std::mutex> loading(load_mutex_);
+    std::string answer;
+    std::string load_error;
+    if (module_call("Nebula.Storage", "settings.load", "{}", answer, load_error) != NEBULA_OK) {
+      error = "the settings cannot be read: " + load_error;
+      return NEBULA_E_STATE;
+    }
+    const auto envelope = nebula::parse_json(answer, nullptr);
+    const std::string text =
+        envelope && envelope->is_object() ? envelope->string_or("data") : std::string();
+    JsonValue settings = settings_document(text);
+    const std::string active = nebula::trim(settings.string_or("accountUUID"));
+    JsonValue account;
+    if (!active.empty()) {
+      JsonValue session;
+      if (vault_load("account-" + active, session)) account = session;
+    }
+    JsonValue pair;
+    if (vault_load("skins", pair)) {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      skins_pair_ = pair;
+    }
+    JsonValue servers;
+    std::string servers_error;
+    if (module_call("Nebula.Storage", "servers.load", "{}", answer, servers_error) == NEBULA_OK) {
+      const auto envelope_answer = nebula::parse_json(answer, nullptr);
+      const std::string data = envelope_answer && envelope_answer->is_object()
+                                   ? envelope_answer->string_or("data")
+                                   : std::string();
+      const auto document = nebula::parse_json(data, nullptr);
+      if (document && document->is_object()) servers = *document;
+    }
+    if (!servers.is_object()) {
+      servers = object_value();
+      JsonValue list;
+      list.kind = JsonValue::Kind::Array;
+      set_field(servers, "servers", std::move(list));
+    }
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      settings_ = std::move(settings);
+      account_ = std::move(account);
+      servers_ = std::move(servers);
+      loaded_ = true;
+    }
+    return refresh_locked(error);
+  }
+
+  // The Java this machine has: the one the player pinned, the runtime the
+  // launcher installed, then JAVA_HOME. Every candidate is started, so a Java
+  // 17 on the machine is refused with its own version rather than used.
+  JsonValue discover_java() const {
+    JsonValue java = object_value();
+    std::string candidate = nebula::trim(settings_.string_or("javaPath"));
+    const std::string install = host().path("install");
+    if (candidate.empty() && !install.empty()) {
+      candidate = nebula::path_join(nebula::path_join(install, "runtime"), "jre-8");
+    }
+    std::string problem;
+    std::string path;
+    std::string version;
+    bool found = false;
+    std::vector<std::string> candidates;
+    if (!candidate.empty()) candidates.push_back(candidate);
+    if (const char* home = std::getenv("JAVA_HOME")) {
+      const std::string text = nebula::trim(home);
+      if (!text.empty()) candidates.push_back(text);
+    }
+    for (const std::string& entry : candidates) {
+      std::string answer;
+      std::string error;
+      if (module_call("Nebula.Minecraft", "java.find",
+                      "{\"path\":" + nebula::json_quote(entry) + "}", answer, error) != NEBULA_OK) {
+        if (problem.empty()) problem = error;
+        continue;
+      }
+      const auto document = nebula::parse_json(answer, nullptr);
+      if (!document || !document->is_object()) continue;
+      path = document->string_or("path");
+      version = document->string_or("version");
+      found = true;
+      break;
+    }
+    set_field(java, "found", bool_value(found));
+    set_field(java, "path", text_value(path));
+    set_field(java, "version", text_value(version));
+    set_field(java, "problem", text_value(found ? "" : (problem.empty()
+                                                           ? "no Java 8 runtime is installed: one is "
+                                                             "downloaded when the game starts"
+                                                           : problem)));
+    return java;
+  }
+
+  // The installed client, as its own record and its own digest: a record that
+  // names a jar the disk does not have is not an installation.
+  JsonValue discover_client() const {
+    JsonValue client = object_value();
+    set_field(client, "installed", bool_value(false));
+    set_field(client, "healthy", bool_value(false));
+    set_field(client, "version", text_value(""));
+    set_field(client, "sha256", text_value(""));
+    set_field(client, "jar", text_value(""));
+    set_field(client, "detail", text_value("not installed"));
+    std::string answer;
+    std::string error;
+    if (module_call("Nebula.Storage", "record.load", "{\"name\":\"client\"}", answer, error) !=
+        NEBULA_OK) {
+      return client;
+    }
+    const auto envelope = nebula::parse_json(answer, nullptr);
+    if (!envelope || !envelope->is_object() || !envelope->bool_or("present", false)) return client;
+    const auto record = nebula::parse_json(envelope->string_or("data"), nullptr);
+    if (!record || !record->is_object()) return client;
+    const std::string version = nebula::trim(record->string_or("version"));
+    const std::string digest = nebula::lower(nebula::trim(record->string_or("sha256")));
+    set_field(client, "version", text_value(version));
+    set_field(client, "sha256", text_value(digest));
+    set_field(client, "jar", text_value(record->string_or("jar")));
+    if (version.empty() || !nebula::is_hex_digest(digest)) {
+      set_field(client, "detail", text_value("the client record does not name a verified jar"));
+      return client;
+    }
+    std::string check_answer;
+    std::string check_error;
+    if (module_call("Nebula.Minecraft", "client.check",
+                    "{\"gameDir\":" + nebula::json_quote(game_dir_lockfree()) +
+                        ",\"version\":" + nebula::json_quote(version) +
+                        ",\"sha256\":" + nebula::json_quote(digest) + "}",
+                    check_answer, check_error) != NEBULA_OK) {
+      set_field(client, "detail", text_value(check_error));
+      return client;
+    }
+    const auto check = nebula::parse_json(check_answer, nullptr);
+    const bool installed = check && check->bool_or("installed", false);
+    const bool healthy = check && check->bool_or("healthy", false);
+    set_field(client, "installed", bool_value(installed));
+    set_field(client, "healthy", bool_value(healthy));
+    if (check && check->is_object()) set_field(client, "jar", text_value(check->string_or("jar")));
+    set_field(client, "detail",
+              text_value(!installed ? "the client jar is not in the game folder"
+                                    : (healthy ? "client " + version + " is installed"
+                                               : "the client jar does not match its recorded digest")));
+    return client;
+  }
+
+  JsonValue discover_profile(const JsonValue& client) const {
+    JsonValue profile = object_value();
+    const std::string game_dir = game_dir_lockfree();
+    const std::string folder =
+        nebula::path_join(nebula::path_join(game_dir, "versions"), "1.8.9-forge");
+    const std::string json_path = nebula::path_join(folder, "1.8.9-forge.json");
+    std::string answer;
+    std::string error;
+    bool prepared = false;
+    if (module_call("Nebula.Storage", "stat", "{\"path\":" + nebula::json_quote(json_path) + "}",
+                    answer, error) == NEBULA_OK) {
+      const auto document = nebula::parse_json(answer, nullptr);
+      prepared = document && document->bool_or("exists", false) &&
+                 document->integer_or("bytes", 0) > 0;
+    }
+    set_field(profile, "name", text_value("1.8.9-forge"));
+    set_field(profile, "minecraft", text_value("1.8.9"));
+    set_field(profile, "forge", text_value(kForgeVersion));
+    set_field(profile, "dir", text_value(folder));
+    set_field(profile, "prepared", bool_value(prepared));
+    set_field(profile, "clientReady", bool_value(client.bool_or("installed", false) &&
+                                                client.bool_or("healthy", false)));
+    return profile;
+  }
+
+  JsonValue discover_optifine() const {
+    JsonValue optifine = object_value();
+    std::string answer;
+    std::string error;
+    const std::string mode = mode_of(settings_);
+    set_field(optifine, "mode", text_value(mode));
+    set_field(optifine, "required", bool_value(mode == "forge-optifine"));
+    set_field(optifine, "installed", bool_value(false));
+    set_field(optifine, "version", text_value(""));
+    set_field(optifine, "file", text_value(""));
+    set_field(optifine, "path", text_value(""));
+    set_field(optifine, "pageUrl", text_value("https://optifine.net/downloads"));
+    set_field(optifine, "detail", text_value(""));
+    if (module_call("Nebula.Minecraft", "optifine.info",
+                    "{\"gameDir\":" + nebula::json_quote(game_dir_lockfree()) + "}", answer,
+                    error) != NEBULA_OK) {
+      set_field(optifine, "detail", text_value(error));
+      return optifine;
+    }
+    const auto document = nebula::parse_json(answer, nullptr);
+    if (!document || !document->is_object()) return optifine;
+    const bool installed = document->bool_or("installed", false);
+    set_field(optifine, "installed", bool_value(installed));
+    set_field(optifine, "version", text_value(document->string_or("version")));
+    set_field(optifine, "file", text_value(document->string_or("file")));
+    set_field(optifine, "path", text_value(document->string_or("path")));
+    set_field(optifine, "pageUrl", text_value(document->string_or("pageUrl")));
+    const JsonValue* known = document->get("known");
+    const std::string known_file = known != nullptr ? known->string_or("file") : std::string();
+    std::string detail;
+    if (mode == "forge-optifine" && !installed) {
+      detail = "OptiFine is not installed: open the official page, download " +
+               (known_file.empty() ? std::string("the file") : known_file) +
+               " and choose it here";
+    } else if (mode == "forge-optifine") {
+      detail = "OptiFine " + document->string_or("version") + " is installed and verified";
+    } else if (installed) {
+      detail = "OptiFine is installed, and the plain Forge mode removes it on the next launch";
+    }
+    set_field(optifine, "detail", text_value(detail));
+    return optifine;
+  }
+
+  // The whole state, recomputed from the disk and the modules. It is called on
+  // load, after every action and on Refresh, and never on the window's poll:
+  // a poll that hashed the client jar would spin a disk for nothing.
+  int32_t refresh_locked(std::string& error) {
+    JsonValue java;
+    JsonValue client;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      java = discover_java();
+    }
+    client = discover_client();
+    JsonValue profile = discover_profile(client);
+    JsonValue optifine;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      optifine = discover_optifine();
+    }
+    JsonValue integrity = object_value();
+    const bool installed = client.bool_or("installed", false);
+    const bool healthy = client.bool_or("healthy", false);
+    set_field(integrity, "status",
+              text_value(!installed ? "not-installed" : (healthy ? "ok" : "mismatch")));
+    set_field(integrity, "detail",
+              text_value(!installed ? "the client is not installed"
+                                    : (healthy ? "every file matches its checksum"
+                                               : client.string_or("detail"))));
+    JsonValue last_launch = object_value();
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      const std::string at = nebula::trim(settings_.string_or("lastLaunchAt"));
+      set_field(last_launch, "present", bool_value(!at.empty()));
+      set_field(last_launch, "at", text_value(at));
+      set_field(last_launch, "mode", text_value(settings_.string_or("lastLaunchMode")));
+      set_field(last_launch, "client", text_value(settings_.string_or("lastLaunchVersion")));
+      set_field(last_launch, "minecraft", text_value("1.8.9"));
+      set_field(last_launch, "exitCode",
+                integer_value(settings_.integer_or("lastExitCode", 0)));
+      set_field(last_launch, "uptimeMs", integer_value(settings_.integer_or("lastUptimeMs", 0)));
+      set_field(last_launch, "exited", bool_value(settings_.bool_or("lastExited", false)));
+    }
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      java_ = std::move(java);
+      client_ = std::move(client);
+      profile_ = std::move(profile);
+      optifine_ = std::move(optifine);
+      integrity_ = std::move(integrity);
+      last_launch_ = std::move(last_launch);
+    }
+    error.clear();
     return NEBULA_OK;
   }
 
-  int32_t settings_set(const JsonValue& args, std::string& out, std::string& error) const {
-    const std::string merged = normalized_settings(args);
-    // The patch is what Storage writes: one document, replaced atomically, so a
-    // half-written settings file cannot exist.
+  int32_t refresh(std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    if (int32_t status = refresh_locked(error); status != NEBULA_OK) return status;
+    out = state_json();
+    host().emit("core:state", out);
+    return NEBULA_OK;
+  }
+
+  // The mode the player chose: Forge alone, or Forge with OptiFine.
+  static std::string mode_of(const JsonValue& settings) {
+    return nebula::lower(nebula::trim(settings.string_or("mode"))) == "forge-optifine"
+               ? "forge-optifine"
+               : "forge";
+  }
+
+  std::string mode_label_of(const JsonValue& settings) const {
+    return mode_of(settings) == "forge-optifine" ? "Forge + OptiFine" : "Forge";
+  }
+
+  // The active session's Minecraft token, and the identity the game is started
+  // as. It never leaves this module except into the game's command line.
+  JsonValue session_lockfree() const { return account_; }
+
+  JsonValue account_view_locked() const {
+    JsonValue view = object_value();
+    const std::string uuid = nebula::trim(account_.string_or("uuid"));
+    const bool signed_in = !uuid.empty();
+    set_field(view, "signedIn", bool_value(signed_in));
+    set_field(view, "name", text_value(signed_in ? account_.string_or("name") : ""));
+    set_field(view, "uuid", text_value(signed_in ? uuid : ""));
+    set_field(view, "skin", text_value(signed_in ? account_.string_or("skin") : ""));
+    const bool entitled = signed_in && account_.bool_or("entitled", false);
+    set_field(view, "entitled", bool_value(entitled));
+    set_field(view, "tokenExpires", text_value(signed_in ? account_.string_or("expiresAt") : ""));
+    std::string status = "signed-out";
+    std::string detail = "no Microsoft account is signed in";
+    if (signed_in) {
+      status = entitled ? "ready" : "no-license";
+      detail = entitled ? "Minecraft Java Edition" : "this account does not own Minecraft Java Edition";
+    }
+    set_field(view, "status", text_value(status));
+    set_field(view, "detail", text_value(detail));
+    return view;
+  }
+
+  JsonValue sign_in_document_locked() const {
+    JsonValue document = object_value();
+    set_field(document, "state", text_value(sign_in_state_));
+    set_field(document, "detail", text_value(sign_in_detail_));
+    return document;
+  }
+
+  std::string state_json() const {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    JsonValue document = object_value();
+    set_field(document, "launcherVersion", text_value("1.0.0"));
+    set_field(document, "platform", text_value(platform_text()));
+    set_field(document, "installDir", text_value(host().path("install")));
+    set_field(document, "logFile", text_value(host().path("logs") + "/launcher.log"));
+    set_field(document, "gameDir", text_value(game_dir_lockfree()));
+    set_field(document, "settings", settings_);
+    set_field(document, "memoryMB", integer_value(settings_.integer_or("memoryMB", 2048)));
+    set_field(document, "language", text_value(settings_.string_or("language")));
+    set_field(document, "mode", text_value(mode_of(settings_)));
+    set_field(document, "modeLabel", text_value(mode_label_of(settings_)));
+    set_field(document, "windowWidth", integer_value(settings_.integer_or("windowWidth", 854)));
+    set_field(document, "windowHeight", integer_value(settings_.integer_or("windowHeight", 480)));
+    set_field(document, "jvmArgs", text_value(settings_.string_or("jvmArgs")));
+    set_field(document, "animations", bool_value(settings_.bool_or("animations", true)));
+    set_field(document, "skipIntegrity", bool_value(settings_.bool_or("skipIntegrity", false)));
+    set_field(document, "java", java_);
+    set_field(document, "client", client_);
+    set_field(document, "profile", profile_);
+    set_field(document, "optifine", optifine_);
+    set_field(document, "integrity", integrity_);
+    set_field(document, "lastLaunch", last_launch_);
+    set_field(document, "servers", servers_view());
+    set_field(document, "update", update_);
+    set_field(document, "account", account_view_locked());
+    set_field(document, "accounts", accounts_);
+    set_field(document, "signIn", sign_in_document_locked());
+    set_field(document, "skins", skins_view_);
+    JsonValue nebula_account = object_value();
+    set_field(nebula_account, "configured", bool_value(false));
+    set_field(nebula_account, "status", text_value("not_configured"));
+    set_field(nebula_account, "detail",
+              text_value("this build has no Nebula Account panel address"));
+    set_field(document, "nebulaAccount", nebula_account);
+    set_field(document, "run", nebula::parse_json(status_json(), nullptr).value_or(object_value()));
+    std::string problems;
+    for (const char* module : {"Nebula.Security", "Nebula.Network", "Nebula.Storage",
+                                "Nebula.Minecraft", "Nebula.Auth", "Nebula.Skins"}) {
+      if (host().available(module)) continue;
+      if (!problems.empty()) problems += ",";
+      problems += nebula::json_quote(module);
+    }
+    set_field(document, "problems",
+              nebula::parse_json("[" + problems + "]", nullptr).value_or(JsonValue{}));
+    return nebula::json_write(document);
+  }
+
+  // The settings the launcher keeps, one document in its own data folder.
+  int32_t settings_get(std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    out = nebula::json_write(settings_);
+    return NEBULA_OK;
+  }
+
+  // One settings change: the patch is merged into the document the launcher
+  // keeps, so a field the window did not send is not lost.
+  int32_t save_settings(const JsonValue& patch, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    JsonValue document;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      document = settings_;
+    }
+    for (const auto& field : patch.object) set_field(document, field.first, field.second);
+    const std::string merged = normalized_settings(document);
     std::string answer;
-    const int32_t status =
-        module_call("Nebula.Storage", "settings.patch", "{\"json\":" + merged + "}", answer, error);
-    if (status != NEBULA_OK) return status;
-    out = merged;
+    std::string patch_error;
+    if (module_call("Nebula.Storage", "settings.patch", "{\"json\":" + merged + "}", answer,
+                    patch_error) != NEBULA_OK) {
+      error = "the settings cannot be written: " + patch_error;
+      return NEBULA_E_IO;
+    }
+    const auto parsed = nebula::parse_json(merged, nullptr);
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      if (parsed && parsed->is_object()) settings_ = *parsed;
+    }
+    return NEBULA_OK;
+  }
+
+  int32_t settings_set(const JsonValue& args, std::string& out, std::string& error) {
+    if (int32_t status = save_settings(args, error); status != NEBULA_OK) return status;
+    out = state_json();
+    host().emit("core:state", out);
     return NEBULA_OK;
   }
 
@@ -274,44 +783,1592 @@ class Core final : public nebula::Module {
                        out, error);
   }
 
-  // The document the window renders: the settings it edits, and the answer of
-  // every module that has something to say about this machine. A module that is
-  // not loaded is a sentence in `problems`, never a missing key.
-  int32_t state(const JsonValue& args, std::string& out, std::string& error) const {
-    std::string settings_answer;
-    if (settings_get(settings_answer, error) != NEBULA_OK) return NEBULA_E_STATE;
-    std::string problems;
-    auto note = [&problems](std::string_view module) {
-      if (!problems.empty()) problems += ",";
-      problems += nebula::json_quote(module);
-    };
-    for (const char* module : {"Nebula.Security", "Nebula.Network", "Nebula.Storage",
-                                "Nebula.Minecraft", "Nebula.Auth", "Nebula.Skins"}) {
-      if (!host().available(module)) note(module);
-    }
-    const JsonValue* settings = nullptr;
-    const auto parsed = nebula::parse_json(settings_answer, nullptr);
-    if (parsed) settings = &*parsed;
-    std::string document = "{\"launcherVersion\":" + nebula::json_quote("1.0.0") +
-                            ",\"settings\":" + settings_answer +
-                            ",\"platform\":" + nebula::json_quote(platform_text());
-    if (settings != nullptr) {
-      document += ",\"memoryMB\":" + std::to_string(settings->integer_or("memoryMB", 2048));
-      document += ",\"language\":" + nebula::json_quote(settings->string_or("language"));
-      document += ",\"gameDir\":" + nebula::json_quote(settings->string_or("gameDir"));
-    }
-    document += ",\"problems\":[" + problems + "]";
-    // The favourites, and whether the player has a client installed are the
-    // two things the window asks for on its first paint.
-    std::string servers;
-    std::string ignored;
-    if (module_call("Nebula.Storage", "servers.load", "{}", servers, ignored) == NEBULA_OK) {
-      document += ",\"servers\":" + servers;
-    }
-    document += ",\"run\":" + status_json();
-    document += "}";
-    out = document;
+  // The document the window renders: the settings it edits, the account, the
+  // favourites and the answer of every module that has something to say about
+  // this machine. A module that is not loaded is a sentence in `problems`,
+  // never a missing key.
+  int32_t state(const JsonValue& args, std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    out = state_json();
     return NEBULA_OK;
+  }
+
+  // -------------------------------------------------------------------------
+  // The Microsoft account
+  // -------------------------------------------------------------------------
+  // The chain itself is Nebula.Auth's: this module drives it in order and keeps
+  // what came out of it, in Nebula.Security's vault. No token is written to the
+  // log, to an event or to the document the window renders.
+  std::string microsoft_client_id() const {
+    const std::string given = nebula::trim(settings_.string_or("microsoftClientId"));
+    return given.empty() ? std::string(kMicrosoftClientID) : given;
+  }
+
+  int32_t call_auth(std::string_view command, const std::string& args, std::string& out,
+                    std::string& error) const {
+    return module_call("Nebula.Auth", command, args, out, error);
+  }
+
+  static std::string iso_after(long long seconds) {
+    const std::time_t when = std::time(nullptr) + static_cast<std::time_t>(seconds);
+    std::tm parts{};
+#ifdef _WIN32
+    gmtime_s(&parts, &when);
+#else
+    gmtime_r(&when, &parts);
+#endif
+    char text[32] = {0};
+    std::snprintf(text, sizeof(text), "%04d-%02d-%02dT%02d:%02d:%02dZ", parts.tm_year + 1900,
+                  parts.tm_mon + 1, parts.tm_mday, parts.tm_hour, parts.tm_min, parts.tm_sec);
+    return text;
+  }
+
+  static std::string iso_now() { return iso_after(0); }
+
+  static bool open_url(const std::string& url) {
+#ifdef _WIN32
+    if (url.empty()) return false;
+    const std::wstring wide = to_wide(url);
+    const HINSTANCE result = ShellExecuteW(nullptr, L"open", wide.c_str(), nullptr, nullptr,
+                                          SW_SHOWNORMAL);
+    return reinterpret_cast<std::intptr_t>(result) > 32;
+#else
+    return false;
+#endif
+  }
+
+#ifdef _WIN32
+  static std::wstring to_wide(std::string_view utf8) {
+    if (utf8.empty()) return {};
+    const int size =
+        MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+    if (size <= 0) return {};
+    std::wstring wide(static_cast<size_t>(size), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), wide.data(), size);
+    return wide;
+  }
+#endif
+
+  // The session a sign-in produced, as it is kept in the vault: the Minecraft
+  // token, the pair that renews it, and the identity the game is started as.
+  static JsonValue session_document(const JsonValue& token, const JsonValue& chain) {
+    JsonValue document = object_value();
+    const JsonValue* profile = chain.get("profile");
+    const JsonValue* minecraft = chain.get("minecraft");
+    set_field(document, "uuid", text_value(profile != nullptr ? profile->string_or("id")
+                                                             : std::string()));
+    set_field(document, "name", text_value(profile != nullptr ? profile->string_or("name")
+                                                             : std::string()));
+    set_field(document, "skin", text_value(profile != nullptr ? profile->string_or("skin")
+                                                             : std::string()));
+    set_field(document, "access", text_value(token.string_or("accessToken")));
+    set_field(document, "refresh", text_value(token.string_or("refreshToken")));
+    set_field(document, "minecraft", text_value(minecraft != nullptr
+                                                   ? minecraft->string_or("token")
+                                                   : std::string()));
+    set_field(document, "expiresAt",
+              text_value(iso_after(minecraft != nullptr ? minecraft->integer_or("expiresIn", 0)
+                                                       : 0)));
+    set_field(document, "entitled", bool_value(chain.bool_or("entitled", false)));
+    set_field(document, "xuid", text_value(chain.string_or("xuid")));
+    set_field(document, "signedInAt", text_value(iso_now()));
+    return document;
+  }
+
+  // The switcher's entries, from what the launcher remembers about accounts.
+  void remember_account_locked(const JsonValue& session) {
+    JsonValue list = accounts_;
+    if (!list.is_array()) list.kind = JsonValue::Kind::Array;
+    const std::string uuid = nebula::trim(session.string_or("uuid"));
+    const std::string name = nebula::trim(session.string_or("name"));
+    bool replaced = false;
+    for (JsonValue& entry : list.array) {
+      if (!entry.is_object()) continue;
+      if (!nebula::equal_fold(entry.string_or("uuid"), uuid)) continue;
+      set_field(entry, "name", text_value(name));
+      replaced = true;
+    }
+    if (!replaced) {
+      JsonValue entry = object_value();
+      set_field(entry, "uuid", text_value(uuid));
+      set_field(entry, "name", text_value(name));
+      list.array.push_back(std::move(entry));
+    }
+    accounts_ = std::move(list);
+  }
+
+  int32_t account_signin(std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      if (sign_in_state_ == "waiting") {
+        error = "a sign-in is already waiting for the browser";
+        return NEBULA_E_STATE;
+      }
+      sign_in_state_ = "waiting";
+      sign_in_detail_ = "the browser is open: finish the sign-in there";
+      sign_in_cancel_ = false;
+    }
+    void* task = host().post("core:signin", &Core::sign_in_task, this);
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      sign_in_task_ = task;
+      if (task == nullptr) {
+        sign_in_state_ = "idle";
+        sign_in_detail_ = "";
+        error = "the sign-in cannot be started";
+        return NEBULA_E_STATE;
+      }
+    }
+    out = state_json();
+    host().emit("core:state", out);
+    return NEBULA_OK;
+  }
+
+  static void NEBULA_CALL sign_in_task(void* user) {
+    if (user == nullptr) return;
+    static_cast<Core*>(user)->run_sign_in();
+  }
+
+  // One attempt, in the order docs/AUTH.md states: PKCE, the loopback listener,
+  // Microsoft's own page, the code, the token, then the Xbox Live, XSTS,
+  // Minecraft, entitlement and profile chain. A refusal stops it with that
+  // sentence, and the window shows it on the account row.
+  void run_sign_in() {
+    std::string failure;
+    do {
+      std::string pkce;
+      if (call_auth("pkce", "{}", pkce, failure) != NEBULA_OK) break;
+      const auto pkce_document = nebula::parse_json(pkce, nullptr);
+      const std::string verifier =
+          pkce_document ? pkce_document->string_or("verifier") : std::string();
+      const std::string challenge =
+          pkce_document ? pkce_document->string_or("challenge") : std::string();
+      if (verifier.empty() || challenge.empty()) {
+        failure = "the verifier cannot be generated";
+        break;
+      }
+      // The state is drawn from the verifier's own random bytes: it is
+      // unguessable, one per attempt, and never reused.
+      const std::string state = challenge.substr(0, challenge.size() < 24 ? challenge.size() : 24);
+      std::string listener;
+      if (call_auth("loopback.start", "{\"port\":0}", listener, failure) != NEBULA_OK) break;
+      const auto listener_document = nebula::parse_json(listener, nullptr);
+      const std::string redirect =
+          listener_document ? listener_document->string_or("redirectUri") : std::string();
+      if (redirect.empty()) {
+        failure = "the loopback listener has no address";
+        break;
+      }
+      std::string page;
+      const std::string request =
+          "{\"clientId\":" + nebula::json_quote(microsoft_client_id()) +
+          ",\"redirectUri\":" + nebula::json_quote(redirect) +
+          ",\"state\":" + nebula::json_quote(state) +
+          ",\"challenge\":" + nebula::json_quote(challenge) + "}";
+      if (call_auth("authorize.url", request, page, failure) != NEBULA_OK) break;
+      const auto page_document = nebula::parse_json(page, nullptr);
+      const std::string url = page_document ? page_document->string_or("url") : std::string();
+      if (url.empty()) {
+        failure = "Microsoft's page has no address";
+        break;
+      }
+      if (!open_url(url)) {
+        failure = "the browser cannot be opened";
+        break;
+      }
+      std::string waited;
+      if (call_auth("loopback.wait",
+                     "{\"state\":" + nebula::json_quote(state) + ",\"timeoutMs\":600000}",
+                     waited, failure) != NEBULA_OK) {
+        break;
+      }
+      const auto waited_document = nebula::parse_json(waited, nullptr);
+      const std::string code = waited_document ? waited_document->string_or("code") : std::string();
+      if (code.empty()) {
+        failure = "the browser returned no code";
+        break;
+      }
+      std::string token;
+      const std::string exchange =
+          "{\"clientId\":" + nebula::json_quote(microsoft_client_id()) +
+          ",\"code\":" + nebula::json_quote(code) +
+          ",\"redirectUri\":" + nebula::json_quote(redirect) +
+          ",\"verifier\":" + nebula::json_quote(verifier) + "}";
+      if (call_auth("token.exchange", exchange, token, failure) != NEBULA_OK) break;
+      const auto token_document = nebula::parse_json(token, nullptr);
+      if (!token_document || token_document->is_null()) {
+        failure = "the token answer cannot be read";
+        break;
+      }
+      std::string chained;
+      if (call_auth("chain",
+                     "{\"accessToken\":" +
+                         nebula::json_quote(token_document->string_or("accessToken")) + "}",
+                     chained, failure) != NEBULA_OK) {
+        break;
+      }
+      const auto chain_document = nebula::parse_json(chained, nullptr);
+      if (!chain_document || !chain_document->is_object()) {
+        failure = "the Minecraft chain answered nothing";
+        break;
+      }
+      const JsonValue session = session_document(*token_document, *chain_document);
+      const std::string uuid = nebula::trim(session.string_or("uuid"));
+      if (uuid.empty()) {
+        failure = "the Minecraft profile has no UUID";
+        break;
+      }
+      if (!vault_save("account-" + uuid, session)) {
+        failure = "the session cannot be stored";
+        break;
+      }
+      JsonValue patch = object_value();
+      set_field(patch, "accountUUID", text_value(uuid));
+      std::string settings_error;
+      save_settings(patch, settings_error);
+      {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        account_ = session;
+        remember_account_locked(session);
+      }
+    } while (false);
+    finish_sign_in(failure);
+  }
+
+  void finish_sign_in(const std::string& failure) {
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      sign_in_task_ = nullptr;
+      sign_in_state_ = "idle";
+      sign_in_detail_ = failure;
+    }
+    if (!failure.empty()) host().error("sign-in: " + failure);
+    std::string ignored;
+    refresh_locked(ignored);
+    const std::string document = state_json();
+    host().emit("core:state", document);
+    if (!failure.empty()) {
+      host().emit("core:error",
+                  "{\"code\":\"account\",\"message\":" + nebula::json_quote(failure) + "}");
+    }
+  }
+
+  int32_t account_cancel(std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    bool waiting = false;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      waiting = sign_in_state_ == "waiting";
+      sign_in_cancel_ = true;
+    }
+    if (waiting) {
+      // The listener is closed, so a code that arrives afterwards has nowhere
+      // to come back to, and the attempt ends on its own sentence.
+      std::string answer;
+      std::string stop_error;
+      call_auth("loopback.stop", "{}", answer, stop_error);
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      sign_in_state_ = "idle";
+      sign_in_detail_ = "the sign-in was cancelled";
+    }
+    out = state_json();
+    host().emit("core:state", out);
+    return NEBULA_OK;
+  }
+
+  int32_t account_signout(std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    std::string uuid;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      uuid = nebula::trim(account_.string_or("uuid"));
+    }
+    if (!uuid.empty()) {
+      vault_remove("account-" + uuid);
+      JsonValue patch = object_value();
+      set_field(patch, "accountUUID", text_value(""));
+      std::string settings_error;
+      save_settings(patch, settings_error);
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      account_ = object_value();
+      JsonValue kept;
+      kept.kind = JsonValue::Kind::Array;
+      for (const JsonValue& entry : accounts_.array) {
+        if (entry.is_object() && nebula::equal_fold(entry.string_or("uuid"), uuid)) continue;
+        kept.array.push_back(entry);
+      }
+      accounts_ = std::move(kept);
+    }
+    out = state_json();
+    host().emit("core:state", out);
+    return NEBULA_OK;
+  }
+
+  int32_t account_switch(const JsonValue& args, std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    const std::string uuid = nebula::trim(args.string_or("uuid"));
+    if (uuid.empty()) {
+      error = "account.switch needs the account's UUID";
+      return NEBULA_E_ARGUMENT;
+    }
+    JsonValue session;
+    if (!vault_load("account-" + uuid, session)) {
+      error = "that account is not stored on this machine";
+      return NEBULA_E_NOT_FOUND;
+    }
+    JsonValue patch = object_value();
+    set_field(patch, "accountUUID", text_value(uuid));
+    std::string settings_error;
+    save_settings(patch, settings_error);
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      account_ = session;
+    }
+    out = state_json();
+    host().emit("core:state", out);
+    return NEBULA_OK;
+  }
+
+  int32_t account_refresh(std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    JsonValue session;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      session = account_;
+    }
+    if (nebula::trim(session.string_or("uuid")).empty()) {
+      error = "no account is signed in";
+      return NEBULA_E_STATE;
+    }
+    void* task = host().post("core:refresh", &Core::refresh_task, this);
+    if (task == nullptr) {
+      error = "the session cannot be renewed";
+      return NEBULA_E_STATE;
+    }
+    out = state_json();
+    return NEBULA_OK;
+  }
+
+  static void NEBULA_CALL refresh_task(void* user) {
+    if (user == nullptr) return;
+    static_cast<Core*>(user)->run_refresh();
+  }
+
+  // The session is renewed without the browser: the refresh token is the one
+  // that renews the Microsoft token, and the whole chain behind it follows.
+  void run_refresh() {
+    std::string failure;
+    JsonValue session;
+    do {
+      {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        session = account_;
+      }
+      const std::string uuid = nebula::trim(session.string_or("uuid"));
+      const std::string refresh = nebula::trim(session.string_or("refresh"));
+      if (uuid.empty() || refresh.empty()) {
+        failure = "no account is signed in";
+        break;
+      }
+      std::string token;
+      if (call_auth("token.refresh",
+                     "{\"clientId\":" + nebula::json_quote(microsoft_client_id()) +
+                         ",\"refreshToken\":" + nebula::json_quote(refresh) + "}",
+                     token, failure) != NEBULA_OK) {
+        break;
+      }
+      const auto token_document = nebula::parse_json(token, nullptr);
+      if (!token_document || token_document->is_null()) {
+        failure = "the renewed token cannot be read";
+        break;
+      }
+      std::string chained;
+      if (call_auth("chain",
+                     "{\"accessToken\":" +
+                         nebula::json_quote(token_document->string_or("accessToken")) + "}",
+                     chained, failure) != NEBULA_OK) {
+        break;
+      }
+      const auto chain_document = nebula::parse_json(chained, nullptr);
+      if (!chain_document || !chain_document->is_object()) {
+        failure = "the Minecraft chain answered nothing";
+        break;
+      }
+      JsonValue renewed = session_document(*token_document, *chain_document);
+      if (!vault_save("account-" + uuid, renewed)) {
+        failure = "the renewed session cannot be stored";
+        break;
+      }
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      account_ = renewed;
+      remember_account_locked(renewed);
+    } while (false);
+    if (!failure.empty()) {
+      host().warn("session: " + failure);
+      host().emit("core:error",
+                  "{\"code\":\"account\",\"message\":" + nebula::json_quote(failure) + "}");
+    }
+    std::string ignored;
+    refresh_locked(ignored);
+    const std::string document = state_json();
+    host().emit("core:state", document);
+  }
+
+  // -------------------------------------------------------------------------
+  // Nebula Skins
+  // -------------------------------------------------------------------------
+  // The Microsoft sign-in stays exactly where it is: this section never sees a
+  // Microsoft token and never sends one anywhere. What it holds is the Skins
+  // service's own pair, in its own vault entry next to the account's.
+  std::string skins_base_url() const {
+    const std::string given = nebula::trim(settings_.string_or("skinsBaseUrl"));
+    return given.empty() ? std::string(kSkinsBaseURL) : given;
+  }
+
+  std::string skins_access() const {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    return nebula::trim(skins_pair_.string_or("access"));
+  }
+
+  void publish_skins() {
+    const std::string document = state_json();
+    host().emit("core:state", document);
+  }
+
+  void set_skins_view(const std::string& status, const std::string& detail) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    set_field(skins_view_, "status", text_value(status));
+    set_field(skins_view_, "detail", text_value(detail));
+  }
+
+  int32_t skins_connect(std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    std::string uuid;
+    std::string name;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      uuid = nebula::trim(account_.string_or("uuid"));
+      name = nebula::trim(account_.string_or("name"));
+      if (skins_linking_) {
+        error = "a Nebula Skins connection is already waiting";
+        return NEBULA_E_STATE;
+      }
+      skins_linking_ = true;
+      skins_cancel_ = false;
+      skins_code_.clear();
+      skins_url_.clear();
+      skins_detail_.clear();
+      set_field(skins_view_, "status", text_value("waiting"));
+      set_field(skins_view_, "detail", text_value(""));
+      set_field(skins_view_, "code", text_value(""));
+      set_field(skins_view_, "url", text_value(""));
+    }
+    if (uuid.empty()) {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      skins_linking_ = false;
+      set_field(skins_view_, "status", text_value("idle"));
+      error = "sign in with Microsoft first: the connection uses that identity";
+      return NEBULA_E_STATE;
+    }
+    void* task = host().post("core:skins", &Core::skins_task, this);
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      skins_task_ = task;
+      if (task == nullptr) {
+        skins_linking_ = false;
+        set_field(skins_view_, "status", text_value("idle"));
+        error = "the Nebula Skins connection cannot be started";
+        return NEBULA_E_STATE;
+      }
+    }
+    out = state_json();
+    publish_skins();
+    return NEBULA_OK;
+  }
+
+  static void NEBULA_CALL skins_task(void* user) {
+    if (user == nullptr) return;
+    static_cast<Core*>(user)->run_skins_link();
+  }
+
+  // One attempt: the code the player types on the site, then a poll every two
+  // seconds until the site confirms it, the code expires or the player stops.
+  void run_skins_link() {
+    std::string failure;
+    do {
+      std::string uuid;
+      std::string name;
+      {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        uuid = nebula::trim(account_.string_or("uuid"));
+        name = nebula::trim(account_.string_or("name"));
+      }
+      std::string answer;
+      const std::string request =
+          "{\"baseUrl\":" + nebula::json_quote(skins_base_url()) +
+          ",\"minecraftUuid\":" + nebula::json_quote(uuid) +
+          ",\"name\":" + nebula::json_quote(name) + "}";
+      if (module_call("Nebula.Skins", "link.start", request, answer, failure) != NEBULA_OK) break;
+      const auto start = nebula::parse_json(answer, nullptr);
+      const std::string state = start ? start->string_or("state") : std::string();
+      if (state.empty()) {
+        failure = "the service returned no linking code";
+        break;
+      }
+      {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        skins_code_ = start->string_or("code");
+        skins_url_ = start->string_or("url");
+        set_field(skins_view_, "code", text_value(skins_code_));
+        set_field(skins_view_, "url", text_value(skins_url_));
+      }
+      publish_skins();
+      const std::string poll_request =
+          "{\"baseUrl\":" + nebula::json_quote(skins_base_url()) +
+          ",\"state\":" + nebula::json_quote(state) + "}";
+      bool confirmed = false;
+      for (int attempt = 0; attempt < 300; ++attempt) {
+        if (skins_cancel_) {
+          failure = "the Nebula Skins connection was cancelled";
+          break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2000));
+        std::string polled;
+        std::string poll_error;
+        if (module_call("Nebula.Skins", "link.poll", poll_request, polled, poll_error) !=
+            NEBULA_OK) {
+          // A blip is not the end of the attempt: the code is still good.
+          host().warn("skins: the poll did not reach the service: " + poll_error);
+          continue;
+        }
+        const auto poll = nebula::parse_json(polled, nullptr);
+        const std::string status = poll ? nebula::lower(poll->string_or("status")) : std::string();
+        if (status == "pending") continue;
+        if (status != "confirmed") {
+          failure = status == "expired" ? "the linking code expired: connect again"
+                                        : "the link answered " + status;
+          break;
+        }
+        const JsonValue* tokens = poll->get("tokens");
+        const JsonValue* user = poll->get("user");
+        if (tokens == nullptr || !tokens->is_object()) {
+          failure = "the service confirmed the link without a session";
+          break;
+        }
+        JsonValue pair = object_value();
+        set_field(pair, "baseUrl", text_value(skins_base_url()));
+        set_field(pair, "access", text_value(tokens->string_or("access")));
+        set_field(pair, "refresh", text_value(tokens->string_or("refresh")));
+        set_field(pair, "expiresAt", text_value(tokens->string_or("expiresAt")));
+        set_field(pair, "uuid", text_value(user != nullptr ? user->string_or("uuid")
+                                                          : std::string()));
+        set_field(pair, "name", text_value(user != nullptr ? user->string_or("name")
+                                                          : std::string()));
+        if (!vault_save("skins", pair)) {
+          failure = "the Nebula Skins session cannot be stored";
+          break;
+        }
+        {
+          std::lock_guard<std::mutex> lock(state_mutex_);
+          skins_pair_ = pair;
+        }
+        confirmed = true;
+        break;
+      }
+      if (!confirmed && failure.empty()) failure = "the linking code expired: connect again";
+      if (!failure.empty()) break;
+      std::string sync_error;
+      if (sync_skins(sync_error) != NEBULA_OK) failure = sync_error;
+    } while (false);
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      skins_linking_ = false;
+      skins_task_ = nullptr;
+      skins_code_.clear();
+      skins_url_.clear();
+      set_field(skins_view_, "code", text_value(""));
+      set_field(skins_view_, "url", text_value(""));
+      if (!failure.empty()) {
+        const bool cancelled = failure.find("cancelled") != std::string::npos;
+        set_field(skins_view_, "status", text_value(cancelled ? "idle" : "error"));
+        set_field(skins_view_, "detail", text_value(cancelled ? "" : failure));
+      }
+    }
+    if (!failure.empty()) host().warn("skins: " + failure);
+    publish_skins();
+  }
+
+  int32_t skins_cancel(std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      skins_cancel_ = true;
+    }
+    out = state_json();
+    return NEBULA_OK;
+  }
+
+  int32_t skins_disconnect(std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      skins_cancel_ = true;
+    }
+    std::string answer;
+    std::string logout_error;
+    const std::string refresh = nebula::trim(skins_pair_.string_or("refresh"));
+    if (!refresh.empty()) {
+      module_call("Nebula.Skins", "session.logout",
+                  "{\"baseUrl\":" + nebula::json_quote(skins_base_url()) +
+                      ",\"refreshToken\":" + nebula::json_quote(refresh) + "}",
+                  answer, logout_error);
+    }
+    vault_remove("skins");
+    std::string client_error;
+    module_call("Nebula.Skins", "client.remove",
+                "{\"gameDir\":" + nebula::json_quote(game_dir_lockfree()) + "}", answer,
+                client_error);
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      skins_pair_ = object_value();
+      skins_view_ = object_value();
+      set_field(skins_view_, "configured", bool_value(true));
+      set_field(skins_view_, "linked", bool_value(false));
+      set_field(skins_view_, "status", text_value("idle"));
+      set_field(skins_view_, "detail", text_value(""));
+      set_field(skins_view_, "code", text_value(""));
+      set_field(skins_view_, "url", text_value(""));
+    }
+    out = state_json();
+    publish_skins();
+    return NEBULA_OK;
+  }
+
+  int32_t skins_refresh(std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    if (nebula::trim(skins_pair_.string_or("access")).empty()) {
+      error = "connect to Nebula Skins first";
+      return NEBULA_E_STATE;
+    }
+    if (int32_t status = sync_skins(error); status != NEBULA_OK) return status;
+    out = state_json();
+    publish_skins();
+    return NEBULA_OK;
+  }
+
+  // The profile, the current skin and the last skins, then the one file the mod
+  // reads: the game draws the skins of Nebula's players from it.
+  int32_t sync_skins(std::string& error) {
+    const std::string access = skins_access();
+    if (access.empty()) {
+      error = "connect to Nebula Skins first";
+      return NEBULA_E_STATE;
+    }
+    const std::string base = skins_base_url();
+    std::string answer;
+    if (module_call("Nebula.Skins", "me",
+                    "{\"baseUrl\":" + nebula::json_quote(base) +
+                        ",\"accessToken\":" + nebula::json_quote(access) + "}",
+                    answer, error) != NEBULA_OK) {
+      return NEBULA_E_NETWORK;
+    }
+    const auto profile = nebula::parse_json(answer, nullptr);
+    const JsonValue* user = profile ? profile->get("user") : nullptr;
+    if (user == nullptr || !user->is_object()) {
+      error = "the Skins service answered no profile";
+      return NEBULA_E_INTEGRITY;
+    }
+    JsonValue history;
+    history.kind = JsonValue::Kind::Array;
+    std::string list_answer;
+    std::string list_error;
+    if (module_call("Nebula.Skins", "skins.list",
+                    "{\"baseUrl\":" + nebula::json_quote(base) +
+                        ",\"accessToken\":" + nebula::json_quote(access) + "}",
+                    list_answer, list_error) == NEBULA_OK) {
+      const auto document = nebula::parse_json(list_answer, nullptr);
+      const JsonValue* list = document ? document->get("skins") : nullptr;
+      if (list != nullptr && list->is_array()) history = *list;
+    } else {
+      // A history that cannot be read is a logged refusal: the current skin is
+      // already known, and the page shows it without the list.
+      host().warn("skins: the history could not be read: " + list_error);
+    }
+    const std::string uuid = user->string_or("uuid");
+    const std::string name = user->string_or("name");
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      set_field(skins_view_, "configured", bool_value(true));
+      set_field(skins_view_, "linked", bool_value(true));
+      set_field(skins_view_, "uuid", text_value(uuid));
+      set_field(skins_view_, "name", text_value(name));
+      set_field(skins_view_, "history", history);
+      set_field(skins_view_, "status", text_value("linked"));
+      set_field(skins_view_, "detail", text_value(""));
+      set_field(skins_view_, "code", text_value(""));
+      set_field(skins_view_, "url", text_value(""));
+      const JsonValue* skin = user->get("skin");
+      if (skin != nullptr && skin->is_object()) {
+        set_field(skins_view_, "skin", *skin);
+        set_field(skins_view_, "model", text_value(nebula::lower(skin->string_or("model"))));
+      } else {
+        set_field(skins_view_, "skin", JsonValue{});
+        set_field(skins_view_, "model", text_value(""));
+      }
+    }
+    std::string client_answer;
+    std::string client_error;
+    if (module_call("Nebula.Skins", "client.write",
+                    "{\"gameDir\":" + nebula::json_quote(game_dir_lockfree()) +
+                        ",\"nebulaUuid\":" + nebula::json_quote(uuid) +
+                        ",\"apiBase\":" + nebula::json_quote(base) + "}",
+                    client_answer, client_error) != NEBULA_OK) {
+      host().warn("skins: the client's settings could not be written: " + client_error);
+    }
+    return NEBULA_OK;
+  }
+
+  int32_t skins_upload(const JsonValue& args, std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    const std::string png = nebula::trim(args.string_or("png"));
+    const std::string model = nebula::lower(nebula::trim(args.string_or("model", "classic")));
+    if (png.empty()) {
+      error = "skins.upload needs the PNG as base64";
+      return NEBULA_E_ARGUMENT;
+    }
+    if (model != "classic" && model != "slim") {
+      error = "a skin is classic or slim, not " + model;
+      return NEBULA_E_ARGUMENT;
+    }
+    const std::string access = skins_access();
+    if (access.empty()) {
+      error = "connect to Nebula Skins first";
+      return NEBULA_E_STATE;
+    }
+    set_skins_view("uploading", "");
+    publish_skins();
+    std::string answer;
+    const std::string request =
+        "{\"baseUrl\":" + nebula::json_quote(skins_base_url()) +
+        ",\"accessToken\":" + nebula::json_quote(access) +
+        ",\"model\":" + nebula::json_quote(model) + ",\"png\":" + nebula::json_quote(png) + "}";
+    if (module_call("Nebula.Skins", "skin.set", request, answer, error) != NEBULA_OK) {
+      set_skins_view("error", error);
+      publish_skins();
+      return NEBULA_E_NETWORK;
+    }
+    if (int32_t status = sync_skins(error); status != NEBULA_OK) {
+      set_skins_view("error", error);
+      publish_skins();
+      return status;
+    }
+    out = state_json();
+    publish_skins();
+    return NEBULA_OK;
+  }
+
+  int32_t skins_delete(std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    const std::string access = skins_access();
+    if (access.empty()) {
+      error = "connect to Nebula Skins first";
+      return NEBULA_E_STATE;
+    }
+    set_skins_view("removing", "");
+    publish_skins();
+    std::string answer;
+    if (module_call("Nebula.Skins", "skin.delete",
+                    "{\"baseUrl\":" + nebula::json_quote(skins_base_url()) +
+                        ",\"accessToken\":" + nebula::json_quote(access) + "}",
+                    answer, error) != NEBULA_OK) {
+      set_skins_view("error", error);
+      publish_skins();
+      return NEBULA_E_NETWORK;
+    }
+    if (int32_t status = sync_skins(error); status != NEBULA_OK) {
+      set_skins_view("error", error);
+      publish_skins();
+      return status;
+    }
+    out = state_json();
+    publish_skins();
+    return NEBULA_OK;
+  }
+
+  // -------------------------------------------------------------------------
+  // The favourites
+  // -------------------------------------------------------------------------
+  // A server that does not answer is reported unchecked with its reason, never
+  // as offline with numbers nobody measured.
+  JsonValue servers_view() const {
+    JsonValue view = object_value();
+    JsonValue list;
+    list.kind = JsonValue::Kind::Array;
+    const JsonValue* saved = servers_.get("servers");
+    if (saved != nullptr && saved->is_array()) {
+      for (const JsonValue& entry : saved->array) {
+        if (!entry.is_object()) continue;
+        JsonValue item = entry;
+        const JsonValue* status = server_status_.get(entry.string_or("id"));
+        if (status != nullptr && status->is_object()) {
+          for (const auto& field : status->object) set_field(item, field.first, field.second);
+        }
+        list.array.push_back(std::move(item));
+      }
+    }
+    set_field(view, "list", std::move(list));
+    return view;
+  }
+
+  void publish_servers() {
+    const std::string document = state_json();
+    host().emit("core:state", document);
+  }
+
+  static std::string normalise_address(std::string_view raw) {
+    std::string address = nebula::lower(nebula::trim(raw));
+    while (!address.empty() && (address.back() == '.' || address.back() == '/')) address.pop_back();
+    return address;
+  }
+
+  int32_t servers_add(const JsonValue& args, std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    const std::string address = normalise_address(args.string_or("address"));
+    std::string name = nebula::trim(args.string_or("name"));
+    if (address.empty()) {
+      error = "a favourite needs an address such as play.example.com or play.example.com:25565";
+      return NEBULA_E_ARGUMENT;
+    }
+    if (address.find(' ') != std::string::npos || address.size() > 253) {
+      error = "that address is not a server address: " + address;
+      return NEBULA_E_ARGUMENT;
+    }
+    if (name.size() > 48) name.resize(48);
+    if (name.empty()) name = address;
+    JsonValue document;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      document = servers_;
+    }
+    JsonValue list;
+    list.kind = JsonValue::Kind::Array;
+    const JsonValue* saved = document.get("servers");
+    if (saved != nullptr && saved->is_array()) list = *saved;
+    for (const JsonValue& entry : list.array) {
+      if (!entry.is_object()) continue;
+      if (nebula::equal_fold(entry.string_or("address"), address)) {
+        error = address + " is already in the favourites";
+        return NEBULA_E_STATE;
+      }
+    }
+    JsonValue entry = object_value();
+    set_field(entry, "id", text_value(address));
+    set_field(entry, "name", text_value(name));
+    set_field(entry, "address", text_value(address));
+    list.array.push_back(std::move(entry));
+    JsonValue written = object_value();
+    set_field(written, "servers", std::move(list));
+    std::string answer;
+    std::string save_error;
+    if (module_call("Nebula.Storage", "servers.save", "{\"json\":" + nebula::json_write(written) +
+                                                           "}",
+                    answer, save_error) != NEBULA_OK) {
+      error = "the favourites cannot be written: " + save_error;
+      return NEBULA_E_IO;
+    }
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      servers_ = std::move(written);
+    }
+    out = state_json();
+    publish_servers();
+    return NEBULA_OK;
+  }
+
+  int32_t servers_remove(const JsonValue& args, std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    const std::string id = nebula::trim(args.string_or("id"));
+    if (id.empty()) {
+      error = "servers.remove needs the favourite's id";
+      return NEBULA_E_ARGUMENT;
+    }
+    JsonValue document;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      document = servers_;
+    }
+    JsonValue list;
+    list.kind = JsonValue::Kind::Array;
+    const JsonValue* saved = document.get("servers");
+    if (saved != nullptr && saved->is_array()) list = *saved;
+    JsonValue kept;
+    kept.kind = JsonValue::Kind::Array;
+    bool removed = false;
+    for (const JsonValue& entry : list.array) {
+      if (entry.is_object() && nebula::equal_fold(entry.string_or("id"), id)) {
+        removed = true;
+        continue;
+      }
+      kept.array.push_back(entry);
+    }
+    if (!removed) {
+      error = "that favourite is not in the list";
+      return NEBULA_E_NOT_FOUND;
+    }
+    JsonValue written = object_value();
+    set_field(written, "servers", std::move(kept));
+    std::string answer;
+    std::string save_error;
+    if (module_call("Nebula.Storage", "servers.save", "{\"json\":" + nebula::json_write(written) +
+                                                           "}",
+                    answer, save_error) != NEBULA_OK) {
+      error = "the favourites cannot be written: " + save_error;
+      return NEBULA_E_IO;
+    }
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      servers_ = std::move(written);
+      JsonValue kept_status = object_value();
+      for (const auto& field : server_status_.object) {
+        if (nebula::equal_fold(field.first, id)) continue;
+        set_field(kept_status, field.first, field.second);
+      }
+      server_status_ = std::move(kept_status);
+    }
+    out = state_json();
+    publish_servers();
+    return NEBULA_OK;
+  }
+
+  int32_t servers_refresh(std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    if (host().post("core:servers", &Core::servers_task, this) == nullptr) {
+      error = "the favourites cannot be checked";
+      return NEBULA_E_STATE;
+    }
+    out = state_json();
+    return NEBULA_OK;
+  }
+
+  static void NEBULA_CALL servers_task(void* user) {
+    if (user == nullptr) return;
+    static_cast<Core*>(user)->run_ping();
+  }
+
+  // One query per favourite, each bounded by its own three seconds: a server
+  // that does not answer is reported with the reason, not with a zero.
+  void run_ping() {
+    JsonValue list;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      const JsonValue* saved = servers_.get("servers");
+      if (saved != nullptr && saved->is_array()) list = *saved;
+    }
+    if (!list.is_array() || list.array.empty()) {
+      publish_servers();
+      return;
+    }
+    JsonValue statuses = object_value();
+    for (const JsonValue& entry : list.array) {
+      if (!entry.is_object()) continue;
+      const std::string id = entry.string_or("id");
+      const std::string address = entry.string_or("address");
+      if (id.empty() || address.empty()) continue;
+      std::string answer;
+      std::string ping_error;
+      JsonValue status = object_value();
+      if (module_call("Nebula.Network", "ping",
+                      "{\"address\":" + nebula::json_quote(address) +
+                          ",\"timeoutMs\":3000}",
+                      answer, ping_error) == NEBULA_OK) {
+        const auto document = nebula::parse_json(answer, nullptr);
+        if (document && document->is_object()) status = *document;
+        set_field(status, "online", bool_value(true));
+        set_field(status, "error", text_value(""));
+      } else {
+        set_field(status, "online", bool_value(false));
+        set_field(status, "error", text_value(ping_error));
+      }
+      set_field(status, "checked", bool_value(true));
+      set_field(status, "checkedAt", text_value(iso_now()));
+      set_field(statuses, id, std::move(status));
+    }
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      server_status_ = std::move(statuses);
+    }
+    publish_servers();
+  }
+
+  // -------------------------------------------------------------------------
+  // The installation: prepare, remove, the client package and OptiFine
+  // -------------------------------------------------------------------------
+  void begin_job(std::string_view stage, std::string_view detail) {
+    {
+      std::lock_guard<std::mutex> lock(run_mutex_);
+      job_busy_ = true;
+      cancel_requested_ = false;
+      failed_ = false;
+      stage_ = std::string(stage);
+      percent_ = 1;
+      detail_ = std::string(detail);
+      running_ = false;
+    }
+    host().emit("core:progress", status_json());
+  }
+
+  void end_job(bool ok, std::string_view detail) {
+    {
+      std::lock_guard<std::mutex> lock(run_mutex_);
+      job_busy_ = false;
+      failed_ = !ok;
+      stage_ = ok ? "idle" : "failed";
+      detail_ = std::string(detail);
+      percent_ = ok ? 0 : percent_;
+    }
+    host().emit("core:progress", status_json());
+  }
+
+  // The mode decides what is in mods/ before the game starts: plain Forge must
+  // not run a patched game, and Forge + OptiFine must have the file.
+  bool sync_optifine(std::string& failure) {
+    std::string mode;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      mode = mode_of(settings_);
+    }
+    std::string answer;
+    std::string error;
+    if (mode != "forge-optifine") {
+      if (module_call("Nebula.Minecraft", "optifine.remove",
+                      "{\"gameDir\":" + nebula::json_quote(game_dir_lockfree()) + "}", answer,
+                      error) != NEBULA_OK) {
+        failure = error;
+        return false;
+      }
+      return true;
+    }
+    if (module_call("Nebula.Minecraft", "optifine.info",
+                    "{\"gameDir\":" + nebula::json_quote(game_dir_lockfree()) + "}", answer,
+                    error) != NEBULA_OK) {
+      failure = error;
+      return false;
+    }
+    const auto document = nebula::parse_json(answer, nullptr);
+    if (!document || !document->bool_or("installed", false)) {
+      failure =
+          "OptiFine is not installed: open the official page, download the file and choose it on "
+          "the Versions page";
+      return false;
+    }
+    return true;
+  }
+
+  int32_t profile_prepare(const JsonValue& args, std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    const std::string mode = nebula::lower(nebula::trim(args.string_or("mode")));
+    if (!mode.empty()) {
+      if (mode != "forge" && mode != "forge-optifine") {
+        error = "the installation is Forge or Forge + OptiFine, not " + mode;
+        return NEBULA_E_ARGUMENT;
+      }
+      JsonValue patch = object_value();
+      set_field(patch, "mode", text_value(mode));
+      std::string settings_error;
+      if (int32_t status = save_settings(patch, settings_error); status != NEBULA_OK) {
+        error = settings_error;
+        return status;
+      }
+    }
+    {
+      std::lock_guard<std::mutex> lock(run_mutex_);
+      if (job_busy_ || running_) {
+        error = "the launcher is busy";
+        return NEBULA_E_STATE;
+      }
+    }
+    begin_job("prepare", "preparing Minecraft 1.8.9");
+    if (host().post("core:prepare", &Core::prepare_task, this) == nullptr) {
+      end_job(false, "the preparation cannot be started");
+      error = "the preparation cannot be started";
+      return NEBULA_E_STATE;
+    }
+    out = state_json();
+    return NEBULA_OK;
+  }
+
+  static void NEBULA_CALL prepare_task(void* user) {
+    if (user == nullptr) return;
+    static_cast<Core*>(user)->run_prepare();
+  }
+
+  void run_prepare() {
+    std::string failure;
+    do {
+      if (!sync_optifine(failure)) break;
+      if (cancel_requested_) {
+        failure = "the preparation was cancelled";
+        break;
+      }
+      std::string answer;
+      if (module_call("Nebula.Minecraft", "mc.prepare",
+                      "{\"gameDir\":" + nebula::json_quote(game_dir_lockfree()) + "}", answer,
+                      failure) != NEBULA_OK) {
+        break;
+      }
+    } while (false);
+    if (!failure.empty()) {
+      end_job(false, failure);
+      host().emit("core:error",
+                  "{\"code\":\"prepare\",\"message\":" + nebula::json_quote(failure) + "}");
+      return;
+    }
+    std::string ignored;
+    refresh_locked(ignored);
+    end_job(true, "Minecraft 1.8.9 and Forge are prepared");
+    host().emit("core:state", state_json());
+  }
+
+  int32_t profile_remove(std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    {
+      std::lock_guard<std::mutex> lock(run_mutex_);
+      if (job_busy_ || running_) {
+        error = "stop the running launch first";
+        return NEBULA_E_STATE;
+      }
+    }
+    std::string answer;
+    if (module_call("Nebula.Minecraft", "profile.remove",
+                    "{\"gameDir\":" + nebula::json_quote(game_dir_lockfree()) + "}", answer,
+                    error) != NEBULA_OK) {
+      return NEBULA_E_IO;
+    }
+    std::string ignored;
+    refresh_locked(ignored);
+    out = state_json();
+    host().emit("core:state", out);
+    return NEBULA_OK;
+  }
+
+  int32_t client_install(const JsonValue& args, std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    {
+      std::lock_guard<std::mutex> lock(run_mutex_);
+      if (job_busy_ || running_) {
+        error = "the launcher is busy";
+        return NEBULA_E_STATE;
+      }
+    }
+    job_args_ = args;
+    begin_job("client", "installing the client");
+    if (host().post("core:client", &Core::client_task, this) == nullptr) {
+      end_job(false, "the client install cannot be started");
+      error = "the client install cannot be started";
+      return NEBULA_E_STATE;
+    }
+    out = state_json();
+    return NEBULA_OK;
+  }
+
+  static void NEBULA_CALL client_task(void* user) {
+    if (user == nullptr) return;
+    static_cast<Core*>(user)->run_client_install();
+  }
+
+  void run_client_install() {
+    JsonValue args;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      args = job_args_;
+    }
+    JsonValue request = object_value();
+    set_field(request, "gameDir", text_value(game_dir_lockfree()));
+    for (const char* field : {"url", "sha256", "version"}) {
+      const JsonValue* value = args.get(field);
+      if (value != nullptr) set_field(request, field, *value);
+    }
+    const JsonValue* size = args.get("size");
+    if (size != nullptr) set_field(request, "size", *size);
+    std::string answer;
+    std::string failure;
+    if (module_call("Nebula.Minecraft", "client.install", nebula::json_write(request), answer,
+                    failure) != NEBULA_OK) {
+      end_job(false, failure);
+      host().emit("core:error",
+                  "{\"code\":\"client\",\"message\":" + nebula::json_quote(failure) + "}");
+      return;
+    }
+    const auto document = nebula::parse_json(answer, nullptr);
+    const std::string version = document ? document->string_or("version") : std::string();
+    std::string ignored;
+    refresh_locked(ignored);
+    end_job(true, "client " + version + " installed");
+    host().emit("core:state", state_json());
+  }
+
+  int32_t optifine_install(const JsonValue& args, std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    const std::string source = nebula::trim(args.string_or("source"));
+    const std::string request = "{\"gameDir\":" + nebula::json_quote(game_dir_lockfree()) +
+                                ",\"source\":" + nebula::json_quote(source) + "}";
+    std::string answer;
+    if (module_call("Nebula.Minecraft", "optifine.install", request, answer, error) !=
+        NEBULA_OK) {
+      return NEBULA_E_ARGUMENT;
+    }
+    std::string ignored;
+    refresh_locked(ignored);
+    out = state_json();
+    host().emit("core:state", out);
+    return NEBULA_OK;
+  }
+
+  int32_t optifine_remove(std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    std::string answer;
+    if (module_call("Nebula.Minecraft", "optifine.remove",
+                    "{\"gameDir\":" + nebula::json_quote(game_dir_lockfree()) + "}", answer,
+                    error) != NEBULA_OK) {
+      return NEBULA_E_IO;
+    }
+    std::string ignored;
+    refresh_locked(ignored);
+    out = state_json();
+    host().emit("core:state", out);
+    return NEBULA_OK;
+  }
+
+  // -------------------------------------------------------------------------
+  // Folders and the browser
+  // -------------------------------------------------------------------------
+  static bool open_path(const std::string& path) {
+#ifdef _WIN32
+    if (path.empty()) return false;
+    const std::wstring wide = to_wide(path);
+    const HINSTANCE result = ShellExecuteW(nullptr, L"open", wide.c_str(), nullptr, nullptr,
+                                          SW_SHOWNORMAL);
+    return reinterpret_cast<std::intptr_t>(result) > 32;
+#else
+    return false;
+#endif
+  }
+
+  int32_t shell_open(const JsonValue& args, std::string& out, std::string& error) {
+    const std::string which = nebula::lower(nebula::trim(args.string_or("which")));
+    if (which == "page") {
+      if (!open_url(kOptiFinePageURL)) {
+        error = "the browser cannot be opened";
+        return NEBULA_E_UNSUPPORTED;
+      }
+      out = "{\"opened\":" + nebula::json_quote(kOptiFinePageURL) + "}";
+      return NEBULA_OK;
+    }
+    if (which == "url") {
+      const std::string url = nebula::clean_url(args.string_or("url"));
+      if (!nebula::starts_with(url, "https://")) {
+        error = "only an https address is opened";
+        return NEBULA_E_ARGUMENT;
+      }
+      if (!open_url(url)) {
+        error = "the browser cannot be opened";
+        return NEBULA_E_UNSUPPORTED;
+      }
+      out = "{\"opened\":" + nebula::json_quote(url) + "}";
+      return NEBULA_OK;
+    }
+    std::string target;
+    if (which == "game") {
+      target = game_dir_lockfree();
+    } else if (which == "logs") {
+      target = host().path("logs");
+    } else if (which == "install") {
+      target = host().path("install");
+    } else if (which == "mods") {
+      target = nebula::path_join(game_dir_lockfree(), "mods");
+    } else {
+      error = "shell.open opens game, mods, logs, install, page or url";
+      return NEBULA_E_ARGUMENT;
+    }
+    std::string answer;
+    std::string folder_error;
+    module_call("Nebula.Storage", "mkdir", "{\"path\":" + nebula::json_quote(target) + "}", answer,
+                folder_error);
+    if (!open_path(target)) {
+      error = "the folder cannot be opened: " + target;
+      return NEBULA_E_UNSUPPORTED;
+    }
+    out = "{\"opened\":" + nebula::json_quote(target) + "}";
+    return NEBULA_OK;
+  }
+
+  // -------------------------------------------------------------------------
+  // The launcher's own update, and the client's
+  // -------------------------------------------------------------------------
+  // A release is believed only when its Ed25519 signature verifies against the
+  // key this build carries: the document without its signature is the message,
+  // exactly as the installer's own signer writes it.
+  int32_t update_check(const JsonValue& args, std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    const std::string component =
+        nebula::lower(nebula::trim(args.string_or("component", "launcher")));
+    if (component != "launcher" && component != "client") {
+      error = "a release is the launcher's or the client's, not " + component;
+      return NEBULA_E_ARGUMENT;
+    }
+    std::string url = nebula::trim(args.string_or("url"));
+    std::string key = nebula::trim(args.string_or("publicKey"));
+    std::string current = nebula::trim(args.string_or("current"));
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      if (url.empty()) url = nebula::trim(settings_.string_or(component + "ManifestUrl"));
+      if (key.empty()) key = nebula::trim(settings_.string_or(component + "Key"));
+      if (current.empty()) {
+        current = component == "launcher"
+                      ? std::string("1.0.0")
+                      : nebula::trim(client_.string_or("version"));
+      }
+    }
+    JsonValue info = object_value();
+    set_field(info, "component", text_value(component));
+    set_field(info, "current", text_value(current));
+    set_field(info, "latest", text_value(""));
+    set_field(info, "channel", text_value("stable"));
+    set_field(info, "notes", text_value(""));
+    set_field(info, "releasedAt", text_value(""));
+    set_field(info, "size", integer_value(0));
+    set_field(info, "available", bool_value(false));
+    if (key.empty() || url.empty()) {
+      set_field(info, "configured", bool_value(false));
+      set_field(info, "message",
+                text_value("this build has no " + component +
+                           " release address and key, so a release cannot be verified"));
+      set_update(component, info);
+      out = nebula::json_write(info);
+      return NEBULA_OK;
+    }
+    set_field(info, "configured", bool_value(true));
+    std::string body;
+    if (http_get(url, 1 << 20, body, error) != NEBULA_OK) {
+      set_field(info, "message", text_value(error));
+      set_update(component, info);
+      return NEBULA_E_NETWORK;
+    }
+    const auto document = nebula::parse_json(body, nullptr);
+    if (!document || !document->is_object()) {
+      set_field(info, "message", text_value("the release manifest is not a JSON object"));
+      set_update(component, info);
+      return NEBULA_E_INTEGRITY;
+    }
+    const std::string signature = nebula::trim(document->string_or("signature"));
+    if (signature.empty()) {
+      set_field(info, "message", text_value("the release manifest carries no signature"));
+      set_update(component, info);
+      return NEBULA_E_INTEGRITY;
+    }
+    JsonValue unsigned_document = *document;
+    JsonValue kept = object_value();
+    for (const auto& field : unsigned_document.object) {
+      if (field.first == "signature") continue;
+      set_field(kept, field.first, field.second);
+    }
+    std::string verified;
+    std::string verify_error;
+    const std::string request = "{\"signature\":" + nebula::json_quote(signature) +
+                                ",\"publicKey\":" + nebula::json_quote(key) +
+                                ",\"message\":" + nebula::json_quote(nebula::json_write(kept)) +
+                                "}";
+    if (module_call("Nebula.Security", "verify", request, verified, verify_error) != NEBULA_OK) {
+      set_field(info, "message", text_value("the release manifest's signature does not verify"));
+      set_update(component, info);
+      error = "the release manifest's signature does not verify";
+      return NEBULA_E_INTEGRITY;
+    }
+    const auto answer = nebula::parse_json(verified, nullptr);
+    if (!answer || !answer->is_object() || !answer->bool_or("configured", false)) {
+      set_field(info, "configured", bool_value(false));
+      set_field(info, "message",
+                text_value("that key is not a configured release key, so nothing is believed"));
+      set_update(component, info);
+      out = nebula::json_write(info);
+      return NEBULA_OK;
+    }
+    const std::string version = nebula::trim(document->string_or("version"));
+    const JsonValue* package = document->get("package");
+    set_field(info, "latest", text_value(version));
+    set_field(info, "channel", text_value(document->string_or("channel", "stable")));
+    set_field(info, "notes", text_value(document->string_or("notes")));
+    set_field(info, "releasedAt", text_value(document->string_or("releasedAt")));
+    if (package != nullptr && package->is_object()) {
+      set_field(info, "size", integer_value(package->integer_or("size", 0)));
+      set_field(info, "package", *package);
+    }
+    const bool available = nebula::is_newer(version, current);
+    set_field(info, "available", bool_value(available));
+    set_field(info, "message",
+              text_value(current.empty() ? "no version is installed yet; " + version +
+                                               " will be installed"
+                                         : (available ? "version " + version + " is available"
+                                                      : "up to date")));
+    set_update(component, info);
+    out = nebula::json_write(info);
+    return NEBULA_OK;
+  }
+
+  void set_update(const std::string& component, JsonValue info) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    set_field(update_, component, std::move(info));
+  }
+
+  int32_t http_get(const std::string& url, int64_t max_bytes, std::string& body,
+                   std::string& error) const {
+    std::string answer;
+    if (module_call("Nebula.Network", "http.fetch",
+                    "{\"url\":" + nebula::json_quote(url) +
+                        ",\"maxBytes\":" + std::to_string(max_bytes) + "}",
+                    answer, error) != NEBULA_OK) {
+      return NEBULA_E_NETWORK;
+    }
+    const auto document = nebula::parse_json(answer, nullptr);
+    body = document && document->is_object() ? document->string_or("body") : std::string();
+    if (body.empty()) {
+      error = "the host answered nothing";
+      return NEBULA_E_NETWORK;
+    }
+    return NEBULA_OK;
+  }
+
+  // Apply downloads the package, checks the SHA-256 the signed manifest states,
+  // and hands the replacement to NebulaUpdater.exe: the files that are running
+  // cannot be replaced from inside the launcher itself, and the updater waits
+  // for this process to exit before it swaps them.
+  int32_t update_apply(const JsonValue& args, std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    const std::string url = nebula::trim(args.string_or("url"));
+    const std::string digest = nebula::lower(nebula::trim(args.string_or("sha256")));
+    const std::string version = nebula::trim(args.string_or("version"));
+    if (url.empty() || version.empty() || !nebula::is_hex_digest(digest)) {
+      error = "update.apply needs the package's address, its SHA-256 and its version";
+      return NEBULA_E_ARGUMENT;
+    }
+    const std::string install = host().path("install");
+    const std::string updater = nebula::path_join(install, "NebulaUpdater.exe");
+    std::error_code filesystem_error;
+    if (!std::filesystem::exists(nebula::fs_path(updater), filesystem_error)) {
+      error = "NebulaUpdater.exe is not in the installation folder";
+      return NEBULA_E_STATE;
+    }
+    std::string package = nebula::path_join(host().path("cache"), "nebula-launcher-" + version + ".zip");
+    begin_job("launcher", "downloading launcher " + version);
+    std::string download_args = "{\"url\":" + nebula::json_quote(url) +
+                                ",\"dest\":" + nebula::json_quote(package) +
+                                ",\"sha256\":" + nebula::json_quote(digest);
+    const JsonValue* size = args.get("size");
+    if (size != nullptr && size->is_number()) {
+      download_args += ",\"size\":" + nebula::json_write(*size);
+    }
+    download_args += "}";
+    std::string answer;
+    std::string download_error;
+    if (module_call("Nebula.Network", "download", download_args, answer, download_error) !=
+        NEBULA_OK) {
+      end_job(false, download_error);
+      error = "the launcher package cannot be downloaded: " + download_error;
+      return NEBULA_E_NETWORK;
+    }
+    end_job(true, "the launcher package is downloaded");
+#ifdef _WIN32
+    const std::string command_line = "\"" + updater + "\" --package \"" + package +
+                                     "\" --install \"" + install + "\" --version \"" + version +
+                                     "\" --wait-pid " + std::to_string(GetCurrentProcessId());
+    STARTUPINFOA startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessA(nullptr, const_cast<char*>(command_line.c_str()), nullptr, nullptr, FALSE, 0,
+                        nullptr, nullptr, &startup, &process)) {
+      error = "NebulaUpdater.exe cannot be started (error " +
+              std::to_string(GetLastError()) + ")";
+      return NEBULA_E_STATE;
+    }
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    out = "{\"started\":true,\"version\":" + nebula::json_quote(version) + "}";
+    host().emit("core:quit", "{\"restart\":true}");
+    return NEBULA_OK;
+#else
+    error = "the update replaces files with CreateProcessW; this build is not Windows";
+    return NEBULA_E_UNSUPPORTED;
+#endif
+  }
+
+  // The run the home page remembers: when the game started, as which
+  // installation, and how the last run ended.
+  void record_launch() {
+    JsonValue patch = object_value();
+    std::string mode;
+    std::string version;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      mode = mode_of(settings_);
+      version = client_.string_or("version");
+    }
+    set_field(patch, "lastLaunchAt", text_value(iso_now()));
+    set_field(patch, "lastLaunchMode", text_value(mode));
+    set_field(patch, "lastLaunchVersion", text_value(version));
+    set_field(patch, "lastExitCode", integer_value(0));
+    set_field(patch, "lastUptimeMs", integer_value(0));
+    set_field(patch, "lastExited", bool_value(false));
+    std::string ignored;
+    save_settings(patch, ignored);
+  }
+
+  void record_exit(long long code, long long uptime_ms) {
+    JsonValue patch = object_value();
+    set_field(patch, "lastExitCode", integer_value(code));
+    set_field(patch, "lastUptimeMs", integer_value(uptime_ms));
+    set_field(patch, "lastExited", bool_value(true));
+    std::string ignored;
+    save_settings(patch, ignored);
+  }
+
+  static void NEBULA_CALL watch_task(void* user) {
+    if (user == nullptr) return;
+    static_cast<Core*>(user)->run_watch();
+  }
+
+  // The game's own process, waited on once: the exit code and the duration the
+  // home page states are the ones the process itself reported, not a guess.
+  void run_watch() {
+#ifdef _WIN32
+    HANDLE process = reinterpret_cast<HANDLE>(game_process_);
+    if (process == nullptr) return;
+    WaitForSingleObject(process, INFINITE);
+    DWORD code = 0;
+    GetExitCodeProcess(process, &code);
+    CloseHandle(process);
+    game_process_ = 0;
+    const unsigned long long finished = GetTickCount64();
+    const long long uptime =
+        game_started_at_ == 0 ? 0 : static_cast<long long>(finished - game_started_at_);
+    game_started_ = false;
+    record_exit(static_cast<long long>(code), uptime);
+    {
+      std::lock_guard<std::mutex> lock(run_mutex_);
+      running_ = false;
+      stage_ = "idle";
+      percent_ = 0;
+      detail_ = "";
+    }
+    host().emit("core:exit", "{\"code\":" + std::to_string(code) +
+                                 ",\"uptimeMs\":" + std::to_string(uptime) + "}");
+    host().emit("core:state", state_json());
+#else
+    {
+      std::lock_guard<std::mutex> lock(run_mutex_);
+      running_ = false;
+    }
+#endif
   }
 
   // --- the five steps ------------------------------------------------------
@@ -334,6 +2391,8 @@ class Core final : public nebula::Module {
     out += running_ ? "true" : "false";
     out += ",\"failed\":";
     out += failed_ ? "true" : "false";
+    out += ",\"busy\":";
+    out += job_busy_ ? "true" : "false";
     out += "}";
     return out;
   }
@@ -351,17 +2410,91 @@ class Core final : public nebula::Module {
     host().emit("core:progress", status_json());
   }
 
+  // The arguments the five steps work from: the window may name them, and
+  // anything it does not is the launcher's own — the settings, the account and
+  // the installed client. The Minecraft token is read from the vault here, kept
+  // in memory, and used only in the game's own command line.
+  JsonValue launch_arguments(const JsonValue& given) {
+    JsonValue merged = given;
+    std::string game_dir;
+    std::string java_path;
+    std::string username;
+    std::string token;
+    std::string uuid;
+    std::string client_version;
+    std::string client_digest;
+    int64_t memory = 2048;
+    int64_t width = 854;
+    int64_t height = 480;
+    std::string jvm;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      game_dir = game_dir_lockfree();
+      java_path = java_.string_or("path");
+      username = nebula::trim(account_.string_or("name"));
+      token = nebula::trim(account_.string_or("minecraft"));
+      uuid = nebula::trim(account_.string_or("uuid"));
+      client_version = nebula::trim(client_.string_or("version"));
+      client_digest = nebula::trim(client_.string_or("sha256"));
+      memory = settings_.integer_or("memoryMB", 2048);
+      width = settings_.integer_or("windowWidth", 854);
+      height = settings_.integer_or("windowHeight", 480);
+      jvm = settings_.string_or("jvmArgs");
+    }
+    auto fill = [&merged](const char* key, JsonValue value) {
+      const JsonValue* existing = merged.get(key);
+      if (existing != nullptr && existing->is_string() && nebula::trim(existing->text).empty()) {
+        set_field(merged, key, std::move(value));
+        return;
+      }
+      if (existing != nullptr && !existing->is_null()) return;
+      set_field(merged, key, std::move(value));
+    };
+    fill("gameDir", text_value(game_dir));
+    fill("java", text_value(java_path));
+    fill("memoryMB", integer_value(memory));
+    fill("width", integer_value(width));
+    fill("height", integer_value(height));
+    fill("username", text_value(username));
+    fill("uuid", text_value(uuid));
+    fill("accessToken", text_value(token));
+    fill("userType", text_value("msa"));
+    fill("versionId", text_value("1.8.9-forge"));
+    fill("assetsIndex", text_value("1.8"));
+    fill("clientVersion", text_value(client_version));
+    fill("clientSha256", text_value(client_digest));
+    if (merged.get("jvmArgs") == nullptr) {
+      JsonValue list;
+      list.kind = JsonValue::Kind::Array;
+      for (const std::string& argument : nebula::split_fields(jvm)) {
+        list.array.push_back(text_value(argument));
+      }
+      set_field(merged, "jvmArgs", std::move(list));
+    }
+    return merged;
+  }
+
   int32_t run_start(const JsonValue& args, std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    // The arguments are built before the slot is taken: the account and the
+    // settings are read under their own lock, and the run slot is a short one.
+    const JsonValue launch = launch_arguments(args);
     {
       std::lock_guard<std::mutex> lock(run_mutex_);
       if (running_) {
         error = "a run is already in progress";
         return NEBULA_E_STATE;
       }
-      launch_args_ = args;
+      if (job_busy_) {
+        error = "the launcher is busy with another job";
+        return NEBULA_E_STATE;
+      }
+      launch_args_ = launch;
       running_ = true;
       failed_ = false;
+      job_busy_ = false;
       cancel_requested_ = false;
+      game_started_ = false;
       stage_ = "start";
       percent_ = 0;
       detail_ = "";
@@ -407,14 +2540,16 @@ class Core final : public nebula::Module {
     }
     {
       std::lock_guard<std::mutex> lock(run_mutex_);
-      running_ = false;
+      // A run that started the game leaves it running: the launcher no longer
+      // owns that process, and the run slot is free again.
+      running_ = ok && game_started_;
       failed_ = !ok;
       if (!ok) {
         stage_ = "failed";
         detail_ = failure;
       } else {
-        stage_ = "done";
-        detail_ = "the game is started";
+        stage_ = game_started_ ? "running" : "done";
+        detail_ = game_started_ ? "Minecraft is running" : "the game is started";
         percent_ = 100;
       }
     }
@@ -483,11 +2618,13 @@ class Core final : public nebula::Module {
       return {};
     }
     if (step == "prepare") {
-      // The 1.8.9 profile is Nebula.Minecraft's own command: it fetches
-      // Mojang's metadata, the Forge profile, every library, the natives and
-      // the assets, and answers the class path it assembled. When that module
-      // does not implement it, its own sentence is what the player gets, and
-      // the run stops rather than starting a game that was never prepared.
+      // The mode decides what is in mods/ before the game starts, and the 1.8.9
+      // profile is Nebula.Minecraft's own command: it fetches Mojang's
+      // metadata, the Forge profile, every library, the natives and the assets,
+      // and answers the class path it assembled. When that module does not
+      // implement it, its own sentence is what the player gets, and the run
+      // stops rather than starting a game that was never prepared.
+      if (!sync_optifine(failure)) return failure;
       std::string error;
       if (module_call("Nebula.Minecraft", "mc.prepare",
                        "{\"gameDir\":" + nebula::json_quote(game_dir) + "}", answer,
@@ -560,7 +2697,16 @@ class Core final : public nebula::Module {
       return failure;
     }
     CloseHandle(process.hThread);
-    CloseHandle(process.hProcess);
+    // The game is the player's process: the handle is kept only to learn how
+    // the run ended, and closing the launcher leaves Minecraft running.
+    game_process_ = reinterpret_cast<std::intptr_t>(process.hProcess);
+    game_started_at_ = GetTickCount64();
+    game_started_ = true;
+    record_launch();
+    if (host().post("core:watch", &Core::watch_task, this) == nullptr) {
+      CloseHandle(process.hProcess);
+      game_process_ = 0;
+    }
     return {};
 #else
     failure = "starting the game uses CreateProcessW; this build is not Windows";
@@ -680,6 +2826,43 @@ class Core final : public nebula::Module {
   // What the preparation answered: the class path, the folders and the main
   // class the launch command line is built from.
   std::string prepare_answer_;
+
+  // The state the window renders, and the vault entries it was built from.
+  // Everything below is guarded by `state_mutex_`, and no lock is held while
+  // another module is called.
+  mutable std::mutex state_mutex_;
+  std::mutex load_mutex_;
+  bool loaded_ = false;
+  JsonValue settings_;
+  JsonValue account_;
+  JsonValue accounts_;
+  JsonValue skins_pair_;
+  JsonValue skins_view_;
+  JsonValue java_;
+  JsonValue client_;
+  JsonValue profile_;
+  JsonValue optifine_;
+  JsonValue integrity_;
+  JsonValue last_launch_;
+  JsonValue servers_;
+  JsonValue server_status_;
+  JsonValue update_;
+  JsonValue job_args_;
+  std::string sign_in_state_ = "idle";
+  std::string sign_in_detail_;
+  void* sign_in_task_ = nullptr;
+  std::atomic<bool> sign_in_cancel_{false};
+  bool skins_linking_ = false;
+  void* skins_task_ = nullptr;
+  std::atomic<bool> skins_cancel_{false};
+  std::string skins_code_;
+  std::string skins_url_;
+  bool job_busy_ = false;
+  // The game's own process: waited on by one task, which is what makes the
+  // launch history's exit code and uptime real numbers rather than guesses.
+  std::intptr_t game_process_ = 0;
+  unsigned long long game_started_at_ = 0;
+  bool game_started_ = false;
   std::string stage_ = "idle";
   double percent_ = 0;
   std::string detail_;

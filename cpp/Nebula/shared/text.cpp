@@ -715,4 +715,75 @@ std::string utf8_path(const std::filesystem::path& path) {
   return out;
 }
 
+// ---------------------------------------------------------------------------
+// Base64
+// ---------------------------------------------------------------------------
+std::string base64_encode(std::string_view text) {
+  static const char kAlphabet[] =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  out.reserve((text.size() + 2) / 3 * 4);
+  size_t index = 0;
+  while (index + 3 <= text.size()) {
+    const uint32_t value =
+        (static_cast<uint32_t>(static_cast<unsigned char>(text[index])) << 16) |
+        (static_cast<uint32_t>(static_cast<unsigned char>(text[index + 1])) << 8) |
+        static_cast<uint32_t>(static_cast<unsigned char>(text[index + 2]));
+    out += kAlphabet[(value >> 18) & 0x3F];
+    out += kAlphabet[(value >> 12) & 0x3F];
+    out += kAlphabet[(value >> 6) & 0x3F];
+    out += kAlphabet[value & 0x3F];
+    index += 3;
+  }
+  const size_t rest = text.size() - index;
+  if (rest == 1) {
+    const uint32_t value = static_cast<uint32_t>(static_cast<unsigned char>(text[index])) << 16;
+    out += kAlphabet[(value >> 18) & 0x3F];
+    out += kAlphabet[(value >> 12) & 0x3F];
+    out += "==";
+  } else if (rest == 2) {
+    const uint32_t value =
+        (static_cast<uint32_t>(static_cast<unsigned char>(text[index])) << 16) |
+        (static_cast<uint32_t>(static_cast<unsigned char>(text[index + 1])) << 8);
+    out += kAlphabet[(value >> 18) & 0x3F];
+    out += kAlphabet[(value >> 12) & 0x3F];
+    out += kAlphabet[(value >> 6) & 0x3F];
+    out += '=';
+  }
+  return out;
+}
+
+bool base64_decode(std::string_view text, std::string& out) {
+  out.clear();
+  out.reserve(text.size() / 4 * 3);
+  uint32_t value = 0;
+  int bits = -8;
+  for (char c : text) {
+    int digit = -1;
+    if (c >= 'A' && c <= 'Z') {
+      digit = c - 'A';
+    } else if (c >= 'a' && c <= 'z') {
+      digit = c - 'a' + 26;
+    } else if (c >= '0' && c <= '9') {
+      digit = c - '0' + 52;
+    } else if (c == '+' || c == '-') {
+      digit = 62;
+    } else if (c == '/' || c == '_') {
+      digit = 63;
+    } else if (c == '=' || c == ' ' || c == '\n' || c == '\r' || c == '\t') {
+      continue;
+    } else {
+      out.clear();
+      return false;
+    }
+    value = (value << 6) + static_cast<uint32_t>(digit);
+    bits += 6;
+    if (bits >= 0) {
+      out += static_cast<char>((value >> bits) & 0xFF);
+      bits -= 8;
+    }
+  }
+  return true;
+}
+
 }  // namespace nebula

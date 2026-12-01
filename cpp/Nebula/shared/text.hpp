@@ -58,6 +58,16 @@ bool constant_time_equal(std::string_view a, std::string_view b);
 std::string clean_url(std::string_view raw);
 
 // ---------------------------------------------------------------------------
+// Base64 (RFC 4648, padded)
+// ---------------------------------------------------------------------------
+// The vault hands its bytes over as text and the Skins API carries a PNG the
+// same way, so both sides of a module boundary need this. Decoding accepts the
+// standard and the URL-safe alphabets, and ignores padding and line breaks: a
+// token or a digest that was written with either is the same bytes.
+std::string base64_encode(std::string_view text);
+bool base64_decode(std::string_view text, std::string& out);
+
+// ---------------------------------------------------------------------------
 // Paths
 // ---------------------------------------------------------------------------
 // Joins `relative` under `root` and refuses anything that would escape it:
