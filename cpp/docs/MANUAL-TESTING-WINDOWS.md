@@ -19,7 +19,9 @@ no spaces in its path**, for example `C:\NebulaTest`, and check that it holds:
 | `Nebula.Core.dll`, `Nebula.UI.dll` | the coordinator, the window |
 | `NebulaUpdater.exe` | the replacement the launcher cannot do to itself |
 | `Qt6Core.dll`, `Qt6Gui.dll`, `Qt6Widgets.dll`, `Qt6Network.dll` | the Qt the window is built against |
+| the DLLs those four import (`zlib1.dll`, `libpcre2-16-0.dll`, `libssl-3-x64.dll`, `libcrypto-3-x64.dll`, …) | Qt's own dependencies, from the same Qt tree: the workflow copies the whole closure, so the list depends on the Qt build and is whatever `SHA256SUMS` names |
 | `platforms\qwindows.dll` | the Qt platform plugin, in a `platforms` folder **beside** `Nebula.exe` |
+| `tls\*.dll` | the Qt TLS backends, in a `tls` folder beside `Nebula.exe`: without one the window cannot fetch a skin over https |
 | `libstdc++-6.dll`, `libgcc_s_seh-1.dll`, `libwinpthread-1.dll` | the C++ runtime every module was compiled with |
 | `manifest.json`, `SHA256SUMS` | what the bootstrap verifies, and the digests of the files above |
 

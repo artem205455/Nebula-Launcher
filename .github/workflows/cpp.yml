@@ -354,13 +354,24 @@ jobs:
 
       # The launcher is one executable, its modules and the Qt it was built
       # against: what is shipped next to Nebula.exe is the tree the window
-      # links, and the C++ runtime the whole build was compiled with. The
+      # links, everything that tree imports in turn, its platform and TLS
+      # plugins, and the C++ runtime the whole build was compiled with. The
       # runtime DLLs come from the cross toolchain — never from the Qt package
       # — because the modules were compiled by that compiler.
-      - name: Bring the Qt runtime and the C++ runtime next to the launcher
+      #
+      # The four Qt6*.dll files are not the whole tree: Qt6Core imports zlib,
+      # pcre2 and the ICU libraries, and Qt6Network imports OpenSSL, so a
+      # package that carries only those four is one that refuses to start on a
+      # machine where no Qt is installed. What is copied is therefore the
+      # closure of the imports, and the last loop proves the closure is
+      # complete: an import the Qt tree carries and the folder does not is an
+      # error, not a warning.
+      - name: Bring the Qt runtime and everything it imports next to the launcher
         shell: bash
         run: |
           set -euo pipefail
+          objdump_bin="${CROSS_OBJDUMP:-x86_64-w64-mingw32-objdump}"
+          runtime=$(dirname "$("${CROSS_CXX:-x86_64-w64-mingw32-g++}" -print-libgcc-file-name)")
           for dll in Qt6Core.dll Qt6Gui.dll Qt6Widgets.dll Qt6Network.dll; do
             test -f "$CROSS_QT/bin/$dll" || { echo "::error::$dll is missing from the Qt tree"; exit 1; }
             cp -v "$CROSS_QT/bin/$dll" build/windows/
@@ -369,11 +380,60 @@ jobs:
           test -f "$CROSS_QT/plugins/platforms/qwindows.dll" || {
             echo "::error::the Qt tree carries no qwindows platform plugin"; exit 1; }
           cp -v "$CROSS_QT/plugins/platforms/qwindows.dll" build/windows/platforms/
-          runtime=$(dirname "$("${CROSS_CXX}" -print-libgcc-file-name)")
+          # Qt reads its TLS backends from a plugin folder of its own: without
+          # one, QNetworkAccessManager opens https and gets nowhere, which is
+          # the Skins page asking for a skin it cannot draw.
+          if [ -d "$CROSS_QT/plugins/tls" ]; then
+            mkdir -p build/windows/tls
+            cp -v "$CROSS_QT/plugins/tls/"*.dll build/windows/tls/
+          fi
           for dll in libstdc++-6.dll libgcc_s_seh-1.dll libwinpthread-1.dll; do
             test -f "$runtime/$dll" || { echo "::error::$dll is missing from the cross toolchain"; exit 1; }
             cp -v "$runtime/$dll" build/windows/
           done
+
+          # Every file the package carries, and every name those files import.
+          package() {
+            find build/windows -maxdepth 2 -type f \( -name '*.exe' -o -name '*.dll' \) | sort
+          }
+          imports_of() {
+            "$objdump_bin" -p "$1" | awk '/DLL Name:/ {print $3}' | sort -u
+          }
+          # A name the Qt tree or the toolchain carries is copied into the
+          # package; a name neither carries is a Windows DLL and belongs to the
+          # system, never to this folder.
+          resolve() {
+            if [ -f "build/windows/$1" ]; then return 0; fi
+            if [ -f "$CROSS_QT/bin/$1" ]; then cp -v "$CROSS_QT/bin/$1" build/windows/; return 0; fi
+            if [ -f "$runtime/$1" ]; then cp -v "$runtime/$1" build/windows/; return 0; fi
+            return 1
+          }
+          while :; do
+            added=0
+            for file in $(package); do
+              for name in $(imports_of "$file"); do
+                if [ -f "build/windows/$name" ]; then continue; fi
+                if resolve "$name"; then added=1; fi
+              done
+            done
+            [ "$added" -eq 1 ] || break
+          done
+
+          # A closure that is not complete is a package that starts on this
+          # machine and fails on the player's.
+          missing=0
+          for file in $(package); do
+            for name in $(imports_of "$file"); do
+              if [ -f "build/windows/$name" ]; then continue; fi
+              if [ -f "$CROSS_QT/bin/$name" ] || [ -f "$runtime/$name" ]; then
+                echo "::error::$file imports $name and the package does not carry it"
+                missing=1
+              fi
+            done
+          done
+          test "$missing" -eq 0 || exit 1
+          echo "the package carries $(package | wc -l) files:"
+          (cd build/windows && find . -maxdepth 2 -type f | sort)
 
       # A module that links Qt must say so: the window is a real DLL against
       # the real Qt, and the updater is a real executable.
@@ -401,7 +461,11 @@ jobs:
         run: |
           set -euo pipefail
           cd build/windows
-          sha256sum Nebula.exe NebulaUpdater.exe manifest.json *.dll platforms/*.dll | tee SHA256SUMS
+          # Every file the package carries, whatever the Qt tree brought with
+          # it this time: a list written by hand would go stale the moment a
+          # Qt DLL imports one library more.
+          find . -maxdepth 2 -type f ! -name SHA256SUMS -printf '%P\n' | sort |
+            xargs -d '\n' sha256sum | tee SHA256SUMS
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -411,6 +475,7 @@ jobs:
             build/windows/NebulaUpdater.exe
             build/windows/*.dll
             build/windows/platforms/*.dll
+            build/windows/tls/*.dll
             build/windows/manifest.json
             build/windows/SHA256SUMS
           if-no-files-found: error
