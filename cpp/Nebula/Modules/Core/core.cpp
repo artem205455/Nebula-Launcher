@@ -1258,7 +1258,6 @@ class Core final : public nebula::Module {
       skins_cancel_ = false;
       skins_code_.clear();
       skins_url_.clear();
-      skins_detail_.clear();
       set_field(skins_view_, "status", text_value("waiting"));
       set_field(skins_view_, "detail", text_value(""));
       set_field(skins_view_, "code", text_value(""));
