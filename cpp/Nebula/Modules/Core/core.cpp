@@ -305,11 +305,15 @@ class Core final : public nebula::Module {
 
   std::string status_json() const {
     std::lock_guard<std::mutex> lock(run_mutex_);
-    return "{\"stage\":" + nebula::json_quote(stage_) +
-           ",\"percent\":" + std::to_string(percent_) +
-           ",\"detail\":" + nebula::json_quote(detail_) +
-           ",\"running\":" + (running_ ? "true" : "false") +
-           ",\"failed\":" + (failed_ ? "true" : "false") + "}";
+    std::string out = "{\"stage\":" + nebula::json_quote(stage_);
+    out += ",\"percent\":" + std::to_string(percent_);
+    out += ",\"detail\":" + nebula::json_quote(detail_);
+    out += ",\"running\":";
+    out += running_ ? "true" : "false";
+    out += ",\"failed\":";
+    out += failed_ ? "true" : "false";
+    out += "}";
+    return out;
   }
 
   // A stage is published with the bar, and the bar never moves backwards: a
@@ -557,7 +561,8 @@ class Core final : public nebula::Module {
     out += ",\"clientVersion\":" + nebula::json_quote(settings.string_or("clientVersion"));
     out += ",\"clientSha256\":" + nebula::json_quote(settings.string_or("clientSha256"));
     out += ",\"jvmArgs\":" + nebula::json_quote(jvm_kept);
-    out += ",\"animations\":" + (settings.bool_or("animations", true) ? "true" : "false");
+    out += ",\"animations\":";
+    out += settings.bool_or("animations", true) ? "true" : "false";
     out += "}";
     return out;
   }
