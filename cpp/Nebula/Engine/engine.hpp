@@ -158,7 +158,8 @@ class Engine {
   struct Loaded {
     ModuleEntry* entry = nullptr;
     void* handle = nullptr;             // HMODULE or the non-Windows stand-in
-    Module* instance = nullptr;         // the C++ object inside the module
+    void* instance = nullptr;           // the object the module created
+    NebulaDestroyFn destroy = nullptr;   // its own destructor, before the image goes
     NebulaModule* api = nullptr;        // its command entry point
   };
 

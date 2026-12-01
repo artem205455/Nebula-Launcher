@@ -93,6 +93,9 @@ class ModuleLoader {
 
   const NebulaModuleInfo* info() const { return info_ == nullptr ? nullptr : info_(); }
 
+  // The module's own destructor, called while its image is still loaded.
+  NebulaDestroyFn destroy_function() const { return destroy_; }
+
   int32_t create(const NebulaHost* host, void** instance, std::string& error) const {
     if (create_ == nullptr) {
       error = "the module cannot be created";

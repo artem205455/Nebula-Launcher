@@ -533,7 +533,7 @@ bool Engine::load_module(ModuleEntry& entry) {
 
   std::string error;
   void* instance = nullptr;
-  if (loader.create(host_, &instance, error) != NEBULA_OK || instance == nullptr) {
+  if (loader.create(&host_, &instance, error) != NEBULA_OK || instance == nullptr) {
     entry.problem = error.empty() ? "it refused to start" : error;
     return false;
   }
@@ -548,6 +548,7 @@ bool Engine::load_module(ModuleEntry& entry) {
   loaded.entry = &entry;
   loaded.handle = loader.release();
   loaded.instance = instance;
+  loaded.destroy = loader.destroy_function();
   loaded.api = const_cast<NebulaModule*>(api);
   std::lock_guard<std::mutex> lock(module_mutex_);
   loaded_.push_back(loaded);
@@ -603,7 +604,7 @@ void Engine::emit_availability() {
 bool Engine::available(std::string_view module) const {
   std::lock_guard<std::mutex> lock(module_mutex_);
   for (const Loaded& loaded : loaded_) {
-    if (view(loaded.entry->name) == module) return true;
+    if (std::string_view(loaded.entry->name) == module) return true;
   }
   return false;
 }
@@ -638,7 +639,8 @@ bool Engine::run_module(std::string_view module, std::string_view command, std::
     return false;
   }
   Sink sink;
-  const int32_t status = api->run(instance, ref(command), ref(args), &Sink::callback, &sink);
+  const int32_t status =
+      api->run(instance, nebula::ref(command), nebula::ref(args), &Sink::callback, &sink);
   answer = sink.take();
   if (status != NEBULA_OK) {
     error = answer.empty() ? "the module refused the command" : answer;
@@ -647,7 +649,8 @@ bool Engine::run_module(std::string_view module, std::string_view command, std::
   return true;
 }
 
-std::string Engine::availability_json() const {  std::string json = "{\"modules\":[";
+std::string Engine::availability_json() const {
+  std::string json = "{\"modules\":[";
   bool first = true;
   for (const ModuleEntry& entry : modules_) {
     if (!first) json += ",";
@@ -676,8 +679,12 @@ void Engine::stop() {
   {
     std::lock_guard<std::mutex> lock(module_mutex_);
     for (auto it = loaded_.rbegin(); it != loaded_.rend(); ++it) {
-      if (it->instance != nullptr && it->handle != nullptr) {
-        ModuleLoader::destroy_handle(it->handle, it->instance);
+      if (it->instance != nullptr) {
+        // The module's own object is destroyed while its image is loaded, and
+        // only then is the image released: a destructor called after dlclose
+        // would run code that is no longer in the process.
+        if (it->destroy != nullptr) it->destroy(it->instance);
+        if (it->handle != nullptr) ModuleLoader::destroy_handle(it->handle, it->instance);
         it->instance = nullptr;
         it->handle = nullptr;
       }
@@ -734,11 +741,11 @@ void* NEBULA_CALL Engine::host_query(void* impl, NebulaStr module, NebulaStr ifa
 NebulaStr NEBULA_CALL Engine::host_path(void* impl, NebulaStr which) {
   auto* self = static_cast<Engine*>(impl);
   const std::string key = lower(view(which));
-  if (key == "install") return ref(self->install_dir_);
-  if (key == "data") return ref(self->data_dir_);
-  if (key == "logs") return ref(self->log_dir_);
-  if (key == "cache") return ref(self->cache_dir_);
-  if (key == "config") return ref(self->config_dir_);
+  if (key == "install") return nebula::ref(self->install_dir_);
+  if (key == "data") return nebula::ref(self->data_dir_);
+  if (key == "logs") return nebula::ref(self->log_dir_);
+  if (key == "cache") return nebula::ref(self->cache_dir_);
+  if (key == "config") return nebula::ref(self->config_dir_);
   return NebulaStr{};
 }
 int32_t NEBULA_CALL Engine::host_setting(void* impl, NebulaStr key, NebulaSink out, void* user) {
@@ -816,8 +823,8 @@ void Engine::emit(std::string_view name, std::string_view json) {
       targets.emplace_back(subscription->fn, subscription->user);
     }
   }
-  const NebulaStr event_name = ref(name);
-  const NebulaStr payload = ref(json);
+  const NebulaStr event_name = nebula::ref(name);
+  const NebulaStr payload = nebula::ref(json);
   for (const auto& target : targets) {
     target.first(target.second, event_name, payload);
   }
