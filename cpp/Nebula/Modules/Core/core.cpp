@@ -388,10 +388,22 @@ class Core final : public nebula::Module {
       list.kind = JsonValue::Kind::Array;
       set_field(servers, "servers", std::move(list));
     }
+    // The switcher's names live in launcher.json; the sessions themselves are
+    // in the vault, one per UUID. Without this the account menu is empty after
+    // a restart even though every account is still stored on disk.
+    JsonValue accounts;
+    accounts.kind = JsonValue::Kind::Array;
+    const JsonValue* remembered = settings.get("accounts");
+    if (remembered != nullptr && remembered->is_array()) accounts = *remembered;
+    for (JsonValue& entry : accounts.array) {
+      if (!entry.is_object()) continue;
+      set_field(entry, "active", bool_value(nebula::equal_fold(entry.string_or("uuid"), active)));
+    }
     {
       std::lock_guard<std::mutex> lock(state_mutex_);
       settings_ = std::move(settings);
       account_ = std::move(account);
+      accounts_ = std::move(accounts);
       servers_ = std::move(servers);
       loaded_ = true;
     }
@@ -769,6 +781,13 @@ class Core final : public nebula::Module {
 
   int32_t settings_set(const JsonValue& args, std::string& out, std::string& error) {
     if (int32_t status = save_settings(args, error); status != NEBULA_OK) return status;
+    // A mode or a folder changes what the state says about Java, the client and
+    // OptiFine; recompute those modules instead of showing a stale decision.
+    if (args.get("mode") != nullptr || args.get("gameDir") != nullptr ||
+        args.get("skipIntegrity") != nullptr) {
+      std::string ignored;
+      refresh_locked(ignored);
+    }
     out = state_json();
     host().emit("core:state", out);
     return NEBULA_OK;
@@ -1044,11 +1063,15 @@ class Core final : public nebula::Module {
       JsonValue patch = object_value();
       set_field(patch, "accountUUID", text_value(uuid));
       std::string settings_error;
+      {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        remember_account_locked(session);
+        set_field(patch, "accounts", accounts_);
+      }
       save_settings(patch, settings_error);
       {
         std::lock_guard<std::mutex> lock(state_mutex_);
         account_ = session;
-        remember_account_locked(session);
       }
     } while (false);
     finish_sign_in(failure);
@@ -1107,16 +1130,22 @@ class Core final : public nebula::Module {
       JsonValue patch = object_value();
       set_field(patch, "accountUUID", text_value(""));
       std::string settings_error;
-      save_settings(patch, settings_error);
-      std::lock_guard<std::mutex> lock(state_mutex_);
-      account_ = object_value();
-      JsonValue kept;
-      kept.kind = JsonValue::Kind::Array;
-      for (const JsonValue& entry : accounts_.array) {
-        if (entry.is_object() && nebula::equal_fold(entry.string_or("uuid"), uuid)) continue;
-        kept.array.push_back(entry);
+      {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        JsonValue kept;
+        kept.kind = JsonValue::Kind::Array;
+        for (const JsonValue& entry : accounts_.array) {
+          if (entry.is_object() && nebula::equal_fold(entry.string_or("uuid"), uuid)) continue;
+          kept.array.push_back(entry);
+        }
+        accounts_ = std::move(kept);
+        set_field(patch, "accounts", accounts_);
       }
-      accounts_ = std::move(kept);
+      save_settings(patch, settings_error);
+      {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        account_ = object_value();
+      }
     }
     out = state_json();
     host().emit("core:state", out);
@@ -2139,7 +2168,7 @@ class Core final : public nebula::Module {
     std::string current = nebula::trim(args.string_or("current"));
     {
       std::lock_guard<std::mutex> lock(state_mutex_);
-      if (url.empty()) url = nebula::trim(settings_.string_or(component + "ManifestUrl"));
+      if (url.empty()) url = nebula::trim(settings_.string_or(component + "ReleaseUrl"));
       if (key.empty()) key = nebula::trim(settings_.string_or(component + "Key"));
       if (current.empty()) {
         current = component == "launcher"
@@ -2782,6 +2811,22 @@ class Core final : public nebula::Module {
     out += ",\"jvmArgs\":" + nebula::json_quote(jvm_kept);
     out += ",\"animations\":";
     out += settings.bool_or("animations", true) ? "true" : "false";
+    // These are launcher settings, not decorations: dropping one here made the
+    // mode choice, start-anyway, the account switcher and the release URLs
+    // forget a choice the player had just made. The old clamped copy silently
+    // removed all of them from every settings.patch.
+    out += ",\"mode\":" + nebula::json_quote(mode_of(settings));
+    out += ",\"skipIntegrity\":";
+    out += settings.bool_or("skipIntegrity", false) ? "true" : "false";
+    out += ",\"accountUUID\":" + nebula::json_quote(settings.string_or("accountUUID"));
+    out += ",\"clientReleaseUrl\":" + nebula::json_quote(settings.string_or("clientReleaseUrl"));
+    out += ",\"clientKey\":" + nebula::json_quote(settings.string_or("clientKey"));
+    out += ",\"launcherReleaseUrl\":" + nebula::json_quote(settings.string_or("launcherReleaseUrl"));
+    out += ",\"launcherKey\":" + nebula::json_quote(settings.string_or("launcherKey"));
+    out += ",\"skinsBaseUrl\":" + nebula::json_quote(settings.string_or("skinsBaseUrl"));
+    const JsonValue* known = settings.get("accounts");
+    out += ",\"accounts\":" +
+           (known != nullptr && known->is_array() ? nebula::json_write(*known) : std::string("[]"));
     out += "}";
     return out;
   }
@@ -2837,6 +2882,21 @@ class Core final : public nebula::Module {
     if (refused) {
       const auto settings = nebula::parse_json(normalized_settings(*refused), nullptr);
       note(settings && settings->string_or("jvmArgs").empty(), "settings-refusal");
+    }
+    // A setting that survives a restart must survive normalization too: the
+    // mode, start-anyway and the remembered accounts are part of that contract.
+    const auto remembered = nebula::parse_json(
+        "{\"mode\":\"forge-optifine\",\"skipIntegrity\":true,"
+        "\"accountUUID\":\"uuid-1\",\"accounts\":[{\"uuid\":\"uuid-1\",\"name\":\"Player\"}]}",
+        nullptr);
+    if (remembered) {
+      const auto kept = nebula::parse_json(normalized_settings(*remembered), nullptr);
+      const JsonValue* list = kept ? kept->get("accounts") : nullptr;
+      note(kept && kept->string_or("mode") == "forge-optifine" &&
+               kept->bool_or("skipIntegrity", false) &&
+               kept->string_or("accountUUID") == "uuid-1" && list != nullptr &&
+               list->is_array() && !list->array.empty(),
+           "settings-kept");
     }
     note(refused_jvm_argument("-cp") && refused_jvm_argument("--module") &&
              !refused_jvm_argument("-Xmx2G"),

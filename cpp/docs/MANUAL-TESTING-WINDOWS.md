@@ -13,11 +13,11 @@ no spaces in its path**, for example `C:\NebulaTest`, and check that it holds:
 
 | File | What it is |
 | --- | --- |
-| `Nebula.exe` | the launcher |
+| `Nebula.exe` | the launcher, with the installer's Nebula mark embedded as a Windows icon resource |
 | `Nebula.Security.dll`, `Nebula.Network.dll`, `Nebula.Storage.dll` | digests, HTTPS and ZIP, the records |
 | `Nebula.Auth.dll`, `Nebula.Skins.dll`, `Nebula.Minecraft.dll` | the Microsoft chain, the Skins API, the game |
 | `Nebula.Core.dll`, `Nebula.UI.dll` | the coordinator, the window |
-| `NebulaUpdater.exe` | the replacement the launcher cannot do to itself |
+| `NebulaUpdater.exe` | the replacement the launcher cannot do to itself, carrying the same icon resource |
 | `Qt6Core.dll`, `Qt6Gui.dll`, `Qt6Widgets.dll`, `Qt6Network.dll` | the Qt the window is built against |
 | the DLLs those four import (`zlib1.dll`, `libpcre2-16-0.dll`, `libssl-3-x64.dll`, `libcrypto-3-x64.dll`, …) | Qt's own dependencies, from the same Qt tree: the workflow copies the whole closure, so the list depends on the Qt build and is whatever `SHA256SUMS` names |
 | `platforms\qwindows.dll` | the Qt platform plugin, in a `platforms` folder **beside** `Nebula.exe` |
@@ -30,6 +30,12 @@ Nothing is installed by these tests: the folder is the launcher. A missing
 to start because no Qt platform plugin could be initialized"), which is itself
 worth writing down. Run the launcher as the same Windows user every time: the
 vault is protected by DPAPI for that user, and another account cannot read it.
+
+CI compares every frame embedded in both EXEs with the ICO made from the
+installer's `logo.png`, byte for byte. On Windows, also look at both files in
+Explorer's large-icon view, in Properties → General and on the taskbar while
+the launcher runs: all three must show the blue Nebula mark, not a default
+Windows icon. The window title bar and the sidebar use the same mark.
 
 The log's folder opens from Settings → Logs, and the file itself is
 `%LOCALAPPDATA%\Nebula\logs\launcher.log`: it is what makes a failure
@@ -55,7 +61,7 @@ explainable, so keep it with any report.
 | Sign in, then **Cancel** while the browser is open | The attempt ends with "the sign-in was cancelled"; no account is stored |
 | Close the launcher and start it again | The account is still there (the refresh token renews the chain without a browser) |
 | **Sign out** | The account is gone from the window, and `%LOCALAPPDATA%\Nebula\vault\account-<uuid>` is gone |
-| Sign in with two accounts, use the switcher | The game launches as the account that is active |
+| Sign in with two accounts, use the switcher | The game launches as the account that is active; the switcher is still filled after a restart because the names are saved in `launcher.json` and the sessions are in the vault |
 
 ## 3. Java, Minecraft 1.8.9 and Forge
 
@@ -138,7 +144,7 @@ explainable, so keep it with any report.
 | Step | Expected |
 | --- | --- |
 | Change the game folder, restart | The new folder is used, and `%LOCALAPPDATA%\Nebula\launcher.json` holds it |
-| Set the language to Русский, restart | The window opens in it (the launcher's own strings, not the launcher's name) |
+| Language | English only in this build; the saved value survives a restart but no Russian strings are shipped yet |
 | Turn animations off, restart | The setting survives |
 | Look at `%LOCALAPPDATA%\Nebula\launcher.json` | It holds the memory, the window, the mode, the game folder, the language, the last launch and the account UUID — and **no token** |
 | Look at `%LOCALAPPDATA%\Nebula\vault\` | One DPAPI file per account and one for the Skins pair; none of them readable as JSON in a text editor |

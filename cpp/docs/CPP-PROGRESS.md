@@ -21,7 +21,30 @@ fast-forwarded into it: PR #31 is **merged** and cannot be reopened. Further
 work continues on `feature/cpp20-modular-rewrite` and is fast-forwarded into
 `main` at the end of each stage.
 
-## State at `f42e59a`
+## State during the icon / interface / audit pass (uncommitted)
+
+Work in progress on top of `08e5854` (green CI and artefact):
+the installer's original `logo.png` is now compiled into a seven-frame ICO and
+embedded as an `RT_GROUP_ICON`/`RT_ICON` resource in both `Nebula.exe` and
+`NebulaUpdater.exe`; the PE resource frames are checked byte for byte in CI.
+`cpp/design/logo.png` is the installer's mark (same 1024x1024 PNG), and the
+window reads the EXE's own icon resource so Explorer, Properties, taskbar and
+title bar agree.
+
+The UI stylesheet is one token set for all five pages (graphite, blue, cyan),
+with hover/pressed/checked/disabled states and a short page fade. The functional
+audit found and fixed: `act()` applying a partial answer as the whole window
+state (Play/Cancel wiped the window); `normalized_settings` silently dropping
+`mode`, `skipIntegrity`, `accountUUID` and the release keys; the account switcher
+being empty after a restart; a false "install client" claim when no signed
+release had been checked; a Stop button that could not stop the game; and a
+language selector offering Russian strings that do not exist. All remain
+honest: no OAuth, licence, game, OptiFine, skins or update result is claimed by
+CI.
+
+CI has not yet run on these changes at the time of writing; the next step is
+commit, push, read all four job logs, fix any real compile/test failure, then
+record the final SHA and results here.
 
 Every part is implemented, the parity table has no partial row left, and the
 Windows job builds the whole tree — `Nebula.UI` against Qt 6 included — and

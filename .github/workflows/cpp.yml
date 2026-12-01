@@ -268,12 +268,14 @@ jobs:
 
       # The manifest tool is a build tool: it runs on the runner, not on the
       # player's machine, so the Windows build needs a native copy of it.
-      - name: Build the manifest tool natively
+      - name: Build the manifest tool and the icon natively
         shell: bash
         run: |
           set -euo pipefail
           cmake -S cpp -B build/tools -DCMAKE_BUILD_TYPE=Release -DNEBULA_BUILD_TESTS=OFF
-          cmake --build build/tools --target nebula-manifest --parallel "$(nproc)"
+          cmake --build build/tools --target nebula-manifest nebula-icon nebula-ico-check --parallel "$(nproc)"
+          build/tools/nebula-icon --src cpp/design/logo.png --out build/tools/nebula-app.ico
+          echo "NEBULA_ICON=$PWD/build/tools/nebula-app.ico" >> "$GITHUB_ENV"
 
       - name: Configure for Windows x64
         shell: bash
@@ -286,7 +288,8 @@ jobs:
             -DNEBULA_BUILD_TESTS=OFF \
             -DNEBULA_WARNINGS_AS_ERRORS=ON \
             -DNEBULA_WITH_QT=ON \
-            -DNEBULA_QT_ROOT="$CROSS_QT"
+            -DNEBULA_QT_ROOT="$CROSS_QT" \
+            -DNEBULA_ICON_PATH="$NEBULA_ICON"
 
       - name: Build for Windows x64
         shell: bash
@@ -300,6 +303,23 @@ jobs:
             exit 1
           fi
           tail -5 build-windows.log
+
+      # A valid RT_GROUP_ICON/RT_ICON pair is not proof of the right picture:
+      # a framework's default icon also has one. This compares every embedded
+      # frame, byte for byte, with the ICO made from the installer's logo.
+      - name: Check the icons in both executables
+        shell: bash
+        run: |
+          set -euo pipefail
+          for exe in Nebula.exe NebulaUpdater.exe; do
+            test -f "build/windows/$exe" || { echo "::error::$exe was not produced"; exit 1; }
+            build/tools/nebula-ico-check --exe "build/windows/$exe" --ico "$NEBULA_ICON" || {
+              echo "::error::$exe does not carry the Nebula icon in its resources"
+              exit 1
+            }
+            "${CROSS_OBJDUMP:-x86_64-w64-mingw32-objdump}" -h "build/windows/$exe" \
+              | grep -q '\.rsrc' || { echo "::error::$exe has no resource section"; exit 1; }
+          done
 
       - name: Write the manifest against the Windows files
         shell: bash

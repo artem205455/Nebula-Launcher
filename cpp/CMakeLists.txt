@@ -73,6 +73,16 @@ if(WIN32)
 endif()
 
 # ---------------------------------------------------------------------------
+# The Windows icon: the installer's own logo, decoded from PNG and written as
+# an ICO with every frame Windows asks for. It is built for the host on the
+# runner (the cross compiler cannot run there), then given to the Windows
+# resource compiler for both executables. One source, one icon, no redrawing.
+# ---------------------------------------------------------------------------
+add_executable(nebula-icon tools/nebula-icon/main.cpp Nebula/third_party/puff.c)
+target_include_directories(nebula-icon PRIVATE Nebula/third_party)
+add_executable(nebula-ico-check tools/nebula-icon/check.cpp)
+
+# ---------------------------------------------------------------------------
 # Nebula.exe
 # ---------------------------------------------------------------------------
 add_executable(Nebula WIN32 Nebula/Bootstrap/main.cpp)
@@ -83,6 +93,35 @@ if(WIN32)
     # wWinMain, not WinMain: mingw needs -municode for the wide entry point.
     target_link_options(Nebula PRIVATE -municode)
   endif()
+  # An ICO resource is what Explorer, the EXE's Properties page and the taskbar
+  # read. A window icon alone changes none of those. CI prepares the ICO with
+  # the host copy of nebula-icon and names it here, because the cross compiler
+  # cannot run its own output. A native Windows build without the cache entry
+  # generates it as part of the build.
+  set(NEBULA_ICON_PATH "" CACHE FILEPATH "ICO embedded in both Windows executables")
+  if(NOT NEBULA_ICON_PATH)
+    add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/nebula-app.ico
+      COMMAND $<TARGET_FILE:nebula-icon>
+              --src ${CMAKE_CURRENT_SOURCE_DIR}/design/logo.png
+              --out ${CMAKE_BINARY_DIR}/nebula-app.ico
+      DEPENDS nebula-icon ${CMAKE_CURRENT_SOURCE_DIR}/design/logo.png
+      COMMENT "Preparing the Windows icon from the installer's logo")
+    add_custom_target(nebula_ico DEPENDS ${CMAKE_BINARY_DIR}/nebula-app.ico)
+    set(NEBULA_ICON_PATH "${CMAKE_BINARY_DIR}/nebula-app.ico")
+  elseif(NOT EXISTS "${NEBULA_ICON_PATH}")
+    message(FATAL_ERROR "NEBULA_ICON_PATH names no file: ${NEBULA_ICON_PATH}")
+  endif()
+  # One resource script for both executables. The icon path is filled at
+  # configure time; generating the ICO is a dependency of both targets.
+  if(WIN32 AND MSVC)
+    file(TO_NATIVE_PATH "${NEBULA_ICON_PATH}" NEBULA_ICON_PATH)
+  endif()
+  configure_file(${CMAKE_CURRENT_SOURCE_DIR}/Resources/app.rc.in
+                 ${CMAKE_BINARY_DIR}/app.rc @ONLY)
+  if(TARGET nebula_ico)
+    add_dependencies(Nebula nebula_ico)
+  endif()
+  target_sources(Nebula PRIVATE ${CMAKE_BINARY_DIR}/app.rc)
 endif()
 set_target_properties(Nebula PROPERTIES OUTPUT_NAME "Nebula")
 
@@ -323,6 +362,12 @@ endif()
 add_executable(NebulaUpdater Nebula/Updater/main.cpp)
 target_link_libraries(NebulaUpdater PRIVATE nebula_shared)
 set_target_properties(NebulaUpdater PROPERTIES OUTPUT_NAME "NebulaUpdater")
+if(WIN32)
+  if(TARGET nebula_ico)
+    add_dependencies(NebulaUpdater nebula_ico)
+  endif()
+  target_sources(NebulaUpdater PRIVATE ${CMAKE_BINARY_DIR}/app.rc)
+endif()
 add_executable(nebula-manifest tools/nebula-manifest/main.cpp)
 target_link_libraries(nebula-manifest PRIVATE nebula_shared)
 set_target_properties(nebula-manifest PROPERTIES OUTPUT_NAME "nebula-manifest")
