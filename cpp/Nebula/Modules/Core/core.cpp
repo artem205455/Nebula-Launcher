@@ -17,6 +17,7 @@
 //   state                             one document the window renders
 //   settings.get / settings.set {json}
 //   java.detect {path}
+//   java.install                      Adoptium's Java 8, saved as javaPath
 //   client.check {gameDir,version,sha256}
 //   servers.load / servers.save {json}
 //   servers.ping {address,timeoutMs}
@@ -200,6 +201,7 @@ class Core final : public nebula::Module {
     if (command == "settings.get") return settings_get(out, error);
     if (command == "settings.set") return settings_set(*document, out, error);
     if (command == "java.detect") return java_detect(*document, out, error);
+    if (command == "java.install") return java_install(out, error);
     if (command == "client.check") return client_check(*document, out, error);
     if (command == "account.signin") return account_signin(out, error);
     if (command == "account.cancel") return account_cancel(out, error);
@@ -784,7 +786,7 @@ class Core final : public nebula::Module {
     // A mode or a folder changes what the state says about Java, the client and
     // OptiFine; recompute those modules instead of showing a stale decision.
     if (args.get("mode") != nullptr || args.get("gameDir") != nullptr ||
-        args.get("skipIntegrity") != nullptr) {
+        args.get("javaPath") != nullptr || args.get("skipIntegrity") != nullptr) {
       std::string ignored;
       refresh_locked(ignored);
     }
@@ -801,6 +803,88 @@ class Core final : public nebula::Module {
     }
     return module_call("Nebula.Minecraft", "java.find",
                        "{\"path\":" + nebula::json_quote(path) + "}", out, error);
+  }
+
+  // One Java 8 install, shared by the Java 8 button and by the run's java step.
+  // The runtime lands in this launcher's own folder — never in the game folder —
+  // and the path Adoptium's archive answered with is saved as the player's Java,
+  // so a restart of the launcher finds it without asking the network again.
+  std::string install_java(std::string& failure) {
+    const std::string install = host().path("install");
+    if (install.empty()) {
+      failure = "the launcher's own folder is not known: Java 8 cannot be installed";
+      return {};
+    }
+    const std::string target =
+        nebula::path_join(nebula::path_join(install, "runtime"), "jre-8");
+    std::string answer;
+    std::string error;
+    if (module_call("Nebula.Minecraft", "java.install",
+                    "{\"dir\":" + nebula::json_quote(target) + "}", answer, error) !=
+        NEBULA_OK) {
+      failure = error;
+      return {};
+    }
+    const auto document = nebula::parse_json(answer, nullptr);
+    const JsonValue* java = document && document->is_object() ? document->get("java") : nullptr;
+    if (!document || !document->bool_or("installed", false) || java == nullptr ||
+        !java->is_object()) {
+      failure = "the Java 8 install answered no runtime";
+      return {};
+    }
+    const std::string path = nebula::trim(java->string_or("path"));
+    if (path.empty()) {
+      failure = "the Java 8 install answered no executable";
+      return {};
+    }
+    JsonValue patch = object_value();
+    set_field(patch, "javaPath", text_value(path));
+    std::string settings_error;
+    if (save_settings(patch, settings_error) != NEBULA_OK) {
+      failure = "the Java 8 runtime is installed, but its path cannot be saved: " +
+                settings_error;
+      return {};
+    }
+    return path;
+  }
+
+  int32_t java_install(std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    {
+      std::lock_guard<std::mutex> lock(run_mutex_);
+      if (job_busy_ || running_) {
+        error = "the launcher is busy";
+        return NEBULA_E_STATE;
+      }
+    }
+    begin_job("java", "downloading Java 8");
+    if (host().post("core:java", &Core::java_task, this) == nullptr) {
+      end_job(false, "the Java 8 install cannot be started");
+      error = "the Java 8 install cannot be started";
+      return NEBULA_E_STATE;
+    }
+    out = state_json();
+    return NEBULA_OK;
+  }
+
+  static void NEBULA_CALL java_task(void* user) {
+    if (user == nullptr) return;
+    static_cast<Core*>(user)->run_java_install();
+  }
+
+  void run_java_install() {
+    std::string failure;
+    const std::string path = install_java(failure);
+    if (path.empty()) {
+      end_job(false, failure);
+      host().emit("core:error",
+                  "{\"code\":\"java\",\"message\":" + nebula::json_quote(failure) + "}");
+      return;
+    }
+    std::string ignored;
+    refresh_locked(ignored);
+    end_job(true, "Java 8 is installed");
+    host().emit("core:state", state_json());
   }
 
   int32_t client_check(const JsonValue& args, std::string& out, std::string& error) const {
@@ -2631,13 +2715,30 @@ class Core final : public nebula::Module {
     const std::string game_dir = nebula::trim(launch_args_.string_or("gameDir"));
     const std::string java = nebula::trim(launch_args_.string_or("java"));
     if (step == "java") {
-      if (java.empty()) {
-        failure = "no Java 8 runtime is configured";
-        return failure;
+      std::string path = java;
+      if (path.empty()) {
+        // Nothing is pinned and nothing was found: the runtime the game needs
+        // is downloaded and saved as the player's Java, instead of refusing a
+        // launch on a machine that never had one. 1.8.9 needs Java 8 and no
+        // other Java, so this is the only runtime that can be installed here.
+        if (cancel_requested_) {
+          failure = "the run was cancelled";
+          return failure;
+        }
+        publish("java", 0, "downloading Java 8");
+        std::string install_failure;
+        path = install_java(install_failure);
+        if (path.empty()) {
+          failure = install_failure.empty() ? std::string("no Java 8 runtime is configured")
+                                           : install_failure;
+          return failure;
+        }
+        std::lock_guard<std::mutex> lock(run_mutex_);
+        set_field(launch_args_, "java", text_value(path));
       }
       std::string error;
       if (module_call("Nebula.Minecraft", "java.find",
-                       "{\"path\":" + nebula::json_quote(java) + "}", answer, error) != NEBULA_OK) {
+                       "{\"path\":" + nebula::json_quote(path) + "}", answer, error) != NEBULA_OK) {
         failure = error;
         return failure;
       }

@@ -9,6 +9,8 @@
 //
 //   selftest                          the paths, the templates, the profiles
 //   java.find   {path}                the executable, its version, Java 8 or not
+//                                     (a runtime folder is searched one level
+//                                     down for the folder Adoptium unpacks)
 //   java.install {dir}                Adoptium's Windows x64 Java 8 JRE
 //   library.path{name}                group:artifact:version -> libraries/...
 //   arguments.expand {template,values} the game's own argument list
@@ -435,6 +437,27 @@ class Minecraft final : public nebula::Module {
     std::error_code filesystem_error;
     if (std::filesystem::is_directory(nebula::fs_path(path), filesystem_error)) {
       executable = nebula::path_join(nebula::path_join(path, "bin"), "java.exe");
+    }
+    if (!std::filesystem::exists(nebula::fs_path(executable), filesystem_error)) {
+      // The Adoptium archive unpacks into a folder of its own
+      // (`jdk8u412-b08-jre`), so a runtime folder that the launcher named is
+      // that folder's parent: the executable is one level down and is never
+      // guessed from a name.
+      std::error_code listing_error;
+      if (std::filesystem::is_directory(nebula::fs_path(path), filesystem_error)) {
+        for (const auto& entry :
+             std::filesystem::directory_iterator(nebula::fs_path(path), listing_error)) {
+          std::error_code kind_error;
+          if (!entry.is_directory(kind_error)) continue;
+          const std::string candidate =
+              nebula::path_join(nebula::path_join(nebula::path_join(path, entry.path().filename().string()),
+                                                  "bin"),
+                                "java.exe");
+          if (!std::filesystem::exists(nebula::fs_path(candidate), filesystem_error)) continue;
+          executable = candidate;
+          break;
+        }
+      }
     }
     if (!std::filesystem::exists(nebula::fs_path(executable), filesystem_error)) {
       error = "there is no Java executable at " + executable;
