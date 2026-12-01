@@ -1247,8 +1247,9 @@ class LauncherWindow final : public QMainWindow {
           : "{\"mode\":" + nebula::json_quote(mode.toStdString()) + "}";
       act("profile.prepare", args);
     });
-    auto* install_client = button("Install client");
-    QObject::connect(install_client, &QPushButton::clicked, this, [this] { install_client(); });
+    auto* install_client_button = button("Install client");
+    QObject::connect(install_client_button, &QPushButton::clicked, this,
+                     [this] { install_client(); });
     auto* check = button("Check the files");
     QObject::connect(check, &QPushButton::clicked, this, [this] { act("refresh", "{}"); });
     auto* remove_profile = button("Remove profile");
@@ -1261,7 +1262,7 @@ class LauncherWindow final : public QMainWindow {
       act("profile.remove", "{}");
     });
     actions->addWidget(install_profile);
-    actions->addWidget(install_client);
+    actions->addWidget(install_client_button);
     actions->addWidget(check);
     actions->addWidget(remove_profile);
     actions->addStretch(1);

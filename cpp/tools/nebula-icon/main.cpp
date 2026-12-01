@@ -45,6 +45,14 @@ void append_be32(std::vector<uint8_t>& out, uint32_t value) {
   for (int shift = 24; shift >= 0; shift -= 8) out.push_back(uint8_t(value >> shift));
 }
 
+// The ICO directory uses little-endian DWORDs (PNG chunks use big-endian).
+void write_le32(uint8_t* p, uint32_t value) {
+  p[0] = uint8_t(value);
+  p[1] = uint8_t(value >> 8);
+  p[2] = uint8_t(value >> 16);
+  p[3] = uint8_t(value >> 24);
+}
+
 // CRC-32 over a range, the one PNG chunks use.
 uint32_t png_crc(const uint8_t* data, size_t size) {
   uint32_t crc = 0xffffffff;
@@ -295,8 +303,8 @@ int main(int argc, char** argv) {
     entry[1] = entry[0];
     entry[4] = 1;   // colour planes
     entry[6] = 32;  // bits per pixel
-    write_be32(entry + 8, uint32_t(frames[i].size()));
-    write_be32(entry + 12, offset);
+    write_le32(entry + 8, uint32_t(frames[i].size()));
+    write_le32(entry + 12, offset);
     offset += uint32_t(frames[i].size());
   }
   for (const auto& frame : frames) ico.insert(ico.end(), frame.begin(), frame.end());
