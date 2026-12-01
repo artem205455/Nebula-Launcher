@@ -34,22 +34,26 @@ cannot know are below. This is the document to start from:
   "clientReleaseUrl": "https://installer.nebula.xyz.ci:39079/client/stable/client-manifest.json",
   "clientKey": "<CLIENT_PUBKEY, base64, exactly as the variable holds it>",
   "launcherReleaseUrl": "https://installer.nebula.xyz.ci:39079/launcher/stable/launcher-manifest.json",
-  "launcherKey": "vsrlW7yitFY3hf9pEyWdN56CBgJJl0FS/27V1KF1Ns0=",
+  "launcherKey": "",
   "accounts": []
 }
 ```
 
-* `launcherKey` is already the default in the build: it is the **public** half of
-  `launcher-release-1`, which the installer's keyring carries.
+* `launcherKey` and `clientKey` may be left out or empty: the build embeds the
+  same **public** Ed25519 key for both (32 bytes, base64, the one the installer's
+  keyring carries as `launcher-release-1`), so a build with no settings verifies
+  a release of either component. The value is a constant in
+  `cpp/Nebula/Modules/Core/core.cpp`, not repeated here. A build that names
+  another key in its settings still trusts that one instead.
 * `javaPath` is written by the launcher after **Install Java 8**; leave it empty
   on the first start.
 
-### Where `clientKey` comes from
+### Where `clientKey` came from
 
 It is the value of the Nebula-Client repository's **variable** `CLIENT_PUBKEY`
-(Settings → Secrets and variables → Actions → **Variables**, not Secrets). Copy
-the value verbatim into `clientKey`: a public key is not a secret, and the
-launcher accepts it in base64 as it is written there.
+(Settings → Secrets and variables → Actions → **Variables**). The same key is now
+embedded in the launcher and the installer, so it only has to be set here when
+the release is signed with a different pair.
 
 `CLIENT_SIGNING_KEY` is the matching private key and **stays in GitHub Secrets**.
 It is not needed by the installer, the launcher, the client, a log or an artefact,
