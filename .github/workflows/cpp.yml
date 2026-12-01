@@ -119,27 +119,56 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+      # The runner is a container whose user has no root and no sudo, so a
+      # package cannot be installed system-wide ("Could not open lock file
+      # /var/lib/apt/lists/lock - open (13: Permission denied)").
+      #
+      # The cross compiler is therefore looked for under any of the names
+      # Debian gives it, and when none exists it is fetched as ordinary .deb
+      # files into the job's own folder, which needs no privileges at all.
       - name: Ensure the cross compiler
         shell: bash
         run: |
           set -euo pipefail
-          apt() {
-            export DEBIAN_FRONTEND=noninteractive
-            if command -v sudo >/dev/null 2>&1; then sudo apt-get "$@"; else apt-get "$@"; fi
+          pick() {
+            for candidate in "$@"; do
+              if command -v "$candidate" >/dev/null 2>&1; then command -v "$candidate"; return 0; fi
+            done
+            return 1
           }
-          need=""
-          command -v x86_64-w64-mingw32-g++ >/dev/null || need="$need mingw-w64"
-          command -v cmake >/dev/null || need="$need cmake"
-          command -v g++ >/dev/null || need="$need g++"
-          if [ -n "$need" ]; then
-            apt update -qq
-            apt install -y -qq $need || { echo "::error::the runner cannot install:$need"; exit 1; }
+          if cxx=$(pick x86_64-w64-mingw32-g++ x86_64-w64-mingw32-g++-posix x86_64-w64-mingw32-g++-win32); then
+            cc=$(pick x86_64-w64-mingw32-gcc x86_64-w64-mingw32-gcc-posix x86_64-w64-mingw32-gcc-win32)
+            objdump_bin=$(pick x86_64-w64-mingw32-objdump)
+            echo "CROSS_CC=$cc" >> "$GITHUB_ENV"
+            echo "CROSS_CXX=$cxx" >> "$GITHUB_ENV"
+            echo "CROSS_OBJDUMP=$objdump_bin" >> "$GITHUB_ENV"
+            "$cxx" --version | head -1
+            exit 0
           fi
-          x86_64-w64-mingw32-g++ --version | head -1
-          command -v x86_64-w64-mingw32-objdump >/dev/null || {
-            echo "::error::the cross binutils (x86_64-w64-mingw32-objdump) are missing"
+
+          folder="$RUNNER_TEMP/mingw"
+          debs="$RUNNER_TEMP/mingw-debs"
+          mkdir -p "$folder" "$debs"
+          cd "$debs"
+          packages="mingw-w64-common mingw-w64-x86-64-dev binutils-mingw-w64-x86-64 gcc-mingw-w64-base gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix"
+          apt-get download $packages || {
+            echo "::error::the cross compiler is not installed and its packages cannot be downloaded"
             exit 1
           }
+          for deb in *.deb; do dpkg-deb -x "$deb" "$folder"; done
+          echo "$folder/usr/bin" >> "$GITHUB_PATH"
+          export PATH="$folder/usr/bin:$PATH"
+          cxx=$(ls "$folder"/usr/bin/x86_64-w64-mingw32-g++* 2>/dev/null | head -1)
+          cc=$(ls "$folder"/usr/bin/x86_64-w64-mingw32-gcc-* 2>/dev/null | grep -v 'g++' | head -1)
+          objdump_bin=$(ls "$folder"/usr/bin/x86_64-w64-mingw32-objdump* 2>/dev/null | head -1)
+          test -n "$cxx" && test -n "$objdump_bin" || {
+            echo "::error::the downloaded packages carry no x86_64-w64-mingw32 toolchain"
+            exit 1
+          }
+          echo "CROSS_CC=$cc" >> "$GITHUB_ENV"
+          echo "CROSS_CXX=$cxx" >> "$GITHUB_ENV"
+          echo "CROSS_OBJDUMP=$objdump_bin" >> "$GITHUB_ENV"
+          "$cxx" --version | head -1
 
       # The manifest tool is a build tool: it runs on the runner, not on the
       # player's machine, so the Windows build needs a native copy of it.
@@ -156,8 +185,8 @@ jobs:
           set -euo pipefail
           cmake -S cpp -B build/windows \
             -DCMAKE_SYSTEM_NAME=Windows \
-            -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc \
-            -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++ \
+            -DCMAKE_C_COMPILER="${CROSS_CC:-x86_64-w64-mingw32-gcc}" \
+            -DCMAKE_CXX_COMPILER="${CROSS_CXX:-x86_64-w64-mingw32-g++}" \
             -DNEBULA_BUILD_TESTS=OFF \
             -DNEBULA_WARNINGS_AS_ERRORS=ON
 
@@ -206,7 +235,7 @@ jobs:
             bytes=$(wc -c < "$dll")
             echo "$name is $bytes bytes"
             test "$bytes" -gt 10000 || { echo "::error::$name is too small to carry any code"; exit 1; }
-            exports=$(x86_64-w64-mingw32-objdump -p "$dll")
+            exports=$("${CROSS_OBJDUMP:-x86_64-w64-mingw32-objdump}" -p "$dll")
             for symbol in nebula_module_abi nebula_module_info nebula_module_create nebula_module_get nebula_module_destroy; do
               if ! grep -q " $symbol$" <<<"$exports"; then
                 echo "::error::$name does not export $symbol"
