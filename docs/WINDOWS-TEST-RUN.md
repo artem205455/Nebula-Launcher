@@ -30,7 +30,7 @@ cannot know are below. This is the document to start from:
   "animations": true,
   "mode": "forge",
   "skipIntegrity": false,
-  "skinsBaseUrl": "https://installer.nebula.xyz.ci:39079/api/skins",
+  "skinsBaseUrl": "https://nebula.xyz.ci/api/skins",
   "clientReleaseUrl": "https://installer.nebula.xyz.ci:39079/client/stable/client-manifest.json",
   "clientKey": "<CLIENT_PUBKEY, base64, exactly as the variable holds it>",
   "launcherReleaseUrl": "https://installer.nebula.xyz.ci:39079/launcher/stable/launcher-manifest.json",

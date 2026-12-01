@@ -126,18 +126,19 @@ they are never written into a document:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `skinsBaseUrl` | `https://installer.nebula.xyz.ci:39079/api/skins` | the Skins API |
+| `skinsBaseUrl` | `https://nebula.xyz.ci/api/skins` | the Skins API, on the product's main domain |
 | `clientReleaseUrl` | `https://installer.nebula.xyz.ci:39079/client/stable/client-manifest.json` | the client's release |
 | `clientKey` | empty | the public half of `client-release-1` (base64) |
 | `launcherReleaseUrl` | `https://installer.nebula.xyz.ci:39079/launcher/stable/launcher-manifest.json` | the launcher's own release |
 | `launcherKey` | the public half of `launcher-release-1` | its key |
 
-**Open, and only the owner can settle it:** the installer's
-`docs/RELEASE.md` publishes the release servers as
-`http://151.115.98.31:39080` (client) and `:39081` (launcher), while the
-launcher defaults to the gateway host above, where the Skins API already answers.
-The product answers on one of the two. Until the owner says which, the launcher
-keeps the gateway — https, one host, one port — and the address stays a setting.
+**Release addresses.** The installer's `docs/RELEASE.md` still documents the
+release servers as `http://151.115.98.31:39080` (client) and `:39081` (launcher);
+the launcher's defaults are the gateway host above. Either way it is one address
+of the release, and it stays a setting. The Skins API is not one of them: it is a
+path on the product's main domain, and no cosmetics request goes to the
+distribution host — a cosmetic image whose address names that host is refused, and
+the client's own check says so.
 
 `clientKey` is the value of the Client repository's `CLIENT_PUBKEY` **variable**
 (not a secret): paste it, base64 as it is, into `launcher.json`. It is not in any

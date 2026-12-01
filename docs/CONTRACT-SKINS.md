@@ -290,7 +290,7 @@ concatenation. `link_codes` and `oauth_states` are pruned by expiry.
 
 | Setting | Default |
 | --- | --- |
-| API base | `https://installer.nebula.xyz.ci:39079/api/skins` |
+| API base | `https://nebula.xyz.ci/api/skins` |
 | linking page | `https://nebula.xyz.ci/link`, the website's own page |
 | listen | `127.0.0.1:39083`, loopback only: the distribution server answers the API under `/api/skins/...` on its own address, and 39082 is that server's website |
 | access token | 1 hour, opaque, `nb_at_…` |
@@ -309,9 +309,9 @@ concatenation. `link_codes` and `oauth_states` are pruned by expiry.
 
 ## 6. REST API
 
-Base: `https://installer.nebula.xyz.ci:39079/api/skins` — the distribution
-server's own address, its gateway port and the prefix it publishes the API
-under. All bodies are `application/json` unless
+Base: `https://nebula.xyz.ci/api/skins` — the product's main domain and the
+prefix it publishes the API under; the distribution host keeps the releases and
+serves no cosmetics. All bodies are `application/json` unless
 stated. All IDs are lowercase UUIDs with dashes. Errors are
 `{"error":"code","message":"text"}`.
 
@@ -384,7 +384,7 @@ GET /v1/users/7c9e6679-7425-40de-944b-e07fc1f90ae7
   "name": "Kirill",
   "accountType": "microsoft",
   "skin": {
-    "url": "https://installer.nebula.xyz.ci:39079/api/skins/v1/users/7c9e6679-…/skin.png",
+    "url": "https://nebula.xyz.ci/api/skins/v1/users/7c9e6679-…/skin.png",
     "sha256": "3f2c…",
     "model": "slim",
     "width": 64, "height": 64,
@@ -426,10 +426,10 @@ POST /v1/cosmetics
 {"nebulaUuids":["7c9e6679-7425-40de-944b-e07fc1f90ae7","…"]}
 200 {"players":[
   {"nebulaUuid":"7c9e6679-7425-40de-944b-e07fc1f90ae7","accountType":"nebula","name":"Night",
-   "skin":{"url":"https://installer.nebula.xyz.ci:39079/api/skins/v1/users/7c9e6679-…/skin.png","sha256":"3f2c…",
+   "skin":{"url":"https://nebula.xyz.ci/api/skins/v1/users/7c9e6679-…/skin.png","sha256":"3f2c…",
            "model":"classic","width":64,"height":64,"updatedAt":"2026-11-24T18:03:11Z"},
    "cape":{"id":3,"slug":"game-cape","name":"Game","kind":"nebula",
-           "url":"https://installer.nebula.xyz.ci:39079/api/skins/v1/capes/3/image.png","sha256":"9d10…",
+           "url":"https://nebula.xyz.ci/api/skins/v1/capes/3/image.png","sha256":"9d10…",
            "width":64,"height":32,"available":true,"updatedAt":"2026-11-24T18:03:11Z"},
    "version":"18f2c3d4e5f60718.14.3"}
 ]}

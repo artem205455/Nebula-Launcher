@@ -896,7 +896,7 @@ int32_t Skins::selftest(std::string& out, std::string& error) {
   }
   out = "{\"module\":\"Nebula.Skins\",\"abi\":" + std::to_string(NEBULA_ABI_VERSION) +
         ",\"base64\":true,\"png\":true,\"api\":" +
-        quote("https://installer.nebula.xyz.ci:39079/api/skins") + "}";
+        quote("https://nebula.xyz.ci/api/skins") + "}";
   return NEBULA_OK;
 }
 
