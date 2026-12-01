@@ -259,8 +259,12 @@ void Sha512::final(uint8_t out[64]) {
   update(&pad, 1);
   const uint8_t zero = 0;
   while (buffered_ != 112) update(&zero, 1);
+  // The 128-bit length is the last 16 bytes of the block, and the message
+  // length is its low 64 bits: bytes 8..15. Writing it into 0..7 is a digest
+  // of the right shape and the wrong value, which is what the FIPS vector in
+  // CTest caught.
   uint8_t tail[16] = {0};
-  for (int i = 0; i < 8; ++i) tail[i] = static_cast<uint8_t>(total_bits >> (56 - i * 8));
+  for (int i = 0; i < 8; ++i) tail[8 + i] = static_cast<uint8_t>(total_bits >> (56 - i * 8));
   update(tail, sizeof(tail));
   for (int i = 0; i < 8; ++i) {
     for (int k = 0; k < 8; ++k) out[i * 8 + k] = static_cast<uint8_t>(state_[i] >> (56 - k * 8));

@@ -166,8 +166,17 @@ class Security final : public nebula::Module {
 #else
     const bool dpapi = true;  // the vault is a Windows facility; this build says so
 #endif
-    if (!digests || !paths || !dpapi) {
-      error = "the module failed its own vectors";
+    std::string failed;
+    auto note = [&failed](bool ok, const char* name) {
+      if (ok) return;
+      if (!failed.empty()) failed += ", ";
+      failed += name;
+    };
+    note(digests, "digests");
+    note(paths, "paths");
+    note(dpapi, "vault");
+    if (!failed.empty()) {
+      error = "failed: " + failed;
       return NEBULA_E_INTEGRITY;
     }
     out = "{\"module\":\"Nebula.Security\",\"abi\":" + std::to_string(NEBULA_ABI_VERSION) +

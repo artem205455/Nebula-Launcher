@@ -780,9 +780,25 @@ class Minecraft final : public nebula::Module {
         merged->string_or("minecraftArguments").find("--tweakClass") != std::string::npos &&
         merged_libraries != nullptr && merged_libraries->array.size() == 2;
 
-    if (!maven || !natives || !refusal || !eight || !newer || !unreadable || !arguments || !jvm ||
-        !merged_profile) {
-      error = "the module failed its own vectors";
+    // A failure names the vector that failed: "the module failed its own
+    // vectors" is a sentence that costs another CI round to understand.
+    std::string failed;
+    auto note = [&failed](bool ok, const char* name) {
+      if (ok) return;
+      if (!failed.empty()) failed += ", ";
+      failed += name;
+    };
+    note(maven, "maven");
+    note(natives, "natives");
+    note(refusal, "refusal");
+    note(eight, "java8");
+    note(newer, "java17");
+    note(unreadable, "java-unreadable");
+    note(arguments, "arguments");
+    note(jvm, "jvm");
+    note(merged_profile, "profile");
+    if (!failed.empty()) {
+      error = "failed: " + failed;
       return NEBULA_E_INTEGRITY;
     }
     out = "{\"module\":\"Nebula.Minecraft\",\"abi\":" + std::to_string(NEBULA_ABI_VERSION) +
