@@ -202,6 +202,28 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
+# Nebula.Skins.dll — the Nebula Skins API: link, profile, skins, capes, the
+# document the mod reads
+# ---------------------------------------------------------------------------
+add_library(Nebula.Skins SHARED Nebula/Modules/Skins/skins.cpp)
+target_link_libraries(Nebula.Skins PRIVATE nebula_shared)
+set_target_properties(Nebula.Skins PROPERTIES
+  PREFIX ""
+  OUTPUT_NAME "Nebula.Skins"
+  CXX_VISIBILITY_PRESET hidden
+  VISIBILITY_INLINES_HIDDEN ON
+)
+if(WIN32)
+  set_target_properties(Nebula.Skins PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+else()
+  add_custom_command(TARGET Nebula.Skins POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:Nebula.Skins>
+            ${CMAKE_BINARY_DIR}/Nebula.Skins.dll
+    COMMENT "Naming the module as the manifest does"
+  )
+endif()
+
+# ---------------------------------------------------------------------------
 # Tools and tests
 # ---------------------------------------------------------------------------
 add_executable(nebula-manifest tools/nebula-manifest/main.cpp)

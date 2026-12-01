@@ -41,6 +41,14 @@
       "required": true,
       "iface": "Nebula.Auth",
       "dependencies": [{ "name": "Nebula.Network", "minVersion": "1.0.0" }]
+    },
+    {
+      "name": "Nebula.Skins",
+      "file": "Nebula.Skins.dll",
+      "version": "1.0.0",
+      "required": true,
+      "iface": "Nebula.Skins",
+      "dependencies": [{ "name": "Nebula.Network", "minVersion": "1.0.0" }]
     }
   ]
 }
