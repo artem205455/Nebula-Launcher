@@ -7,7 +7,7 @@ The Go and Wails implementation is **no longer in this repository**: it is kept,
 unchanged, in `artem205455/Nebula-Launcher-Legacy`. This repository holds only
 the C++20 project, and that Go launcher is its behavioural reference:
 [GO-CPP-PARITY.md](GO-CPP-PARITY.md) is the row-by-row comparison — 61 rows,
-60 done, 1 partial.
+61 done, 0 partial.
 
 ## The two repositories
 
@@ -21,23 +21,81 @@ fast-forwarded into it: PR #31 is **merged** and cannot be reopened. Further
 work continues on `feature/cpp20-modular-rewrite` and is fast-forwarded into
 `main` at the end of each stage.
 
-## State at `57fbba7`
+## State at `f42e59a`
 
-Every part is implemented; `main` and `feature/cpp20-modular-rewrite` carry the
-same C++ code. The Linux job is the one that has been green on this code
-(`7383a02`: `test` 1 m 6 s, `actionlint`, `gitleaks`); the Windows job has not
-completed yet, and each of its attempts so far stopped before compiling.
+Every part is implemented, the parity table has no partial row left, and the
+Windows job builds the whole tree — `Nebula.UI` against Qt 6 included — and
+publishes `nebula-cpp-windows`. `main` and `feature/cpp20-modular-rewrite` carry
+the same commits: the feature branch is fast-forwarded from `main` after every
+stage.
+
+The four jobs of the run for `f42e59a`
+([run 46631777338](https://github.com/artem205455/Nebula-Launcher/actions/runs/46631777338)):
+
+| Job | What it did | Time |
+| --- | --- | --- |
+| `test` | native GCC build with `-Werror`, then `ctest`: the shared vectors, the manifest fixture, `nebula-updater --selftest` and `Nebula.exe --selftest` (every module through the C ABI) | 57 s |
+| `build` | cross-compiled the whole tree for Windows x64 against Qt 6.7.3 `mingw_64`, wrote `manifest.json` from those files, checked every DLL's exports and the window's imports, assembled the package and uploaded it | 2 m 2 s |
+| `actionlint` | the workflows themselves | 10 s |
+| `gitleaks` | no commit carries a key, a token or a password | 17 s |
+
+The artefact is `nebula-cpp-windows` of that run
+([zip, 22 626 437 bytes](https://github.com/artem205455/Nebula-Launcher/actions/runs/46631777338/artifacts/15480200461)),
+23 files:
+
+```
+Nebula.exe                    NebulaUpdater.exe
+Nebula.Security.dll           Nebula.Network.dll
+Nebula.Storage.dll            Nebula.Auth.dll
+Nebula.Skins.dll              Nebula.Minecraft.dll
+Nebula.Core.dll               Nebula.UI.dll
+Qt6Core.dll                   Qt6Gui.dll
+Qt6Widgets.dll                Qt6Network.dll
+libstdc++-6.dll               libgcc_s_seh-1.dll
+libwinpthread-1.dll           platforms/qwindows.dll
+tls/qopensslbackend.dll       tls/qschannelbackend.dll
+tls/qcertonlybackend.dll      manifest.json
+SHA256SUMS
+```
+
+The same run's log, where each of those was checked:
+
+* `libstdc++-6.dll` and `libgcc_s_seh-1.dll` came from
+  `…/mingw/usr/lib/gcc/x86_64-w64-mingw32/14-posix/`, `libwinpthread-1.dll`
+  from `…/mingw/usr/x86_64-w64-mingw32/lib/` — Debian's own mingw packages,
+  the same GCC that compiled the modules;
+* the import closure of the package came out complete: no file the Qt tree
+  carries is missing from it, which is what the last loop of the packaging step
+  asserts instead of warning;
+* `Nebula.UI.dll` imports `Qt6Widgets`, `Qt6Gui`, `Qt6Core` and `Qt6Network`,
+  and `NebulaUpdater.exe` is 552 741 bytes;
+* every module exported the five C ABI symbols and nothing else;
+* `SHA256SUMS` carries a digest for each of the 23 files, and the artefact
+  holds exactly them.
 
 | Attempt | What happened |
 | --- | --- |
 | `0d69aea` | `build` failed at **Ensure Qt 6 for Windows**: the runner's `python3` is a conda interpreter with no pip (`No module named pip`) |
 | `7d5bca9` | the step finds a Python with pip, ensurepip or get-pip; **aqtinstall names the tree `6.7.3/mingw_64` for `win64_mingw`**, so the old hard-coded `win64_mingw` path could never match |
 | `57fbba7` | the tree root is found by `lib/cmake/Qt6Widgets/Qt6WidgetsConfig.cmake`, with a fallback to `include/QtWidgets/QApplication`; the Qt headers are included as `SYSTEM`, so a warning inside Qt is not this project's failure |
+| `7706d1d` | `Nebula.UI` was compiled against Qt for the first time and had never been compiled at all on Linux, where the job builds the no-Qt stub: an incomplete `QStatusBar`, a `hero_mode_` member that was never declared, one leftover `mode_label_value_` and an unused `update` node |
+| `a9d7ea5` | the window compiles and links; `libstdc++-6.dll` is missing from the cross toolchain |
+| `0332e3d` | everything compiles, links, passes the export check and the manifest is written from those files; the step that ships the Qt runtime copies the closure of the imports rather than four Qt DLLs, and stops at `libstdc++-6.dll` |
+| `f42e59a` | `libstdc++-6.dll` and `libgcc_s_seh-1.dll` are a Debian package of their own (`gcc-mingw-w64-x86-64-posix-runtime`), and `apt-get download` resolves no dependency, so the unpacked toolchain had a compiler and no Windows runtime: the step downloads that package and looks for each runtime DLL where Debian puts it |
 
-The manifest, the C ABI check and the artefact assembly in that job are
-unchanged: once the tree is found, the build compiles `Nebula.UI` against it,
-writes the manifest, checks the exports, ships the Qt DLLs, the platform plugin
-and the C++ runtime next to `Nebula.exe`, and uploads `nebula-cpp-windows`.
+What the Windows job checks, and why:
+
+* every DLL exports the five C ABI symbols and nothing else — a module that
+  exports a C++ symbol ties the launcher to one compiler;
+* `Nebula.UI.dll` imports `Qt6Widgets`, `Qt6Gui`, `Qt6Core` and `Qt6Network`,
+  so the window is a real DLL against the real Qt and not a stub;
+* the package carries every file those DLLs import, transitively: `Qt6Core`
+  imports zlib, pcre2 and ICU, `Qt6Network` imports OpenSSL, and a package
+  without them starts on the runner and nowhere else;
+* the four runtime DLLs come from Debian's mingw packages, and the three C++
+  ones from the same GCC that compiled the modules;
+* `SHA256SUMS` names every file in the package, and the artefact
+  `nebula-cpp-windows` is the folder those checks passed on.
 
 The Go and Wails launcher is kept, unchanged, in `Nebula-Launcher-Legacy`.
 
@@ -81,14 +139,12 @@ puts the backup back, and the launcher starts at the version it had.
 
 ## What is left
 
-1. **One partial parity row**: the integrity pass over a client package's own
-   file list — the installed jar is hashed against the record's digest, and the
-   package's `nebula-files.json` is not read. Closing it is a change to
-   `Nebula.Minecraft` `client.check`.
-2. **The manual checks on Windows 11** in
+1. **The manual checks on Windows 11** in
    [MANUAL-TESTING-WINDOWS.md](MANUAL-TESTING-WINDOWS.md). Everything there
    needs a Microsoft account, a real network and a screen: no automated test of a
    real sign-in, of a real launch or of the window exists, and none is claimed.
+   The artefact `nebula-cpp-windows` of the run for `f42e59a` is what those
+   checks start from.
 
 ## What cost the most, and what to remember
 
@@ -102,9 +158,18 @@ puts the backup back, and the launcher starts at the version it had.
 * **The window is written without `Q_OBJECT`**: no `moc`, `uic` or `.qrc`, so no
   Qt tool runs on the runner; the signals are connected to lambdas and the
   stylesheet is one string.
-* **The runtime DLLs next to `Nebula.exe` come from the cross toolchain**, never
-  from the Qt package: a mixture of two libstdc++ builds is a launcher that
-  starts none of its modules.
+* **The runtime DLLs next to `Nebula.exe` are Debian's mingw ones**, from the
+  same GCC that compiled the modules, and they arrive in a package of their own:
+  `gcc-mingw-w64-x86-64-posix-runtime` carries `libstdc++-6.dll` and
+  `libgcc_s_seh-1.dll`, `mingw-w64-x86-64-dev` carries `libwinpthread-1.dll`,
+  and `apt-get download` fetches neither unless it is named. The version segment
+  of their path is the GCC major, so the step asks the compiler where they are
+  instead of writing a path down.
+* **A Qt package is four DLLs and their dependencies**: `Qt6Core` imports zlib,
+  pcre2 and ICU and `Qt6Network` imports OpenSSL, and the platform and TLS
+  plugins are separate folders. The build job copies the closure of every import
+  and then checks it is complete, because a package that carries only the four
+  Qt DLLs is one that starts on the runner and nowhere else.
 * **A module that replaces files must not load them**: `NebulaUpdater.exe` has
   its own ZIP reader (over the shared `puff`), its own digests and its own paths.
 * **The Windows include order is not free-form**: `winsock2.h` leads

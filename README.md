@@ -83,9 +83,13 @@ no GitHub-hosted runner:
 * `test` — the native GCC build with warnings as errors, `ctest` (the shared
   vectors, the manifest fixture, and `Nebula.exe --selftest`, which loads every
   module through the C ABI and runs its own `selftest`);
-* `build` — the same tree cross-compiled for Windows x64, the manifest written
-  against those files, and `objdump` proving every DLL exports exactly the five
-  ABI symbols and is not an empty stub.
+* `build` — the same tree cross-compiled for Windows x64 against Qt 6, the
+  manifest written against those files, `objdump` proving every DLL exports
+  exactly the five ABI symbols and is not an empty stub, and the package
+  assembled from the import closure: the Qt runtime, everything those DLLs
+  import in turn, the platform and TLS plugins and the C++ runtime the modules
+  were compiled with. A file the Qt tree carries and the package does not is a
+  failing step, not a warning.
 
 A failing build reports its errors as check annotations, because the job log is not
 always reachable.
