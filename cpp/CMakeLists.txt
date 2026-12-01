@@ -262,11 +262,26 @@ if(NEBULA_WITH_QT)
       "NEBULA_WITH_QT is on and NEBULA_QT_ROOT (or CROSS_QT) does not name a Qt 6 tree")
   endif()
   add_library(Nebula.UI SHARED Nebula/Modules/UI/ui.cpp)
-  target_link_libraries(Nebula.UI PRIVATE nebula_shared
-    "${NEBULA_QT_ROOT}/lib/libQt6Widgets.a"
-    "${NEBULA_QT_ROOT}/lib/libQt6Gui.a"
-    "${NEBULA_QT_ROOT}/lib/libQt6Network.a"
-    "${NEBULA_QT_ROOT}/lib/libQt6Core.a")
+  # The import libraries are named the way a mingw Qt build names them, which
+  # is either `libQt6X.a` or `libQt6X.dll.a`: both are looked for, and a tree
+  # that carries neither is a configuration error rather than a link that
+  # half-works.
+  set(NEBULA_QT_LIBS "")
+  foreach(module Qt6Widgets Qt6Gui Qt6Network Qt6Core)
+    set(chosen "")
+    foreach(candidate
+            "${NEBULA_QT_ROOT}/lib/lib${module}.a"
+            "${NEBULA_QT_ROOT}/lib/lib${module}.dll.a")
+      if(EXISTS "${candidate}")
+        set(chosen "${candidate}")
+      endif()
+    endforeach()
+    if(NOT chosen)
+      message(FATAL_ERROR "the Qt 6 tree carries no import library for ${module}")
+    endif()
+    list(APPEND NEBULA_QT_LIBS "${chosen}")
+  endforeach()
+  target_link_libraries(Nebula.UI PRIVATE nebula_shared ${NEBULA_QT_LIBS})
   target_include_directories(Nebula.UI PRIVATE
     "${NEBULA_QT_ROOT}/include"
     "${NEBULA_QT_ROOT}/include/QtCore"

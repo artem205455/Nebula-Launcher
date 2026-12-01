@@ -1,0 +1,145 @@
+# Manual tests on Windows 11
+
+These are the checks a person runs on a real Windows 11 x64 machine. Nothing in
+this repository claims they passed: CI builds the tree, runs the modules' own
+vectors and checks the C ABI, and everything below needs a Microsoft account, a
+real network and a window on a screen.
+
+Test from the folder the workflow's `nebula-cpp-windows` artefact was copied
+into: `Nebula.exe`, `NebulaUpdater.exe`, the modules, `manifest.json`,
+`platforms/qwindows.dll` and the C++ runtime DLLs together in one folder, which
+is what the installer puts on disk.
+
+## 1. The launcher starts
+
+| Step | Expected |
+| --- | --- |
+| Double-click `Nebula.exe` | The window opens in a second: graphite surface, blue accents, the sidebar with Home, Versions, Servers, Skins, Settings |
+| Look at the log | `%LOCALAPPDATA%\Nebula\logs\launcher.log` names the install folder, the manifest version and every module it loaded |
+| Start it a second time | "Nebula is already running." and nothing else happens |
+| Rename `Nebula.Core.dll`, start again | A dialog names the missing module and offers `Nebula-Setup.exe`; the launcher does **not** open half a window |
+| Put the file back, start again | The window opens normally |
+
+## 2. Microsoft sign-in and the licence
+
+| Step | Expected |
+| --- | --- |
+| Home → **Sign in with Microsoft** | The system browser opens Microsoft's own page; the launcher says it is waiting |
+| Sign in with an account that owns Minecraft Java Edition | The window shows the player's name, the face drawn from the skin, and "Minecraft Java Edition" |
+| Sign in with an account that does **not** own the game | The account row says the account does not own Minecraft Java Edition, and Play refuses with that sentence |
+| Sign in, then **Cancel** while the browser is open | The attempt ends with "the sign-in was cancelled"; no account is stored |
+| Close the launcher and start it again | The account is still there (the refresh token renews the chain without a browser) |
+| **Sign out** | The account is gone from the window, and `%LOCALAPPDATA%\Nebula\vault\account-<uuid>` is gone |
+| Sign in with two accounts, use the switcher | The game launches as the account that is active |
+
+## 3. Java, Minecraft 1.8.9 and Forge
+
+| Step | Expected |
+| --- | --- |
+| Home with no Java 8 installed → **Play** | The bar moves through Java (the runtime is downloaded from Adoptium, its SHA-256 checked), then the client, then the profile, then the game starts |
+| Watch the bar | Stage names and a per-cent that never moves backwards; **Cancel** stops it between two files |
+| After the first run, press **Play** again | Nothing is downloaded twice: the files are checked, not fetched |
+| Look at the game folder | `versions/1.8.9/1.8.9.json`, `versions/1.8.9/1.8.9.jar`, `versions/1.8.9-forge/1.8.9-forge.json`, `libraries/`, `assets/`, `versions/1.8.9-forge/natives/` |
+| Corrupt one library file (append a byte) and press **Play** | The file is replaced, and the launch still works |
+| Corrupt `versions/1.8.9/1.8.9.json` and press **Play** | The metadata is fetched again from Mojang and the launch continues |
+| Delete `versions/1.8.9-forge/` and press **Play** | The Forge profile is written again from the official installer's own `version.json` |
+| Disconnect the network and press **Play** on a prepared installation | The game starts from what is on disk |
+
+## 4. The game itself
+
+| Step | Expected |
+| --- | --- |
+| The game starts | Minecraft 1.8.9 with Forge 11.15.1.2318, the Nebula main menu and the mod's own entry in `mods/NebulaClient-<version>.jar` |
+| Close the launcher while the game runs | Minecraft keeps running |
+| Quit the game, look at Home | "Last launch" shows the time, the mode, the client version, the exit code and the duration |
+| Set the game window to 1280 × 720 in Settings and launch | The game's window is that size |
+| Set the memory to 4 GB and launch | The game receives `-Xmx4096M` (the log shows the command line with the token redacted) |
+| Add `-XX:+UseG1GC` to the JVM arguments and launch | The switch is passed after the launcher's own |
+| Type `-cp something.jar` in the JVM arguments | The launcher refuses it and says the class path is its own |
+| Press **Play**, then **Stop** while the bar is moving | The preparation stops, the state says it was cancelled, Play is available again |
+
+## 5. OptiFine
+
+| Step | Expected |
+| --- | --- |
+| Settings nothing; Versions → installation **Forge + OptiFine** | The OptiFine card says it is not installed and names the file the official page offers |
+| **Official page** | The browser opens `optifine.net/downloads` |
+| Download `OptiFine_1.8.9_HD_U_M5.jar` from that page, then **Choose the file** | The file is checked (it is an OptiFine jar, not a patched game, and it is for 1.8.9), copied into `mods/` and the card says "installed and verified" |
+| Choose a patched Minecraft jar instead | The launcher refuses it with a sentence about Minecraft's own classes |
+| Choose an OptiFine file for 1.12.2 | The launcher refuses it and names the version it is for |
+| Press **Play** in Forge + OptiFine mode | The game starts with OptiFine in `mods/` |
+| Switch back to plain **Forge** and press **Play** | The OptiFine jar **this launcher installed** is removed before the game starts; a jar put there by hand is left alone |
+| **Remove OptiFine** | The jar and its record are gone; the mode is unchanged |
+
+## 6. The client
+
+| Step | Expected |
+| --- | --- |
+| Home → Client → **Install client** with no release configured | The status bar says no client release is configured; nothing is downloaded and nothing is invented |
+| With a client manifest and key configured (a release build) | The package is downloaded, its SHA-256 checked, unpacked into the game folder, and `mods/NebulaClient-<version>.jar` plus `<gamedir>/.nebula/client.json` appear |
+| Corrupt the installed jar by hand | Home says the client is broken, the integrity row shows the mismatch, and Play refuses with that sentence |
+| **Start anyway** on the banner | The override is remembered, the integrity pass is skipped for that launch, and it is cleared again once the files match |
+
+## 7. Servers
+
+| Step | Expected |
+| --- | --- |
+| Servers → add `play.example.com` | The favourite appears; the file `%LOCALAPPDATA%\Nebula\servers.json` holds it |
+| **Check all** | Every favourite is queried; a server that answers shows players/max, version and latency; one that does not shows the reason |
+| Add the same address twice | "already in the favourites" |
+| Remove a favourite | It disappears and its last status with it |
+| Close and restart the launcher | The list is there, and the statuses are re-checked when you ask again |
+| Restart the launcher, look at the list before checking | Every favourite says "not checked", not "offline with 0 players" |
+
+## 8. Nebula Skins
+
+| Step | Expected |
+| --- | --- |
+| Skins → **Connect** without a Microsoft account | The launcher refuses with "sign in with Microsoft first" |
+| **Connect** with an account signed in | A code and an address are shown; the linking page is opened in the browser |
+| Confirm the code on the site | The page switches to connected by itself (the poll runs every two seconds), and the current skin is drawn from the service |
+| **Cancel** while the code is waiting | The attempt stops and the page offers Connect again |
+| **Choose a PNG** (64×64 classic) and **Set the skin** | The skin is uploaded, the preview and the history show it, and the game draws it after a restart |
+| Choose a 32×32 PNG | The launcher refuses it: a skin is 64×64 or 64×32 |
+| Choose Slim, and upload a slim skin | The model is sent as `slim`, and the service's answer is what the page shows |
+| **Remove the skin** | The current skin is cleared on the service; the history keeps every earlier file |
+| Click an entry in the history | Its preview is drawn in the page |
+| `<gamedir>/.nebula/nebula.json` | It names the Nebula UUID and the API base after a connection |
+| **Disconnect** | The pair is removed from the vault, the file in the game folder is removed, and the Microsoft account is untouched |
+| Restart the launcher while connected | The page shows the current skin without asking anything: the pair is read from the vault |
+
+## 9. Settings and the records
+
+| Step | Expected |
+| --- | --- |
+| Change the game folder, restart | The new folder is used, and `%LOCALAPPDATA%\Nebula\launcher.json` holds it |
+| Set the language to Русский, restart | The window opens in it (the launcher's own strings, not the launcher's name) |
+| Turn animations off, restart | The setting survives |
+| Look at `%LOCALAPPDATA%\Nebula\launcher.json` | It holds the memory, the window, the mode, the game folder, the language, the last launch and the account UUID — and **no token** |
+| Look at `%LOCALAPPDATA%\Nebula\vault\` | One DPAPI file per account and one for the Skins pair; none of them readable as JSON in a text editor |
+| Open the log from Settings | Explorer opens the folder with `launcher.log` in it |
+
+## 10. The launcher's own update
+
+| Step | Expected |
+| --- | --- |
+| Settings → **Check for an update** with no release configured | "this build has no launcher release address and key", and nothing is downloaded |
+| With a manifest and key configured, and a newer version published | The card names the new version, and **Update the launcher** becomes visible |
+| Press **Update the launcher** | The package is downloaded and its SHA-256 checked; `NebulaUpdater.exe` starts, the launcher closes, the files are replaced and the launcher starts again at the new version |
+| Interrupt the replacement (make one target file read-only) | The updater restores every file it had replaced from `.nebula-backup`, and the launcher starts at the version it had |
+| `NebulaUpdater.exe --rollback --install <install>` | The backup is put back |
+| `NebulaUpdater.exe --repair --package <zip> --install <install>` | Every file that does not match the package is written again; the ones that match are untouched |
+| `NebulaUpdater.exe --uninstall --install <install>` | `Nebula.exe`, the modules, `NebulaUpdater.exe` (after it exits) and the record are removed; the game folder, its worlds, `mods/`, `screenshots/` and `resourcepacks/` are untouched |
+| `NebulaUpdater.exe --selftest` | Every vector passes: the ZIP reader, the extraction, the path refusals and the record |
+
+## 11. What must never happen
+
+* A password form drawn by the launcher: the password is typed on Microsoft's
+  page, in the browser.
+* A token in the window, in a log, in an event or in `launcher.json`.
+* A file taken from a third-party mirror: Mojang's metadata, the libraries,
+  the assets and the Java runtime come from their own official hosts, and
+  OptiFine comes from the file the player saved from its own page.
+* "Offline, 0/0 players" for a server that did not answer.
+* A launch that skips a step it could not do and starts the game anyway.
+* An uninstall that touches the game folder.
