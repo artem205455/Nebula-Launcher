@@ -1284,6 +1284,32 @@ class Core final : public nebula::Module {
       std::lock_guard<std::mutex> lock(state_mutex_);
       account_ = session;
     }
+    // A Nebula Skins session that is already linked keeps its document: it
+    // names the profile this switch just made active, so the mod draws the
+    // skins of the player who is now signed in. The write is a local file and
+    // no request, so the window does not wait for the service here. A machine
+    // without a Skins session has nothing to write, and nothing is logged.
+    std::string nebula_uuid;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      nebula_uuid = nebula::trim(skins_pair_.string_or("uuid"));
+    }
+    if (!nebula_uuid.empty()) {
+      std::string request = "{\"gameDir\":" + nebula::json_quote(game_dir_lockfree()) +
+                            ",\"nebulaUuid\":" + nebula::json_quote(nebula_uuid) +
+                            ",\"apiBase\":" + nebula::json_quote(skins_base_url());
+      const std::string profile = nebula::trim(session.string_or("name"));
+      if (!profile.empty()) {
+        request += ",\"minecraftNick\":" + nebula::json_quote(profile);
+      }
+      request += "}";
+      std::string written;
+      std::string client_error;
+      if (module_call("Nebula.Skins", "client.write", request, written, client_error) !=
+          NEBULA_OK) {
+        host().warn("skins: the client's settings could not be written: " + client_error);
+      }
+    }
     out = state_json();
     host().emit("core:state", out);
     return NEBULA_OK;
@@ -1655,8 +1681,12 @@ class Core final : public nebula::Module {
     }
     const std::string uuid = user->string_or("uuid");
     const std::string name = user->string_or("name");
+    // The Minecraft profile the player is signed in with: the mod asks for
+    // this profile's cosmetics, and it is never the Nebula Account's own name.
+    std::string minecraft_name;
     {
       std::lock_guard<std::mutex> lock(state_mutex_);
+      minecraft_name = nebula::trim(account_.string_or("name"));
       set_field(skins_view_, "configured", bool_value(true));
       set_field(skins_view_, "linked", bool_value(true));
       set_field(skins_view_, "uuid", text_value(uuid));
@@ -1677,11 +1707,18 @@ class Core final : public nebula::Module {
     }
     std::string client_answer;
     std::string client_error;
-    if (module_call("Nebula.Skins", "client.write",
-                    "{\"gameDir\":" + nebula::json_quote(game_dir_lockfree()) +
-                        ",\"nebulaUuid\":" + nebula::json_quote(uuid) +
-                        ",\"apiBase\":" + nebula::json_quote(base) + "}",
-                    client_answer, client_error) != NEBULA_OK) {
+    // The profile is written only when it is known: a machine between the
+    // sign-in and the first Minecraft account writes the document without it,
+    // and the mod then asks for the profile the game runs under.
+    std::string client_request = "{\"gameDir\":" + nebula::json_quote(game_dir_lockfree()) +
+                                 ",\"nebulaUuid\":" + nebula::json_quote(uuid) +
+                                 ",\"apiBase\":" + nebula::json_quote(base);
+    if (!minecraft_name.empty()) {
+      client_request += ",\"minecraftNick\":" + nebula::json_quote(minecraft_name);
+    }
+    client_request += "}";
+    if (module_call("Nebula.Skins", "client.write", client_request, client_answer,
+                    client_error) != NEBULA_OK) {
       host().warn("skins: the client's settings could not be written: " + client_error);
     }
     return NEBULA_OK;
