@@ -817,7 +817,9 @@ class Core final : public nebula::Module {
 #else
     gmtime_r(&when, &parts);
 #endif
-    char text[32] = {0};
+    // The buffer holds the worst case of every field, so the formatter can
+    // never truncate: six numbers of up to eleven digits and the separators.
+    char text[96] = {0};
     std::snprintf(text, sizeof(text), "%04d-%02d-%02dT%02d:%02d:%02dZ", parts.tm_year + 1900,
                   parts.tm_mon + 1, parts.tm_mday, parts.tm_hour, parts.tm_min, parts.tm_sec);
     return text;
