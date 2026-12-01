@@ -497,7 +497,9 @@ int selftest() {
   check(!nebula::safe_join(target, "../escaped.txt").has_value(), "path escape refused");
   check(!nebula::safe_join(target, "C:\\Windows\\x.dll").has_value(), "absolute path refused");
   const Record record{std::string("1.0.0"), std::vector<std::string>{"Nebula.exe", "mods/hello.txt"}};
-  const std::string record_path = nebula::path_join(root, "record.json");
+  // The record is written where the updater reads it, which is what proves the
+  // two agree on the name.
+  const std::string record_path = nebula::path_join(root, kRecordFile);
   check(write_text(record_path, record_text(record, "now"), error), "record written");
   Record loaded;
   check(read_record(root, loaded) && loaded.version == "1.0.0" && loaded.files.size() == 2,
