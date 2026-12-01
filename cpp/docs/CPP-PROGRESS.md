@@ -26,12 +26,27 @@ The window's design — the HTML, CSS, JavaScript and logo the Qt module has to
 reproduce — moved from `frontend/dist` to `cpp/design` instead of being deleted
 with the Wails application.
 
-## State at `46ff29b`
+## State at `50bf14b`
 
 `main` and `feature/cpp20-modular-rewrite` are the same commit. The last checks
-known green are the ones of `c2edf5c` (test 48 s, build 1 m 37 s); `46ff29b` is
-the Minecraft install, and its own checks are the first thing to read. Every
-claim below is about committed code, not about a plan.
+known green are the ones of `46ff29b` (test 54 s, build 1 m 41 s); `50bf14b` is
+the finished Core and the OptiFine work, and its checks are the first thing to
+read. Every claim below is about committed code, not about a plan.
+
+**`Nebula.Core.dll` is finished**: `state`, `refresh`, `settings.get/set`,
+`java.detect`, `client.check/install`, `account.signin/cancel/signout/refresh/
+switch`, `skins.connect/cancel/disconnect/refresh/upload/delete`,
+`servers.load/save/add/remove/refresh/ping`, `profile.prepare/remove`,
+`optifine.install/remove`, `shell.open`, `update.check/apply`,
+`run.plan/start/cancel/status`, and the launch history with the exit code and
+the uptime of the game's own process.
+
+**`Nebula.Minecraft.dll` is finished**: `mc.prepare`, `mc.cancel`,
+`java.find/install`, `client.check/install`, `optifine.info/install/remove`,
+`profile.merge/remove`, `library.path`, `arguments.expand`, `launch.command`.
+
+**Still to build: `Nebula.UI.dll` (Qt 6 Widgets) and `NebulaUpdater.exe`.**
+Both are the next stage, and nothing else in the launcher is missing.
 
 | Part | State |
 | --- | --- |
@@ -81,31 +96,30 @@ Rules the install follows, all taken from `internal/mc/prepare.go`:
 
 ## What the next stages are, in order
 
-1. **`Nebula.Core` — the rest of the coordinator.** `refresh`, the account
-   commands (`account.signin/cancel/signout/refresh/switch`, over the `Nebula.Auth`
-   commands that already exist, with the pair in the `Nebula.Security` vault),
-   the Skins commands (`skins.connect/cancel/disconnect/refresh/upload/delete`,
-   over `Nebula.Skins`), `servers.add/remove/refresh`, `profile.prepare`,
-   `profile.remove`, `client.install`, `update.check`, the launch history,
-   `shell.open`, and the settings the window edits (`mode`, `windowWidth/Height`,
-   `jvmArgs`, `animations`, `skipIntegrity`).
-2. **`Nebula.UI.dll` — Qt 6 Widgets.** The seven pages of `cpp/design` (Home,
+1. **`Nebula.UI.dll` — Qt 6 Widgets.** The seven pages of `cpp/design` (Home,
    Versions, Servers, Skins, Settings, What's new, About), the graphite palette
    with blue and cyan accents, the design's layout and typography, and every
-   control calling a `Nebula.Core` command.
-3. **`Nebula.Minecraft` OptiFine.** `optifine.install {source}` (the file the
-   player saved from the official page: name, version, that it is an OptiFine jar
-   and not a patched game, its digest), `optifine.remove`, and the mode that
-   decides whether it is in `mods/` before the game starts
-   (`internal/optifine`).
-4. **`NebulaUpdater.exe`** — the release manifest and its Ed25519 signature,
-   SHA-256 of the package, resumed download, staging, atomic replace with a
-   backup, rollback when the replacement fails, `--repair`, `--uninstall` that
-   removes only Nebula's files and keeps `saves/`, `screenshots/`, `mods/`,
-   `resourcepacks/`, and the retired-file sweep (`internal/install/update.go`,
-   `internal/selfupdate`).
-5. **Manual verification on Windows** (the owner): a real Microsoft sign-in, a
-   real launch of 1.8.9 Forge, and the Skins page against the real service.
+   control calling a `Nebula.Core` command. The state document the window
+   renders is `Nebula.Core`'s `state` (the settings, the account, the Skins
+   page, the favourites with their status, the Java, the client, the profile,
+   the OptiFine, the run bar and the last launch). Events: `core:state`,
+   `core:progress`, `core:error`, `core:exit`, `core:launched`, `core:quit`.
+   Qt on the runner: `pip install --user aqtinstall`, then
+   `python3 -m aqt install-qt windows desktop 6.7.3 win64_mingw -O "$RUNNER_TEMP/qt"`;
+   the UI is written without `Q_OBJECT`, `moc`, `uic` or a `.qrc`, so no Qt tool
+   runs on the runner, and the runtime DLLs shipped next to `Nebula.exe`
+   (`libstdc++-6.dll`, `libgcc_s_seh-1.dll`, `libwinpthread-1.dll`) must be the
+   newest ones from the cross toolchain.
+2. **`NebulaUpdater.exe`** — `--package`, `--install`, `--version`,
+   `--wait-pid`, `--repair`, `--uninstall`: the SHA-256 the signed manifest
+   states, an unpacked staging folder, a backup of every replaced file, an atomic
+   replace, a rollback when one file cannot be written, and an uninstall that
+   keeps `saves/`, `screenshots/`, `mods/`, `resourcepacks/` and the client's
+   own settings. `Nebula.Core`'s `update.apply` already downloads the package
+   and starts it with `--package --install --version --wait-pid`.
+3. **Manual verification on Windows** (the owner): a real Microsoft sign-in, a
+   real launch of 1.8.9 Forge, OptiFine, and the Skins page against the real
+   service.
 
 ## Notes for the next session
 
