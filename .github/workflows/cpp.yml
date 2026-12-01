@@ -9,8 +9,10 @@ name: cpp
 #          exports of every DLL checked by objdump and the manifest written
 #          against the Windows files
 #
-# No GitHub-hosted runner, and no Qt yet: this stage is the bootstrap, the
-# engine, the shared layer and the first module, none of which links Qt.
+# No GitHub-hosted runner, and no Qt yet: these are the bootstrap, the engine,
+# the shared layer and the modules that do not link Qt. This repository holds
+# only the C++ project; the Go and Wails launcher is kept, unchanged, in
+# artem205455/Nebula-Launcher-Legacy, with its own Go CI.
 on:
   push:
     branches: [main]

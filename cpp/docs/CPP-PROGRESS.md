@@ -8,6 +8,24 @@ unchanged, in `artem205455/Nebula-Launcher-Legacy`, with its own Go CI, its own
 frontend, its own docs and its own history. This repository holds only the C++20
 project.
 
+## The two repositories
+
+| Repository | What it holds |
+| --- | --- |
+| `artem205455/Nebula-Launcher` (this one) | the C++20 launcher only: `Nebula.exe`, the modules, `cpp/`, the CMake build, `cpp/design`, the contracts and the C++ CI. `main` is this project. |
+| `artem205455/Nebula-Launcher-Legacy` (private) | the Go and Wails launcher, unchanged: `app.go`, `internal/`, `cmd/`, `frontend/dist`, the Go CI and its docs, with its own `main`. |
+
+`main` here became the C++ project at `de96dc6`, when the cleaned branch was
+fast-forwarded into it: PR #31 is therefore **merged**, and a merged pull request
+cannot be reopened. Further work continues on `feature/cpp20-modular-rewrite` and
+is fast-forwarded into `main` at the end of each stage, so the two never
+disagree. Nothing that was implemented is lost: all 27 commits of the rewrite are
+in `main`, and the Go implementation is complete in the legacy repository.
+
+The window's design — the HTML, CSS, JavaScript and logo the Qt module has to
+reproduce — moved from `frontend/dist` to `cpp/design` instead of being deleted
+with the Wails application.
+
 ## State at this commit
 
 | Part | State |
