@@ -28,19 +28,35 @@ with the Wails application.
 
 ## State at this commit
 
-The C++ tree has never built end to end yet — the Linux job was cancelled or
-failed on compile errors at every commit before this one, so the build is the
-first thing to check (`cpp` workflow, job `test`: the annotations carry the
-file and line of every error). The last fixes were in `engine.cpp`: `ref` on
-an `std::string` was resolving to `std::ref` through ADL, `view` was given a
-`std::string`, `create` wanted `const NebulaHost*`, and `Loaded::instance`
-was typed `Module*` for what is an opaque `void*`. The module's own destroy
-export is now kept beside the instance, so a module object is destroyed
-before its image is released instead of leaked.
+The `cpp` workflow's Linux job is **green**: the native build with warnings as
+errors, the shared vectors (FIPS 180-4 SHA-256 and SHA-512, RFC 3174 SHA-1,
+IEEE CRC-32, RFC 8032 TEST 1), the manifest fixture, and `Nebula.exe --selftest`
+loading Nebula.Security, Nebula.Network, Nebula.Storage and Nebula.Minecraft
+through the C ABI and running each module's own vectors.
+
+What that cost, and what to remember:
+
+* SHA-512 wrote its 128-bit length into bytes 0..7 of the last block instead
+  of 8..15, so every digest was of the right shape and the wrong value, and
+  Ed25519 failed with it.
+* A Maven coordinate without a classifier was refused, which is every plain
+  library, Forge's included.
+* `ref` on an `std::string` found `std::ref` through ADL; the engine names
+  `nebula::ref`.
+* A module's object is `void*` across the ABI, and `loader.create` takes
+  `const NebulaHost*`.
+* The Windows job needs mingw-w64, and this runner has no root and no sudo:
+  the workflow downloads the ordinary `.deb` files and unpacks them into the
+  job's own folder, which needs no privileges.
+* On Windows, `winsock2.h` must come before `windows.h` and `windows.h`
+  before `dpapi.h`; a warning is an error in this build.
+
+The Windows cross-build job was being verified at `b029bbf` when this note was
+written: read its result first, then the module list below.
 
 | Part | State |
 | --- | --- |
-| Build | `cpp/` configures with GCC (Linux) and mingw-w64 (Windows x64); compiling end to end is not yet confirmed |
+| Build | Linux: built and tested in CI. Windows x64: cross-compiled in CI (see above) |
 | `Nebula.exe` | bootstrap: manifest, digests, module loading, error dialog, `--selftest` |
 | Module ABI | done: C ABI, command entry point, version/core/dependency checks |
 | `Nebula.Security.dll` | **implemented**: SHA-1/256/512, Ed25519, DPAPI vault, path checks |
