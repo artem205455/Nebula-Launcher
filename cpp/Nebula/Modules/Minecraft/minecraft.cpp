@@ -81,12 +81,21 @@ bool maven_relative_path(std::string_view coordinate, std::string& out, std::str
   const std::string& artifact = fields[1];
   const std::string& version = fields[2];
   const std::string classifier = fields.size() == 4 ? fields[3] : std::string();
-  for (const std::string* part : {&group, &artifact, &version, &classifier}) {
+  // The classifier is the one part that may be empty: a library without one is
+  // the ordinary case, and refusing an empty classifier refused every plain
+  // library — which is what the module's own `maven` vector caught.
+  for (const std::string* part : {&group, &artifact, &version}) {
     if (part->empty() || part->find("..") != std::string::npos ||
         part->find('/') != std::string::npos || part->find('\\') != std::string::npos) {
       error = "a library name cannot name a folder: " + std::string(coordinate);
       return false;
     }
+  }
+  if (!classifier.empty() && (classifier.find("..") != std::string::npos ||
+                              classifier.find('/') != std::string::npos ||
+                              classifier.find('\\') != std::string::npos)) {
+    error = "a library classifier cannot name a folder: " + std::string(coordinate);
+    return false;
   }
   std::string folder;
   std::string segment;
