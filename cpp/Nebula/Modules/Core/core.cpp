@@ -27,6 +27,7 @@
 // answer, and the run stops there: a launcher that skips a step it could not do
 // and then starts the game is a launcher that lies about what is installed.
 #include "abi.hpp"
+#include "hash.hpp"
 #include "text.hpp"
 
 #include <atomic>
@@ -83,6 +84,13 @@ const char kMicrosoftClientID[] = "ff21113e-815a-4837-bd33-5b32978c4e19";
 // Account, the Dashboard and every cosmetics read answer. The distribution host
 // keeps the releases, so no cosmetics call goes there.
 const char kSkinsBaseURL[] = "https://nebula.xyz.ci/api/skins";
+// The Ed25519 public key of the licence service, in hexadecimal: the key this
+// build pins. A ticket is verified against it, and never against the key an
+// answer names — a key that arrives with a ticket lets the ticket verify
+// itself. An empty value is a build whose operator has not generated the
+// service's key yet: the licence then reports `no_key`, and the launcher says so
+// rather than pretending a licence is active.
+const char kLicencePublicKey[] = "";
 // The two release manifests, on the same gateway address the Skins API answers
 // on: the client's and the launcher's own. The installer's release documents
 // publish them under these names, so a build that names no address still reads
@@ -230,6 +238,9 @@ class Core final : public nebula::Module {
     if (command == "account.signout") return account_signout(out, error);
     if (command == "account.refresh") return account_refresh(out, error);
     if (command == "account.switch") return account_switch(*document, out, error);
+    if (command == "licence.refresh") return licence_refresh(out, error);
+    if (command == "licence.activate") return licence_activate(out, error);
+    if (command == "licence.revoke") return licence_revoke(out, error);
     if (command == "skins.connect") return skins_connect(out, error);
     if (command == "skins.cancel") return skins_cancel(out, error);
     if (command == "skins.disconnect") return skins_disconnect(out, error);
@@ -756,6 +767,7 @@ class Core final : public nebula::Module {
     set_field(document, "accounts", accounts_);
     set_field(document, "signIn", sign_in_document_locked());
     set_field(document, "skins", skins_view_);
+    set_field(document, "licence", licence_view_locked());
     JsonValue nebula_account = object_value();
     set_field(nebula_account, "configured", bool_value(false));
     set_field(nebula_account, "status", text_value("not_configured"));
@@ -1271,6 +1283,9 @@ class Core final : public nebula::Module {
       error = "account.switch needs the account's UUID";
       return NEBULA_E_ARGUMENT;
     }
+    // The ticket of the account that was signed in is not the next account's,
+    // so it is dropped before anything reads it again.
+    licence_forget();
     JsonValue session;
     if (!vault_load("account-" + uuid, session)) {
       error = "that account is not stored on this machine";
@@ -1313,6 +1328,477 @@ class Core final : public nebula::Module {
     out = state_json();
     host().emit("core:state", out);
     return NEBULA_OK;
+  }
+
+  // -------------------------------------------------------------------------
+  // The licence: the row the service holds for the signed-in account, the seat
+  // this machine takes, and the five-minute ticket the game verifies for
+  // itself. The key is pinned in this build, a ticket is never believed because
+  // it arrived, and a launch without a verified ticket does not happen.
+  // -------------------------------------------------------------------------
+
+  // True when this build carries the licence key at all. An empty value is a
+  // deployment that has not generated one, and it grants nothing.
+  static bool licence_key_pinned() {
+    const std::string key = nebula::trim(kLicencePublicKey);
+    if (key.size() != 64) return false;
+    for (char c : key) {
+      const bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+      if (!hex) return false;
+    }
+    return true;
+  }
+
+  static int licence_base64_value(char c) {
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == '-') return 62;
+    if (c == '_') return 63;
+    return -1;
+  }
+
+  // The ticket's two segments are base64url without padding, which is what the
+  // service signs and what the game's own decoder reads.
+  static bool licence_base64_decode(std::string_view text, std::string& out) {
+    out.clear();
+    uint32_t buffer = 0;
+    int bits = 0;
+    for (char c : text) {
+      if (c == '=') continue;
+      const int value = licence_base64_value(c);
+      if (value < 0) return false;
+      buffer = (buffer << 6) | static_cast<uint32_t>(value);
+      bits += 6;
+      if (bits >= 8) {
+        bits -= 8;
+        out += static_cast<char>((buffer >> bits) & 0xFF);
+      }
+    }
+    return true;
+  }
+
+  static std::string licence_hex(std::string_view bytes) {
+    static const char* digits = "0123456789abcdef";
+    std::string out;
+    out.reserve(bytes.size() * 2);
+    for (char c : bytes) {
+      const auto value = static_cast<unsigned char>(c);
+      out += digits[value >> 4];
+      out += digits[value & 0x0F];
+    }
+    return out;
+  }
+
+  // The device this installation is: the identifier the licence's seats are
+  // keyed by. On Windows it is Windows' own machine GUID — stable for one
+  // installation of Windows and different on another — hashed, so the raw GUID
+  // never leaves the machine and the seat the service holds is not it. A build
+  // that cannot read it falls back to the install folder, which is at least
+  // stable for this installation.
+  std::string licence_device_id() {
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      if (!licence_device_.empty()) return licence_device_;
+    }
+    std::string source;
+#ifdef _WIN32
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Cryptography", 0,
+                      KEY_READ | KEY_WOW64_64KEY, &key) == ERROR_SUCCESS) {
+      wchar_t buffer[128] = {0};
+      DWORD size = sizeof(buffer);
+      DWORD kind = 0;
+      if (RegQueryValueExW(key, L"MachineGuid", nullptr, &kind,
+                           reinterpret_cast<LPBYTE>(buffer), &size) == ERROR_SUCCESS &&
+          size > sizeof(wchar_t)) {
+        const size_t length = (size / sizeof(wchar_t)) - 1;
+        source.assign(reinterpret_cast<const char*>(buffer), length * sizeof(wchar_t));
+      }
+      RegCloseKey(key);
+    }
+#endif
+    if (source.empty()) source = host().path("install");
+    const std::string id = nebula::Sha256::hex(source);
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      licence_device_ = id;
+    }
+    return id;
+  }
+
+  // The licence as the window reads it. It is called with the state lock held.
+  JsonValue licence_view_locked() const {
+    JsonValue view = object_value();
+    set_field(view, "state", text_value(licence_state_));
+    set_field(view, "detail", text_value(licence_detail_));
+    set_field(view, "keyPinned", bool_value(licence_key_pinned()));
+    set_field(view, "device", text_value(licence_device_));
+    if (licence_.is_object()) set_field(view, "licence", licence_);
+    return view;
+  }
+
+  JsonValue licence_snapshot() const {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    return licence_;
+  }
+
+  void set_licence(const std::string& state, const std::string& detail, const JsonValue& row) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    licence_state_ = state;
+    licence_detail_ = detail;
+    if (row.is_object()) {
+      licence_ = row;
+    } else {
+      licence_ = JsonValue{};
+    }
+  }
+
+  // The service's own code, said as one state of the licence.
+  static std::string licence_state_for(const std::string& code) {
+    const std::string value = nebula::lower(nebula::trim(code));
+    if (value == "licence_not_found" || value == "device_not_found") return "not_activated";
+    if (value == "licence_revoked") return "revoked";
+    if (value == "seat_limit") return "seat_limit";
+    if (value == "licence_unavailable") return "no_key";
+    if (value == "unauthorized" || value == "unauthorized_request") return "not_signed_in";
+    return "offline";
+  }
+
+  static std::string licence_sentence_for(const std::string& code) {
+    const std::string state = licence_state_for(code);
+    if (state == "not_activated") return "this account holds no Nebula licence";
+    if (state == "revoked") return "this licence is revoked";
+    if (state == "seat_limit") {
+      return "every seat of this licence is taken; revoke a device first";
+    }
+    if (state == "no_key") return "the licence service does not issue tickets";
+    if (state == "not_signed_in") return "the Nebula session is not valid any more";
+    if (state == "offline") return "the licence service could not be reached";
+    return "the licence could not be read";
+  }
+
+  // One ticket, verified here: the signature with the pinned key, the schema,
+  // the account, the device and the expiry. `device_hex` is the SHA-256 the
+  // ticket names — the value licence.json carries — and `why` says which check
+  // refused it.
+  bool licence_verify(std::string_view ticket, const std::string& account,
+                      const std::string& device, std::string& device_hex,
+                      std::string& why) const {
+    const std::string raw = nebula::trim(ticket);
+    const size_t dot = raw.find('.');
+    if (dot == std::string::npos || dot == 0 || dot + 1 >= raw.size()) {
+      why = "the ticket is not two segments";
+      return false;
+    }
+    const std::string encoded = raw.substr(0, dot);
+    std::string signature;
+    if (!licence_base64_decode(std::string_view(raw).substr(dot + 1), signature) ||
+        signature.size() != 64) {
+      why = "the ticket's signature is not 64 bytes";
+      return false;
+    }
+    std::string payload;
+    if (!licence_base64_decode(encoded, payload)) {
+      why = "the ticket's payload is not base64url";
+      return false;
+    }
+    if (!licence_key_pinned()) {
+      why = "this build carries no licence key";
+      return false;
+    }
+    if (!nebula::ed25519_verify_hex(licence_hex(signature), kLicencePublicKey, encoded)) {
+      why = "the ticket is not signed by this product's licence key";
+      return false;
+    }
+    const auto parsed = nebula::parse_json(payload, nullptr);
+    if (!parsed || !parsed->is_object()) {
+      why = "the ticket's payload is not an object";
+      return false;
+    }
+    if (parsed->integer_or("schema", 0) != 1) {
+      why = "the ticket's schema is not one this build reads";
+      return false;
+    }
+    if (nebula::lower(nebula::trim(parsed->string_or("subject"))) !=
+        nebula::lower(nebula::trim(account))) {
+      why = "the ticket is for another Nebula account";
+      return false;
+    }
+    const std::string named = nebula::lower(nebula::trim(parsed->string_or("device")));
+    if (named.size() != 64) {
+      why = "the ticket names no device";
+      return false;
+    }
+    if (named != nebula::Sha256::hex(device)) {
+      why = "the ticket was issued for another device";
+      return false;
+    }
+    const int64_t expires = parsed->integer_or("expiresAt", 0);
+    if (expires <= static_cast<int64_t>(std::time(nullptr))) {
+      why = "the ticket has expired";
+      return false;
+    }
+    device_hex = named;
+    return true;
+  }
+
+  // The game's copy of the licence, through the module that owns that folder.
+  void remove_client_licence() {
+    const std::string game_dir = game_dir_lockfree();
+    if (game_dir.empty()) return;
+    std::string answer;
+    std::string ignored;
+    module_call("Nebula.Skins", "licence.remove",
+                "{\"gameDir\":" + nebula::json_quote(game_dir) + "}", answer, ignored);
+  }
+
+  // A licence belongs to one account: nothing of it survives a sign-out or a
+  // switch, and the game's file goes with it.
+  void licence_forget() {
+    set_licence("not_signed_in", "no Nebula account is signed in", JsonValue{});
+    remove_client_licence();
+  }
+
+  // The ticket of the signed-in account, verified here and written where the
+  // game reads it. A ticket that fails any check leaves no file at all.
+  bool refresh_client_licence(const std::string& base, const std::string& access,
+                              const std::string& device, const std::string& account) {
+    const std::string request = "{\"baseUrl\":" + nebula::json_quote(base) +
+                                ",\"accessToken\":" + nebula::json_quote(access) +
+                                ",\"deviceId\":" + nebula::json_quote(device) + "}";
+    std::string answer;
+    std::string failure;
+    if (module_call("Nebula.Skins", "licence.ticket", request, answer, failure) != NEBULA_OK) {
+      set_licence(licence_state_for(failure), licence_sentence_for(failure), licence_snapshot());
+      remove_client_licence();
+      return false;
+    }
+    const auto parsed = nebula::parse_json(answer, nullptr);
+    if (!parsed || !parsed->is_object()) {
+      set_licence("refused", "the ticket answer is not one this build reads",
+                  licence_snapshot());
+      remove_client_licence();
+      return false;
+    }
+    const std::string ticket = nebula::trim(parsed->string_or("ticket"));
+    std::string device_hex;
+    std::string why;
+    if (!licence_verify(ticket, account, device, device_hex, why)) {
+      set_licence("refused", why, licence_snapshot());
+      remove_client_licence();
+      return false;
+    }
+    const std::string game_dir = game_dir_lockfree();
+    if (game_dir.empty()) {
+      set_licence("refused", "the game folder is not known, so the ticket cannot be delivered",
+                  licence_snapshot());
+      return false;
+    }
+    const std::string write = "{\"gameDir\":" + nebula::json_quote(game_dir) +
+                              ",\"device\":" + nebula::json_quote(device_hex) +
+                              ",\"ticket\":" + nebula::json_quote(ticket) + "}";
+    std::string written;
+    std::string write_error;
+    if (module_call("Nebula.Skins", "licence.write", write, written, write_error) != NEBULA_OK) {
+      set_licence("active", "the licence is active, but the game folder cannot be written: " +
+                                write_error,
+                  licence_snapshot());
+      return false;
+    }
+    set_licence("active", "", licence_snapshot());
+    return true;
+  }
+
+  // One round with the service: the state, or the activation, and the row it
+  // answered with.
+  int32_t licence_status_round(const std::string& base, const std::string& access,
+                               const std::string& device, bool activate, JsonValue& row,
+                               std::string& error) {
+    const std::string request = "{\"baseUrl\":" + nebula::json_quote(base) +
+                                ",\"accessToken\":" + nebula::json_quote(access) +
+                                ",\"deviceId\":" + nebula::json_quote(device) + "}";
+    std::string answer;
+    const char* command = activate ? "licence.activate" : "licence.status";
+    if (module_call("Nebula.Skins", command, request, answer, error) != NEBULA_OK) {
+      return NEBULA_E_STATE;
+    }
+    const auto parsed = nebula::parse_json(answer, nullptr);
+    if (!parsed || !parsed->is_object()) {
+      error = "the licence answer is not one this build reads";
+      return NEBULA_E_INTEGRITY;
+    }
+    row = *parsed;
+    return NEBULA_OK;
+  }
+
+  // One whole licence round on the worker: nothing here blocks the window.
+  void run_licence(bool activate) {
+    std::string access;
+    std::string account;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      access = nebula::trim(skins_pair_.string_or("access"));
+      account = nebula::trim(skins_pair_.string_or("uuid"));
+    }
+    if (access.empty() || account.empty()) {
+      set_licence("not_signed_in", "sign in to a Nebula account first", JsonValue{});
+      remove_client_licence();
+      host().emit("core:state", state_json());
+      return;
+    }
+    const std::string base = skins_base_url();
+    const std::string device = licence_device_id();
+    JsonValue row;
+    std::string failure;
+    if (licence_status_round(base, access, device, activate, row, failure) != NEBULA_OK) {
+      set_licence(licence_state_for(failure), licence_sentence_for(failure), licence_snapshot());
+      remove_client_licence();
+      host().emit("core:state", state_json());
+      return;
+    }
+    const std::string state = nebula::lower(nebula::trim(row.string_or("status")));
+    if (state != "active") {
+      set_licence("revoked", "this licence is revoked", row);
+      remove_client_licence();
+      host().emit("core:state", state_json());
+      return;
+    }
+    set_licence("active", "", row);
+    refresh_client_licence(base, access, device, account);
+    host().emit("core:state", state_json());
+  }
+
+  // Giving up this machine's seat: the service keeps the licence, the seat is
+  // freed for another machine, and no ticket survives it.
+  void run_licence_revoke() {
+    std::string access;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      access = nebula::trim(skins_pair_.string_or("access"));
+    }
+    if (access.empty()) {
+      set_licence("not_signed_in", "sign in to a Nebula account first", licence_snapshot());
+      remove_client_licence();
+      host().emit("core:state", state_json());
+      return;
+    }
+    const std::string request = "{\"baseUrl\":" + nebula::json_quote(skins_base_url()) +
+                                ",\"accessToken\":" + nebula::json_quote(access) +
+                                ",\"deviceId\":" + nebula::json_quote(licence_device_id()) +
+                                "}";
+    std::string answer;
+    std::string failure;
+    if (module_call("Nebula.Skins", "licence.revoke", request, answer, failure) != NEBULA_OK) {
+      set_licence(licence_state_for(failure), licence_sentence_for(failure), licence_snapshot());
+      host().emit("core:state", state_json());
+      return;
+    }
+    // The seat is gone, so the licence is no longer this device's: the state is
+    // read again rather than assumed.
+    set_licence("not_activated", "this device no longer holds a seat", licence_snapshot());
+    remove_client_licence();
+    run_licence(false);
+    host().emit("core:state", state_json());
+  }
+
+  // The door a launch passes: the pinned key, the signed-in account, an active
+  // licence and a ticket this build verified. Every refusal says which one it
+  // was, and none of them leaves a ticket the game could read.
+  int32_t licence_gate(std::string& error) {
+    if (!licence_key_pinned()) {
+      set_licence("no_key", "this build carries no licence key", JsonValue{});
+      remove_client_licence();
+      error = "this build carries no licence key, so a launch is not licensed";
+      return NEBULA_E_STATE;
+    }
+    std::string access;
+    std::string account;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      access = nebula::trim(skins_pair_.string_or("access"));
+      account = nebula::trim(skins_pair_.string_or("uuid"));
+    }
+    if (access.empty() || account.empty()) {
+      licence_forget();
+      error = "sign in to a Nebula account first";
+      return NEBULA_E_STATE;
+    }
+    const std::string base = skins_base_url();
+    const std::string device = licence_device_id();
+    JsonValue row;
+    std::string failure;
+    if (licence_status_round(base, access, device, false, row, failure) != NEBULA_OK) {
+      // A service that cannot be reached is not a licence: the launch is
+      // refused rather than granted on an assumption.
+      set_licence(licence_state_for(failure), licence_sentence_for(failure), licence_snapshot());
+      remove_client_licence();
+      error = licence_sentence_for(failure);
+      return NEBULA_E_STATE;
+    }
+    const std::string state = nebula::lower(nebula::trim(row.string_or("status")));
+    if (state != "active") {
+      set_licence("revoked", "this licence is revoked", row);
+      remove_client_licence();
+      error = "this licence is revoked";
+      return NEBULA_E_STATE;
+    }
+    set_licence("active", "", row);
+    if (!refresh_client_licence(base, access, device, account)) {
+      std::string detail;
+      {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        detail = licence_detail_;
+      }
+      error = detail.empty() ? "the licence could not be verified" : detail;
+      return NEBULA_E_STATE;
+    }
+    return NEBULA_OK;
+  }
+
+  int32_t licence_refresh(std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    if (host().post("core:licence", &Core::licence_task, this) == nullptr) {
+      error = "the licence cannot be read";
+      return NEBULA_E_STATE;
+    }
+    out = state_json();
+    return NEBULA_OK;
+  }
+
+  int32_t licence_activate(std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    if (host().post("core:licence.activate", &Core::licence_activate_task, this) == nullptr) {
+      error = "the licence cannot be activated";
+      return NEBULA_E_STATE;
+    }
+    out = state_json();
+    return NEBULA_OK;
+  }
+
+  int32_t licence_revoke(std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    if (host().post("core:licence.revoke", &Core::licence_revoke_task, this) == nullptr) {
+      error = "the seat cannot be given up";
+      return NEBULA_E_STATE;
+    }
+    out = state_json();
+    return NEBULA_OK;
+  }
+
+  static void NEBULA_CALL licence_task(void* user) {
+    if (user == nullptr) return;
+    static_cast<Core*>(user)->run_licence(false);
+  }
+
+  static void NEBULA_CALL licence_activate_task(void* user) {
+    if (user == nullptr) return;
+    static_cast<Core*>(user)->run_licence(true);
+  }
+
+  static void NEBULA_CALL licence_revoke_task(void* user) {
+    if (user == nullptr) return;
+    static_cast<Core*>(user)->run_licence_revoke();
   }
 
   int32_t account_refresh(std::string& out, std::string& error) {
@@ -2827,6 +3313,10 @@ class Core final : public nebula::Module {
   int32_t run_start(const JsonValue& args, std::string& out, std::string& error) {
     if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
     if (needs_renewal()) run_refresh();
+    // The licence is asked first, before the run slot is taken and before a
+    // single step installs anything: a launch is one path, and every caller of
+    // it — the button, a shortcut or a second command — meets this door.
+    if (int32_t status = licence_gate(error); status != NEBULA_OK) return status;
     // The arguments are built before the slot is taken: the account and the
     // settings are read under their own lock, and the run slot is a short one.
     const JsonValue launch = launch_arguments(args);
@@ -3271,6 +3761,10 @@ class Core final : public nebula::Module {
   JsonValue accounts_;
   JsonValue skins_pair_;
   JsonValue skins_view_;
+  JsonValue licence_;
+  std::string licence_state_ = "unknown";
+  std::string licence_detail_;
+  std::string licence_device_;
   JsonValue java_;
   JsonValue client_;
   JsonValue profile_;
