@@ -28,6 +28,24 @@
 //   client.write {gameDir,nebulaUuid,apiBase[,minecraftNick]}
 //                                     <gamedir>/.nebula/nebula.json
 //   client.remove{gameDir}
+//   licence.status   {baseUrl,accessToken}
+//                                     GET  /v1/licence
+//   licence.activate {baseUrl,accessToken,deviceId[,name]}
+//                                     POST /v1/licence/activate
+//   licence.revoke   {baseUrl,accessToken,deviceId}
+//                                     POST /v1/licence/revoke
+//   licence.ticket   {baseUrl,accessToken,deviceId}
+//                                     POST /v1/licence/ticket
+//   licence.key      {baseUrl}         GET  /v1/licence/key
+//   licence.write    {gameDir,device,ticket}
+//                                     <gamedir>/.nebula/licence.json
+//   licence.remove   {gameDir}
+//
+// The licence is the service's own (docs/LICENCE-SERVICE.md in the installer
+// repository, `skins/internal/httpapi/licence.go`): no field here is guessed,
+// and this module never verifies a ticket — it cannot, it does not depend on
+// Nebula.Security. What it does is fetch the ticket and write it where the game
+// reads it; the verification is Core's, with the key the build pins.
 //
 // A refused request keeps the service's own sentence: "the skin is not 64x64" is
 // a sentence a player can act on, and "HTTP 400" is not.
@@ -206,6 +224,70 @@ bool valid_nick(std::string_view nick) {
   return true;
 }
 
+// A device identifier the licence service accepts: 16 to 128 characters of
+// letters, digits, '-', '_', '.' and ':' (the service hashes what it is given).
+bool valid_device_id(std::string_view value) {
+  if (value.size() < 16 || value.size() > 128) return false;
+  for (char c : value) {
+    const bool safe = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                      (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == ':';
+    if (!safe) return false;
+  }
+  return true;
+}
+
+// A SHA-256 in hexadecimal: the device a ticket names is the hash of the
+// identifier, never the identifier itself.
+bool valid_hex_digest(std::string_view value) {
+  if (value.size() != 64) return false;
+  for (char c : value) {
+    const bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+    if (!hex) return false;
+  }
+  return true;
+}
+
+// The licence row as the launcher reads it: the status the service issues, the
+// seats it carries and the seats themselves. A status this build does not read
+// is a refusal, not a licence.
+bool licence_shape(const JsonValue& document, std::string& error) {
+  const std::string status = nebula::lower(nebula::trim(document.string_or("status")));
+  if (status != "active" && status != "revoked") {
+    error = "the licence answer carries no status this build reads";
+    return false;
+  }
+  const JsonValue* devices = document.get("devices");
+  if (devices != nullptr && !devices->is_array()) {
+    error = "the licence answer's devices are not a list";
+    return false;
+  }
+  return true;
+}
+
+// One licence and its seats, in the shape the launcher's state carries.
+std::string licence_json(const JsonValue& document) {
+  std::string out = "{\"status\":" +
+                    nebula::json_quote(nebula::lower(nebula::trim(document.string_or("status")))) +
+                    ",\"seats\":" + std::to_string(document.integer_or("seats", 0)) +
+                    ",\"devices\":[";
+  bool first = true;
+  const JsonValue* devices = document.get("devices");
+  if (devices != nullptr && devices->is_array()) {
+    for (const JsonValue& device : devices->array) {
+      if (!device.is_object()) continue;
+      if (!first) out += ",";
+      first = false;
+      out += "{\"id\":" + std::to_string(device.integer_or("id", 0)) +
+             ",\"name\":" + nebula::json_quote(device.string_or("name")) +
+             ",\"activatedAt\":" + nebula::json_quote(device.string_or("activatedAt")) +
+             ",\"lastSeenAt\":" + nebula::json_quote(device.string_or("lastSeenAt")) +
+             ",\"revokedAt\":" + nebula::json_quote(device.string_or("revokedAt")) + "}";
+    }
+  }
+  out += "]}";
+  return out;
+}
+
 std::string trim_base(std::string_view base) {
   std::string text = nebula::trim(base);
   while (!text.empty() && text.back() == '/') text.pop_back();
@@ -271,6 +353,13 @@ class Skins final : public nebula::Module {
     if (command == "cape.delete") return cape_delete(*document, out, error);
     if (command == "client.write") return client_write(*document, out, error);
     if (command == "client.remove") return client_remove(*document, out, error);
+    if (command == "licence.status") return licence_status(*document, out, error);
+    if (command == "licence.activate") return licence_activate(*document, out, error);
+    if (command == "licence.revoke") return licence_revoke(*document, out, error);
+    if (command == "licence.ticket") return licence_ticket(*document, out, error);
+    if (command == "licence.key") return licence_key(*document, out, error);
+    if (command == "licence.write") return licence_write(*document, out, error);
+    if (command == "licence.remove") return licence_remove(*document, out, error);
     error = "unknown command " + command;
     return NEBULA_E_NOT_FOUND;
   }
@@ -682,6 +771,221 @@ class Skins final : public nebula::Module {
     return NEBULA_OK;
   }
 
+  // -------------------------------------------------------------------------
+  // The licence: the row the service holds, the seat this device takes, and the
+  // five-minute ticket a launch is verified with. Every field name is the one
+  // `skins/internal/httpapi/licence.go` writes, and the ticket is only carried
+  // here — the signature is verified by Core, with the key the build pins.
+  // -------------------------------------------------------------------------
+  int32_t licence_status(const JsonValue& args, std::string& out, std::string& error) const {
+    const std::string base = trim_base(args.string_or("baseUrl"));
+    const std::string access = nebula::trim(args.string_or("accessToken"));
+    if (!check_base(base, error)) return NEBULA_E_ARGUMENT;
+    if (access.empty()) {
+      error = "licence.status needs the access token the service issued";
+      return NEBULA_E_ARGUMENT;
+    }
+    std::string answer;
+    const int32_t status = request("GET", base + "/v1/licence", access, "", "", answer, error);
+    if (status != NEBULA_OK) return status;
+    JsonValue document;
+    if (!parse_answer(answer, document, error)) return NEBULA_E_INTEGRITY;
+    if (!licence_shape(document, error)) return NEBULA_E_INTEGRITY;
+    out = licence_json(document);
+    return NEBULA_OK;
+  }
+
+  int32_t licence_activate(const JsonValue& args, std::string& out,
+                           std::string& error) const {
+    const std::string base = trim_base(args.string_or("baseUrl"));
+    const std::string access = nebula::trim(args.string_or("accessToken"));
+    const std::string device = nebula::trim(args.string_or("deviceId"));
+    const std::string name = nebula::trim(args.string_or("name"));
+    if (!check_base(base, error)) return NEBULA_E_ARGUMENT;
+    if (access.empty()) {
+      error = "licence.activate needs the access token the service issued";
+      return NEBULA_E_ARGUMENT;
+    }
+    if (!valid_device_id(device)) {
+      error = "the device identifier is not one the service accepts";
+      return NEBULA_E_ARGUMENT;
+    }
+    std::string body = "{\"deviceId\":" + quote(device) + ",\"name\":" +
+                       quote(name.empty() ? "Nebula on this PC" : name) + "}";
+    std::string answer;
+    const int32_t status = request("POST", base + "/v1/licence/activate", access, body,
+                                   "application/json", answer, error);
+    if (status != NEBULA_OK) return status;
+    JsonValue document;
+    if (!parse_answer(answer, document, error)) return NEBULA_E_INTEGRITY;
+    const JsonValue* licence_row = document.get("licence");
+    if (licence_row == nullptr || !licence_row->is_object()) {
+      error = "the activation answer carries no licence";
+      return NEBULA_E_INTEGRITY;
+    }
+    if (!licence_shape(*licence_row, error)) return NEBULA_E_INTEGRITY;
+    out = licence_json(*licence_row);
+    return NEBULA_OK;
+  }
+
+  int32_t licence_revoke(const JsonValue& args, std::string& out, std::string& error) const {
+    const std::string base = trim_base(args.string_or("baseUrl"));
+    const std::string access = nebula::trim(args.string_or("accessToken"));
+    const std::string device = nebula::trim(args.string_or("deviceId"));
+    if (!check_base(base, error)) return NEBULA_E_ARGUMENT;
+    if (access.empty()) {
+      error = "licence.revoke needs the access token the service issued";
+      return NEBULA_E_ARGUMENT;
+    }
+    if (!valid_device_id(device)) {
+      error = "the device identifier is not one the service accepts";
+      return NEBULA_E_ARGUMENT;
+    }
+    const std::string body = "{\"deviceId\":" + quote(device) + "}";
+    std::string answer;
+    const int32_t status = request("POST", base + "/v1/licence/revoke", access, body,
+                                   "application/json", answer, error);
+    if (status != NEBULA_OK) return status;
+    out = "{\"revoked\":true}";
+    return NEBULA_OK;
+  }
+
+  int32_t licence_ticket(const JsonValue& args, std::string& out, std::string& error) const {
+    const std::string base = trim_base(args.string_or("baseUrl"));
+    const std::string access = nebula::trim(args.string_or("accessToken"));
+    const std::string device = nebula::trim(args.string_or("deviceId"));
+    if (!check_base(base, error)) return NEBULA_E_ARGUMENT;
+    if (access.empty()) {
+      error = "licence.ticket needs the access token the service issued";
+      return NEBULA_E_ARGUMENT;
+    }
+    if (!valid_device_id(device)) {
+      error = "the device identifier is not one the service accepts";
+      return NEBULA_E_ARGUMENT;
+    }
+    const std::string body = "{\"deviceId\":" + quote(device) + "}";
+    std::string answer;
+    const int32_t status = request("POST", base + "/v1/licence/ticket", access, body,
+                                   "application/json", answer, error);
+    if (status != NEBULA_OK) return status;
+    JsonValue document;
+    if (!parse_answer(answer, document, error)) return NEBULA_E_INTEGRITY;
+    const std::string ticket = nebula::trim(document.string_or("ticket"));
+    const int64_t expires_in = document.integer_or("expiresIn", 0);
+    // A ticket is two base64url segments; anything else is not one this build
+    // carries into a game folder, and an answer without a lifetime is not one a
+    // launcher can schedule.
+    if (ticket.size() < 3 || ticket.size() > 2048 || ticket.find('.') == std::string::npos ||
+        expires_in <= 0) {
+      error = "the ticket answer carries no ticket this build reads";
+      return NEBULA_E_INTEGRITY;
+    }
+    out = "{\"ticket\":" + quote(ticket) + ",\"expiresIn\":" + std::to_string(expires_in) + "}";
+    return NEBULA_OK;
+  }
+
+  int32_t licence_key(const JsonValue& args, std::string& out, std::string& error) const {
+    const std::string base = trim_base(args.string_or("baseUrl"));
+    if (!check_base(base, error)) return NEBULA_E_ARGUMENT;
+    std::string answer;
+    const int32_t status = request("GET", base + "/v1/licence/key", "", "", "", answer, error);
+    if (status != NEBULA_OK) return status;
+    JsonValue document;
+    if (!parse_answer(answer, document, error)) return NEBULA_E_INTEGRITY;
+    const std::string key = nebula::trim(document.string_or("key"));
+    if (key.empty()) {
+      error = "the service publishes no licence key";
+      return NEBULA_E_INTEGRITY;
+    }
+    out = "{\"key\":" + quote(key) + "}";
+    return NEBULA_OK;
+  }
+
+  // The file the mod reads: <gamedir>/.nebula/licence.json, the shape the mod's
+  // own `licence/Licence.java` reads. The device is the SHA-256 the ticket
+  // names — never the identifier the launcher sent — and the ticket is the
+  // service's, byte for byte. No key and no secret is written here.
+  static int32_t licence_write(const JsonValue& args, std::string& out, std::string& error) {
+    const std::string game_dir = nebula::trim(args.string_or("gameDir"));
+    const std::string device = nebula::lower(nebula::trim(args.string_or("device")));
+    const std::string ticket = nebula::trim(args.string_or("ticket"));
+    if (game_dir.empty()) {
+      error = "licence.write needs the game directory";
+      return NEBULA_E_ARGUMENT;
+    }
+    if (!valid_hex_digest(device)) {
+      error = "the device is not the SHA-256 the ticket names";
+      return NEBULA_E_ARGUMENT;
+    }
+    if (ticket.size() < 3 || ticket.find('.') == std::string::npos) {
+      error = "licence.write needs the ticket the service signed";
+      return NEBULA_E_ARGUMENT;
+    }
+    const std::string folder = nebula::path_join(nebula::path_join(game_dir, ".nebula"),
+                                                 "licence.json");
+    std::error_code filesystem_error;
+    std::filesystem::create_directories(nebula::fs_path(nebula::parent_path(folder)),
+                                        filesystem_error);
+    if (filesystem_error) {
+      error = "the game folder cannot be written: " + filesystem_error.message();
+      return NEBULA_E_IO;
+    }
+    const std::string body = "{\"schema\":1,\"device\":" + quote(device) +
+                             ",\"ticket\":" + quote(ticket) + "}";
+    const std::string temporary = folder + ".tmp";
+    {
+      std::ofstream stream(nebula::fs_path(temporary), std::ios::binary | std::ios::trunc);
+      if (!stream) {
+        error = "the licence cannot be written";
+        return NEBULA_E_IO;
+      }
+      stream.write(body.data(), static_cast<std::streamsize>(body.size()));
+      stream.put('\n');
+      stream.flush();
+      if (!stream) {
+        error = "the licence was not written";
+        return NEBULA_E_IO;
+      }
+    }
+#ifdef _WIN32
+    const std::filesystem::path from = nebula::fs_path(temporary);
+    const std::filesystem::path to = nebula::fs_path(folder);
+    if (!MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+      std::filesystem::remove(nebula::fs_path(temporary), filesystem_error);
+      error = "the licence could not be put in place";
+      return NEBULA_E_IO;
+    }
+#else
+    std::filesystem::rename(nebula::fs_path(temporary), nebula::fs_path(folder),
+                            filesystem_error);
+    if (filesystem_error) {
+      std::filesystem::remove(nebula::fs_path(temporary), filesystem_error);
+      error = "the licence could not be put in place";
+      return NEBULA_E_IO;
+    }
+#endif
+    out = "{\"path\":" + quote(folder) + ",\"bytes\":" + std::to_string(body.size() + 1) + "}";
+    return NEBULA_OK;
+  }
+
+  static int32_t licence_remove(const JsonValue& args, std::string& out, std::string& error) {
+    const std::string game_dir = nebula::trim(args.string_or("gameDir"));
+    if (game_dir.empty()) {
+      error = "licence.remove needs the game directory";
+      return NEBULA_E_ARGUMENT;
+    }
+    const std::string folder = nebula::path_join(nebula::path_join(game_dir, ".nebula"),
+                                                 "licence.json");
+    std::error_code filesystem_error;
+    const bool removed = std::filesystem::remove(nebula::fs_path(folder), filesystem_error);
+    if (filesystem_error) {
+      error = "the licence cannot be removed: " + filesystem_error.message();
+      return NEBULA_E_IO;
+    }
+    out = std::string("{\"removed\":") + (removed ? "true" : "false") + "}";
+    return NEBULA_OK;
+  }
+
   // The file the mod reads: <gamedir>/.nebula/nebula.json, one small document
   // naming the player's Nebula UUID, the Minecraft profile the player chose and
   // where the API answers. A temporary file is renamed onto it, so a power cut
@@ -874,6 +1178,27 @@ int32_t Skins::selftest(std::string& out, std::string& error) {
   note(trim_base("https://example.test/api/skins///") == "https://example.test/api/skins",
        "base-trim");
 
+  // The licence's own identifiers and answers: the shapes the service writes.
+  note(valid_device_id("f0e1d2c3b4a5968778695a4b3c2d1e0f"), "licence-device");
+  note(!valid_device_id("short"), "licence-device-short");
+  note(!valid_device_id("a device with spaces"), "licence-device-space");
+  note(valid_hex_digest(std::string(64, 'a')), "licence-digest");
+  note(!valid_hex_digest(std::string(63, 'a')), "licence-digest-short");
+  note(!valid_hex_digest(std::string(64, 'A')), "licence-digest-upper");
+  JsonValue licence_answer;
+  std::string licence_error;
+  note(parse_answer("{\"status\":\"active\",\"seats\":2,\"devices\":[]}", licence_answer,
+                    licence_error) &&
+           licence_shape(licence_answer, licence_error) &&
+           licence_json(licence_answer) == "{\"status\":\"active\",\"seats\":2,\"devices\":[]}",
+       "licence-answer");
+  note(parse_answer("{\"error\":\"licence_revoked\"}", licence_answer, licence_error) == false &&
+           licence_error == "licence_revoked",
+       "licence-refusal");
+  note(parse_answer("{\"status\":\"something else\"}", licence_answer, licence_error) &&
+           !licence_shape(licence_answer, licence_error),
+       "licence-status-refusal");
+
   // The Minecraft profile the launcher writes for the game, and what it refuses.
   note(valid_nick("Notch"), "nick");
   note(valid_nick("nebula_client_1"), "nick-underscore");
@@ -895,7 +1220,7 @@ int32_t Skins::selftest(std::string& out, std::string& error) {
     return NEBULA_E_INTEGRITY;
   }
   out = "{\"module\":\"Nebula.Skins\",\"abi\":" + std::to_string(NEBULA_ABI_VERSION) +
-        ",\"base64\":true,\"png\":true,\"api\":" +
+        ",\"base64\":true,\"png\":true,\"licence\":true,\"api\":" +
         quote("https://nebula.xyz.ci/api/skins") + "}";
   return NEBULA_OK;
 }
