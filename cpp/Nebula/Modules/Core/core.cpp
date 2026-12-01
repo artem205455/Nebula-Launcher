@@ -491,7 +491,7 @@ class Core final : public nebula::Module {
     // The package's own manifest: how many files were checked, and how many of
     // them are missing, changed or not part of it. The window shows the
     // sentence and the counts, and the run refuses with the same words.
-    const JsonValue* files = check != nullptr ? check->get("files") : nullptr;
+    const JsonValue* files = check ? check->get("files") : nullptr;
     std::string files_detail;
     if (files != nullptr && files->is_object()) {
       set_field(client, "files", *files);

@@ -72,7 +72,7 @@ Statuses: **done**; **partial** — the code exists but a listed part does not;
 | --- | --- | --- | --- | --- |
 | Installed client status and jar | `internal/client/client.go` | `Nebula.Minecraft` `client.check`, `Nebula.Core` `discover_client` | done | CI |
 | Install a published package, record it | `internal/client/client.go` | `Nebula.Minecraft` `client.install`, `Nebula.Storage` `record.save` | done | CI (Win build), manual |
-| Integrity pass over the package's files | `internal/install/integrity.go`, `client.Verify` | the installed jar is hashed against its recorded SHA-256; the package's own `nebula-files.json` is **not** read yet | **partial** | CI, manual |
+| Integrity pass over the package's files | `internal/install/integrity.go`, `client.Verify` | `Nebula.Minecraft` `check_files`: every file of `nebula-files.json` hashed, with missing, changed, extra, an unreadable manifest and a path outside the game folder told apart; `Nebula.Core` carries the counts and the sentence | done | CI (six vectors in `selftest`), manual |
 | "Start anyway" after a mismatch | `app.go` (`ForceStart`) | `Nebula.Core` settings `skipIntegrity`, the window's banner | done | Win, manual |
 | Install record (`<gamedir>/.nebula/client.json`) | `internal/install/state.go` | `Nebula.Storage` `record.load/save`, `Nebula.Minecraft` `client.install` | done | CI |
 
@@ -119,17 +119,17 @@ Statuses: **done**; **partial** — the code exists but a listed part does not;
 | Account | 10 | 10 | 0 | 0 |
 | Nebula Skins | 8 | 8 | 0 | 0 |
 | Minecraft, Forge, Java, OptiFine | 17 | 17 | 0 | 0 |
-| Client package | 5 | 4 | 1 | 0 |
+| Client package | 5 | 5 | 0 | 0 |
 | Window, state and settings | 7 | 7 | 0 | 0 |
 | Updates, repair, uninstall | 6 | 6 | 0 | 0 |
 | Shared plumbing | 8 | 8 | 0 | 0 |
-| **Total** | **61** | **60** | **1** | **0** |
+| **Total** | **61** | **61** | **0** | **0** |
 
-The one partial row is the integrity pass over a client package's own file list:
-the installed jar is hashed against the digest in the launcher's record, and the
-package's `nebula-files.json` is not read. Closing it means reading that
-document and hashing every file it names — a change to `Nebula.Minecraft`
-`client.check`, not to the window.
+Every row is implemented. What verifies them is named in the last column, and
+none of it is a claim that the product was run against Microsoft, Mojang or the
+Skins service: those are the checks in
+[MANUAL-TESTING-WINDOWS.md](MANUAL-TESTING-WINDOWS.md), and they are the
+owner's.
 
 What no row above covers, because no repository has it: the **Nebula Account
 panel**. `Nebula.Core` answers `not_configured` for it, exactly as the Go

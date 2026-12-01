@@ -18,21 +18,27 @@ rewrite. The two are independent: no file is shared and neither builds the other
 | `Nebula.exe` | the bootstrap: reads `manifest.json`, checks size and SHA-256 of every module, resolves dependencies in order, loads them with `LoadLibraryExW` and the DLL search restricted to the install folder, and reports a missing or damaged component in a dialog instead of starting half a launcher. `--selftest` runs every module's own vectors. |
 | Module ABI | a C ABI: one command entry point per module, JSON in and JSON out through the caller's sink, so no C++ object, allocator or exception crosses a DLL boundary. Version, minimum core version and dependencies are declared by the module and checked by the host. |
 | `Nebula.Security.dll` | SHA-1/SHA-256/SHA-512, Ed25519 verification (RFC 8032 vector in the tests), DPAPI vault, path containment. |
-| `Nebula.Network.dll` | ZIP through a vendored `puff` (per-entry CRC, size limits, no path escapes), HTTPS through WinHTTP, resumed `.part` downloads verified by SHA-256, Minecraft 1.8.9 Server List Ping. |
+| `Nebula.Network.dll` | ZIP through a vendored `puff` (per-entry CRC, size limits, no path escapes), single-entry reads, extraction with a skip list into the launcher's own folders, HTTPS through WinHTTP, resumed `.part` downloads verified by SHA-256, Minecraft 1.8.9 Server List Ping. |
 | `Nebula.Storage.dll` | `launcher.json`, `servers.json`, the client and installation records, file commands confined to the launcher's folders, atomic writes, cache clear, vault forwarded to Security. |
-| `Nebula.Minecraft.dll` | Java 8 discovery by starting the runtime, Maven coordinate paths, argument templates, the 1.8.9 Forge profile merge with its tweak class, the launch command line (and the same line with the token redacted for the log), the installed client jar hashed by Security. |
+| `Nebula.Auth.dll` | PKCE, the consumers authority, the token endpoints, the Xbox Live / XSTS / Minecraft chain with the entitlement and the profile, the 127.0.0.1 loopback. |
+| `Nebula.Skins.dll` | the Nebula Skins API (`docs/CONTRACT-SKINS.md`): link start and poll, `/v1/me`, skins, capes, refresh, logout, and the `nebula.json` the mod reads. |
+| `Nebula.Minecraft.dll` | Java 8 discovery and install, Maven coordinate paths, argument templates, the whole Minecraft 1.8.9 + Forge installation (Mojang's metadata, the client jar, every library from two repositories, the natives, the assets, the Forge installer's own profile), OptiFine install and remove, the client package with its own checksum manifest, the launch command line. |
+| `Nebula.Core.dll` | the coordinator: one state document for the window, the settings, the Microsoft account with its session in the vault, Nebula Skins, the favourites, the five-step run with its progress and cancellation, the launch history, and the handover to the updater. |
+| `Nebula.UI.dll` | the window, on **Qt 6 Widgets**: Home, Versions, Servers, Skins and Settings, the graphite palette and blue/cyan accents of `cpp/design`, and every control calling a `Nebula.Core` command. |
+| `NebulaUpdater.exe` | the launcher's own replacement: SHA-256 of the package, staging, a copy of every replaced file, a restore when a write fails, the retired-file sweep, `--repair`, `--rollback`, `--uninstall`, `--selftest`. |
 
-**Not implemented yet**, and answered as an unknown command rather than a false
-success: `Nebula.Auth.dll`, `Nebula.Core.dll`, `Nebula.Skins.dll`,
-`Nebula.UI.dll`, `NebulaUpdater.exe`, and inside `Nebula.Minecraft` the
-downloads and the full 1.8.9 Forge preparation. The exact list, the order and
-what each will do are in [cpp/docs/CPP-PROGRESS.md](cpp/docs/CPP-PROGRESS.md),
-which is the state of the migration and is updated with every stage.
+The Go and Wails launcher this project replaces is kept, unchanged, in
+`Nebula-Launcher-Legacy`. The row-by-row comparison with it is
+[cpp/docs/GO-CPP-PARITY.md](cpp/docs/GO-CPP-PARITY.md), and what a person
+checks on a real machine is
+[cpp/docs/MANUAL-TESTING-WINDOWS.md](cpp/docs/MANUAL-TESTING-WINDOWS.md).
 
 ## Build
 
 The build needs CMake 3.21+, a C++20 compiler, and — for the Windows target —
-mingw-w64. Qt 6 is only needed once `Nebula.UI.dll` exists.
+mingw-w64. Qt 6 is needed for the window every Windows build of the product
+gets; the CI job takes the official Qt tree through `aqtinstall` and hands CMake
+the tree it wrote.
 
 ```bash
 cmake -S cpp -B build/linux -DCMAKE_BUILD_TYPE=Release \
@@ -44,14 +50,23 @@ ctest --test-dir build/linux --output-on-failure
 The Windows x64 build is the same tree with the mingw-w64 compiler:
 
 ```bash
+python3 -m aqt install-qt windows desktop 6.7.3 win64_mingw \
+      --archives qtbase --outputdir "$HOME/qt"
+export CROSS_QT="$HOME/qt/6.7.3/win64_mingw"
 cmake -S cpp -B build/windows -DCMAKE_SYSTEM_NAME=Windows \
       -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc \
       -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++ \
-      -DNEBULA_BUILD_TESTS=OFF -DNEBULA_WARNINGS_AS_ERRORS=ON
+      -DNEBULA_BUILD_TESTS=OFF -DNEBULA_WARNINGS_AS_ERRORS=ON \
+      -DNEBULA_WITH_QT=ON -DNEBULA_QT_ROOT="$CROSS_QT"
 cmake --build build/windows --parallel
 build/tools/nebula-manifest --src cpp/Resources/manifest.src.json \
       --dir build/windows --out build/windows/manifest.json
 ```
+
+A build without Qt still carries `Nebula.UI.dll`, and it refuses to open a
+window rather than pretending to: the manifest names one file on every build,
+and `-DNEBULA_WITH_QT=ON` with no Qt tree stops the configure instead of
+producing that refusal by accident.
 
 `manifest.json` is never written by hand: `nebula-manifest` hashes the modules
 that were just built, refuses a missing or empty file, an unknown dependency and
