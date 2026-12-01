@@ -25,7 +25,7 @@
 //   cape.set   {baseUrl,accessToken,capeId}
 //                                     POST /v1/me/cape
 //   cape.delete{baseUrl,accessToken}    DELETE /v1/me/cape
-//   client.write {gameDir,nebulaUuid,apiBase}
+//   client.write {gameDir,nebulaUuid,apiBase[,minecraftNick]}
 //                                     <gamedir>/.nebula/nebula.json
 //   client.remove{gameDir}
 //
@@ -189,6 +189,19 @@ bool valid_state(std::string_view value) {
     const bool safe = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
                       (c >= '0' && c <= '9') || c == '-' || c == '_';
     if (!safe) return false;
+  }
+  return true;
+}
+
+// A Minecraft display name: letters, digits and underscores, at most sixteen of
+// them. It is the name the mod asks the service for, so a value that is not one
+// is refused here rather than written into the game's folder.
+bool valid_nick(std::string_view nick) {
+  if (nick.empty() || nick.size() > 16) return false;
+  for (char c : nick) {
+    const bool letter = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+    const bool digit = c >= '0' && c <= '9';
+    if (!letter && !digit && c != '_') return false;
   }
   return true;
 }
@@ -670,13 +683,19 @@ class Skins final : public nebula::Module {
   }
 
   // The file the mod reads: <gamedir>/.nebula/nebula.json, one small document
-  // naming the player's Nebula UUID and where the API answers. A temporary file
-  // is renamed onto it, so a power cut leaves either the old file or the new
-  // one.
+  // naming the player's Nebula UUID, the Minecraft profile the player chose and
+  // where the API answers. A temporary file is renamed onto it, so a power cut
+  // leaves either the old file or the new one.
+  //
+  // The profile is optional: a caller that does not know it yet writes the
+  // document with the UUID alone, and the mod then asks for the profile the
+  // game is running under — which is the same one. No token and no secret is
+  // ever written here.
   static int32_t client_write(const JsonValue& args, std::string& out, std::string& error) {
     const std::string game_dir = nebula::trim(args.string_or("gameDir"));
     const std::string uuid = nebula::lower(nebula::trim(args.string_or("nebulaUuid")));
     const std::string base = trim_base(args.string_or("apiBase"));
+    const std::string nick = nebula::trim(args.string_or("minecraftNick"));
     if (game_dir.empty()) {
       error = "client.write needs the game directory";
       return NEBULA_E_ARGUMENT;
@@ -689,6 +708,10 @@ class Skins final : public nebula::Module {
       error = "the API base must be https: " + base;
       return NEBULA_E_ARGUMENT;
     }
+    if (!nick.empty() && !valid_nick(nick)) {
+      error = "the Minecraft profile is not a Minecraft name: " + nick;
+      return NEBULA_E_ARGUMENT;
+    }
     const std::string folder = nebula::path_join(nebula::path_join(game_dir, ".nebula"),
                                                  "nebula.json");
     std::error_code filesystem_error;
@@ -698,8 +721,12 @@ class Skins final : public nebula::Module {
       error = "the game folder cannot be written: " + filesystem_error.message();
       return NEBULA_E_IO;
     }
-    const std::string body = "{\"schema\":1,\"nebulaUuid\":" + quote(uuid) +
-                             ",\"apiBase\":" + quote(base) + "}";
+    std::string body = "{\"schema\":2,\"nebulaUuid\":" + quote(uuid) +
+                       ",\"apiBase\":" + quote(base);
+    if (!nick.empty()) {
+      body += ",\"minecraftNick\":" + quote(nick);
+    }
+    body += "}";
     const std::string temporary = folder + ".tmp";
     {
       std::ofstream stream(nebula::fs_path(temporary), std::ios::binary | std::ios::trunc);
@@ -839,12 +866,20 @@ int32_t Skins::selftest(std::string& out, std::string& error) {
   note(valid_state("state-1_A"), "state");
   note(!valid_state("../start"), "state-refusal");
 
-  // The address the launcher calls, and what it refuses.
+  // The address the launcher calls, and what it refuses. The API is a path on
+  // the product's main domain: the distribution host keeps the releases.
   std::string base_error;
-  note(check_base("https://installer.nebula.xyz.ci:39079/api/skins", base_error), "base");
-  note(!check_base("http://installer.nebula.xyz.ci/api/skins", base_error), "base-http");
+  note(check_base("https://nebula.xyz.ci/api/skins", base_error), "base");
+  note(!check_base("http://nebula.xyz.ci/api/skins", base_error), "base-http");
   note(trim_base("https://example.test/api/skins///") == "https://example.test/api/skins",
        "base-trim");
+
+  // The Minecraft profile the launcher writes for the game, and what it refuses.
+  note(valid_nick("Notch"), "nick");
+  note(valid_nick("nebula_client_1"), "nick-underscore");
+  note(!valid_nick("not a name"), "nick-space");
+  note(!valid_nick("abcdefghijklmnopq"), "nick-long");
+  note(!valid_nick(""), "nick-empty");
 
   // The shape of a refusal: the service's sentence, not a number.
   JsonValue document;

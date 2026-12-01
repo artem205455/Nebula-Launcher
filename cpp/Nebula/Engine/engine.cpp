@@ -354,7 +354,7 @@ bool Engine::load_settings(std::string& failure) {
       "https://installer.nebula.xyz.ci/launcher/stable/launcher-manifest.json";
   settings_["url.clientManifest"] =
       "https://installer.nebula.xyz.ci/client/stable/client-manifest.json";
-  settings_["url.skins"] = "https://installer.nebula.xyz.ci:39079/api/skins";
+  settings_["url.skins"] = "https://nebula.xyz.ci/api/skins";
   settings_["url.panel"] = "";
   settings_["microsoft.clientId"] = "ff21113e-815a-4837-bd33-5b32978c4e19";
   settings_["microsoft.tenantId"] = "5907b0b9-1bec-40b3-bfdd-403f8a8e1764";

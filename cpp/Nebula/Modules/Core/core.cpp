@@ -79,9 +79,10 @@ constexpr size_t kMaxJvmArgumentChars = 800;
 // identifier and never a secret (docs/AUTH.md), and it is the registration the
 // Go launcher used; a build may name another one in its settings.
 const char kMicrosoftClientID[] = "ff21113e-815a-4837-bd33-5b32978c4e19";
-// The Nebula Skins API: a path on the address the product already publishes,
-// with the gateway port and the prefix (docs/CONTRACT-SKINS.md).
-const char kSkinsBaseURL[] = "https://installer.nebula.xyz.ci:39079/api/skins";
+// The Nebula Skins API: a path on the product's main domain, where Nebula
+// Account, the Dashboard and every cosmetics read answer. The distribution host
+// keeps the releases, so no cosmetics call goes there.
+const char kSkinsBaseURL[] = "https://nebula.xyz.ci/api/skins";
 // The two release manifests, on the same gateway address the Skins API answers
 // on: the client's and the launcher's own. The installer's release documents
 // publish them under these names, so a build that names no address still reads
