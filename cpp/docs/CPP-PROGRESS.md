@@ -28,36 +28,45 @@ with the Wails application.
 
 ## State at this commit
 
-**Both jobs of the `cpp` workflow are green at `95c08ca`.** The Windows x64
-job cross-compiled the tree to `Nebula.exe` (616 485 bytes) and the four
-module DLLs, wrote `manifest.json` from those files, and `objdump` proved that
-each DLL exports exactly the five C ABI symbols and no other symbol. The Linux
-job built natively with warnings as errors and ran `ctest`: the shared vectors
-(FIPS 180-4 SHA-256 and SHA-512, RFC 3174 SHA-1, IEEE CRC-32, RFC 8032
-TEST 1), the manifest fixture, and `Nebula.exe --selftest` loading
-Nebula.Security, Nebula.Network, Nebula.Storage and Nebula.Minecraft through
-the C ABI and running each module's own vectors.
+**Both jobs of the `cpp` workflow are green at `aa7f8ec`**, and each change
+below was verified by them rather than assumed:
+
+* Windows x64: the tree cross-compiled to `Nebula.exe` and the five module
+  DLLs (`Security`, `Network`, `Storage`, `Minecraft`, `Auth`), the manifest
+  written from those files, and `objdump` proved every DLL exports exactly the
+  five C ABI symbols.
+* Linux: the native build with warnings as errors and `ctest` — the shared
+  vectors (FIPS 180-4, RFC 3174, IEEE CRC-32, RFC 8032 TEST 1), the manifest
+  fixture, and `Nebula.exe --selftest` running every module's own vectors,
+  including `Nebula.Auth`'s RFC 7636 vector.
 
 What that cost, and what to remember:
 
 * The Windows include order is not free-form: `shellapi.h` needs
-  `DECLARE_HANDLE` (minwindef.h) and `EXTERN_C` (winnt.h), so `windows.h`
-  comes first; `winsock2.h` comes before `windows.h`, and `windows.h` before
-  `dpapi.h`.
-* The export check is a shell script under `set -o pipefail`: a module that
-  exports exactly the five symbols makes the "other symbols" pipeline match
-  nothing, so its `|| true` belongs to that pipeline, not to the check.
+  `DECLARE_HANDLE` and `EXTERN_C` from `windows.h`, `winsock2.h` must lead
+  `windows.h`, and `windows.h` must lead `dpapi.h`.
+* The export check runs under `set -o pipefail`: a module that exports exactly
+  the five symbols makes the "other symbols" pipeline match nothing, so its
+  `|| true` belongs to that pipeline.
 * The runner has no root and no sudo: the cross toolchain is fetched as
-  ordinary `.deb` files and unpacked into the job's folder.
-* SHA-512 wrote its 128-bit length into bytes 0..7 of the last block instead
-  of 8..15; the Maven check refused a coordinate without a classifier; `ref`
-  on an `std::string` found `std::ref` through ADL; a module's object is an
-  opaque `void*` across the ABI.
+  ordinary `.deb` files into the job's folder and unpacked there.
+* SHA-512 wrote its 128-bit length into bytes 0..7 instead of 8..15; the
+  Maven check refused a coordinate without a classifier; `ref` on a
+  `std::string` found `std::ref` through ADL; a module object is an opaque
+  `void*` across the ABI; `host()` cannot be called from a static member.
 
-Next, in order: `http.request` in Nebula.Network (the OAuth token endpoints
-are POSTs), then `Nebula.Auth`, `Nebula.Core`, `Nebula.Skins`, `Nebula.UI`
-(Qt 6), the Mineccraft downloads and Forge/OptiFine preparation, and
-`NebulaUpdater.exe`.
+Built and verified so far: the bootstrap and engine, the C ABI, and the
+modules `Nebula.Security`, `Nebula.Network` (now with `http.request`, a
+method, headers and a body), `Nebula.Storage`, `Nebula.Minecraft` and
+`Nebula.Auth` (PKCE, the consumers authority, the token endpoints, the whole
+Xbox Live / XSTS / Minecraft chain, the entitlement and the profile, and the
+127.0.0.1 loopback the browser answers on).
+
+Next, in order: `Nebula.Core` (state, settings, the five-step runner, the
+release manifest, the install record), `Nebula.Skins` (the API in
+`docs/CONTRACT-SKINS.md`: link start/poll, `/v1/me`, skins, capes, refresh,
+logout), `Nebula.UI` (Qt 6 Widgets), the Minecraft downloads and the 1.8.9
+Forge/OptiFine preparation, and `NebulaUpdater.exe`.
 
 | Part | State |
 | --- | --- |
