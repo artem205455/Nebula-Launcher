@@ -702,13 +702,13 @@ class LauncherWindow final : public QMainWindow {
              client_installed && client_healthy ? "pill" : "pillOff");
     client_value_->setText(client_version.isEmpty() ? QStringLiteral("Not installed")
                                                    : "Nebula Client " + client_version);
-    client_hint_->setText(field(client, "detail"));
+    client_sub_->setText(field(client, "detail"));
     {
       const int mismatched = number(client, "filesMismatched", 0);
       const int missing = number(client, "filesMissing", 0);
       const int extra = number(client, "filesExtra", 0);
       if (client_installed && (mismatched > 0 || missing > 0 || extra > 0)) {
-        client_hint_->setText(QString::number(mismatched) + " changed, " +
+        client_sub_->setText(QString::number(mismatched) + " changed, " +
                               QString::number(missing) + " missing and " +
                               QString::number(extra) + " extra in the client package");
       }
@@ -731,9 +731,9 @@ class LauncherWindow final : public QMainWindow {
              java_found ? "pill" : "pillOff");
     java_value_->setText(java_found ? QStringLiteral("Java 8 is ready")
                                    : QStringLiteral("Java 8 is not installed"));
-    java_hint_->setText(java_found ? QStringLiteral("Minecraft 1.8.9 runs on Java 8")
-                                   : QStringLiteral("Downloaded from Adoptium into this "
-                                                    "launcher's own folder"));
+    java_sub_->setText(java_found ? QStringLiteral("Minecraft 1.8.9 runs on Java 8")
+                                  : QStringLiteral("Downloaded from Adoptium into this "
+                                                   "launcher's own folder"));
     java_problem_->setText(field(java, "problem"));
     java_problem_->setVisible(!java_found);
     java_path_->setText(field(java, "path"));
