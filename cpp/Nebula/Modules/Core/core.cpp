@@ -492,10 +492,16 @@ class Core final : public nebula::Module {
     if (!record || !record->is_object()) return client;
     const std::string version = nebula::trim(record->string_or("version"));
     const std::string digest = nebula::lower(nebula::trim(record->string_or("sha256")));
+    // The package's digest and the jar's are two values in the client's own
+    // record: `jarSha256` is what the installed jar is checked against, and an
+    // older record that has only `sha256` is read as the jar's digest.
+    std::string jar_digest = nebula::lower(nebula::trim(record->string_or("jarSha256")));
+    if (!nebula::is_hex_digest(jar_digest)) jar_digest = digest;
     set_field(client, "version", text_value(version));
     set_field(client, "sha256", text_value(digest));
+    set_field(client, "jarSha256", text_value(jar_digest));
     set_field(client, "jar", text_value(record->string_or("jar")));
-    if (version.empty() || !nebula::is_hex_digest(digest)) {
+    if (version.empty() || !nebula::is_hex_digest(jar_digest)) {
       set_field(client, "detail", text_value("the client record does not name a verified jar"));
       return client;
     }
@@ -504,7 +510,7 @@ class Core final : public nebula::Module {
     if (module_call("Nebula.Minecraft", "client.check",
                     "{\"gameDir\":" + nebula::json_quote(game_dir_lockfree()) +
                         ",\"version\":" + nebula::json_quote(version) +
-                        ",\"sha256\":" + nebula::json_quote(digest) + "}",
+                        ",\"sha256\":" + nebula::json_quote(jar_digest) + "}",
                     check_answer, check_error) != NEBULA_OK) {
       set_field(client, "detail", text_value(check_error));
       return client;

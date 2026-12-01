@@ -1757,9 +1757,17 @@ class Minecraft final : public nebula::Module {
     }
     std::string jar_digest;
     if (digest_file(jar, "sha256", jar_digest, error) != NEBULA_OK) return NEBULA_E_INTEGRITY;
-    const std::string record = "{\"version\":" + nebula::json_quote(name) +
-                               ",\"jar\":" + nebula::json_quote(relative) +
-                               ",\"sha256\":" + nebula::json_quote(jar_digest) + "}";
+    // The record the client reads (integrity/InstallRecord.java): `sha256` is the
+    // package's digest and `jarSha256` is the jar's, which is what the client
+    // hashes its own file against. Writing the jar's digest into `sha256` left
+    // `jarSha256` empty, and a record without it is an installation the client
+    // reports as having no checksum at all.
+    const std::string record = "{\"product\":\"Nebula Client\",\"version\":" +
+                               nebula::json_quote(name) +
+                               ",\"channel\":\"stable\",\"jar\":" + nebula::json_quote(relative) +
+                               ",\"sha256\":" + nebula::json_quote(digest) +
+                               ",\"jarSize\":" + std::to_string(bytes) +
+                               ",\"jarSha256\":" + nebula::json_quote(jar_digest) + "}";
     std::string record_answer;
     std::string record_error;
     if (bridge("Nebula.Storage", "record.save",
