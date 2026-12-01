@@ -21,6 +21,11 @@
 namespace nebula {
 namespace {
 
+// Two digits, so a log line reads the same on every month and every hour.
+std::string two_digits(int value) {
+  return value < 10 ? "0" + std::to_string(value) : std::to_string(value);
+}
+
 std::string now_stamp() {
   const std::time_t now = std::time(nullptr);
   std::tm parts{};
@@ -29,11 +34,12 @@ std::string now_stamp() {
 #else
   localtime_r(&now, &parts);
 #endif
-  char buffer[32];
-  std::snprintf(buffer, sizeof(buffer), "%04d-%02d-%02d %02d:%02d:%02d",
-                parts.tm_year + 1900, parts.tm_mon + 1, parts.tm_mday, parts.tm_hour, parts.tm_min,
-                parts.tm_sec);
-  return buffer;
+  // Not snprintf: a format string with %04d gives the compiler a truncation
+  // warning it cannot prove wrong, and this text is built from integers that
+  // are already known to be small.
+  return std::to_string(parts.tm_year + 1900) + "-" + two_digits(parts.tm_mon + 1) + "-" +
+         two_digits(parts.tm_mday) + " " + two_digits(parts.tm_hour) + ":" +
+         two_digits(parts.tm_min) + ":" + two_digits(parts.tm_sec);
 }
 
 #ifdef _WIN32

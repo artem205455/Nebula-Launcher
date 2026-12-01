@@ -28,9 +28,19 @@ with the Wails application.
 
 ## State at this commit
 
+The C++ tree has never built end to end yet — the Linux job was cancelled or
+failed on compile errors at every commit before this one, so the build is the
+first thing to check (`cpp` workflow, job `test`: the annotations carry the
+file and line of every error). The last fixes were in `engine.cpp`: `ref` on
+an `std::string` was resolving to `std::ref` through ADL, `view` was given a
+`std::string`, `create` wanted `const NebulaHost*`, and `Loaded::instance`
+was typed `Module*` for what is an opaque `void*`. The module's own destroy
+export is now kept beside the instance, so a module object is destroyed
+before its image is released instead of leaked.
+
 | Part | State |
 | --- | --- |
-| Build | `cpp/` configures and builds with GCC (Linux) and mingw-w64 (Windows x64) |
+| Build | `cpp/` configures with GCC (Linux) and mingw-w64 (Windows x64); compiling end to end is not yet confirmed |
 | `Nebula.exe` | bootstrap: manifest, digests, module loading, error dialog, `--selftest` |
 | Module ABI | done: C ABI, command entry point, version/core/dependency checks |
 | `Nebula.Security.dll` | **implemented**: SHA-1/256/512, Ed25519, DPAPI vault, path checks |
