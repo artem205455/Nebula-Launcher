@@ -49,6 +49,21 @@
       "required": true,
       "iface": "Nebula.Skins",
       "dependencies": [{ "name": "Nebula.Network", "minVersion": "1.0.0" }]
+    },
+    {
+      "name": "Nebula.Core",
+      "file": "Nebula.Core.dll",
+      "version": "1.0.0",
+      "required": true,
+      "iface": "Nebula.Core",
+      "dependencies": [
+        { "name": "Nebula.Security", "minVersion": "1.0.0" },
+        { "name": "Nebula.Network", "minVersion": "1.0.0" },
+        { "name": "Nebula.Storage", "minVersion": "1.0.0" },
+        { "name": "Nebula.Minecraft", "minVersion": "1.0.0" },
+        { "name": "Nebula.Auth", "minVersion": "1.0.0" },
+        { "name": "Nebula.Skins", "minVersion": "1.0.0" }
+      ]
     }
   ]
 }

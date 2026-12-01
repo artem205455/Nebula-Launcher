@@ -224,6 +224,27 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
+# Nebula.Core.dll — the coordinator: state, settings, the five-step runner
+# ---------------------------------------------------------------------------
+add_library(Nebula.Core SHARED Nebula/Modules/Core/core.cpp)
+target_link_libraries(Nebula.Core PRIVATE nebula_shared)
+set_target_properties(Nebula.Core PROPERTIES
+  PREFIX ""
+  OUTPUT_NAME "Nebula.Core"
+  CXX_VISIBILITY_PRESET hidden
+  VISIBILITY_INLINES_HIDDEN ON
+)
+if(WIN32)
+  set_target_properties(Nebula.Core PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+else()
+  add_custom_command(TARGET Nebula.Core POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:Nebula.Core>
+            ${CMAKE_BINARY_DIR}/Nebula.Core.dll
+    COMMENT "Naming the module as the manifest does"
+  )
+endif()
+
+# ---------------------------------------------------------------------------
 # Tools and tests
 # ---------------------------------------------------------------------------
 add_executable(nebula-manifest tools/nebula-manifest/main.cpp)
