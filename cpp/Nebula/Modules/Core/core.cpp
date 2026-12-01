@@ -93,8 +93,12 @@ const char kLauncherManifestURL[] =
 // The public half of `launcher-release-1`, the key the installer's own keyring
 // carries. A public key is not a secret, and shipping it is what lets the
 // launcher verify its own update without a setting a player would have to find.
-// The client's key belongs to its release and is configured in `clientKey`.
-const char kLauncherReleaseKey[] = "vsrlW7yitFY3hf9pEyWdN56CBgJJl0FS/27V1KF1Ns0=";
+const char kLauncherReleaseKey[] = "QRLwl4JbczGKMglqb0FinCIuM6VvGzaxt+k0jiac1zI=";
+// The public half of `client-release-1`, written by the client's release tool.
+// It is embedded for the same reason and is the default of `clientKey`: a build
+// that names no key still verifies a client release, and a build that names
+// another key in its settings still trusts that one instead.
+const char kClientReleaseKey[] = "QRLwl4JbczGKMglqb0FinCIuM6VvGzaxt+k0jiac1zI=";
 // The manifest schema the installer writes and understands (`manifest.SupportedSchema`),
 // so a release of a newer format is refused here as well rather than verified
 // against a document whose fields may mean something else now.
@@ -2416,7 +2420,7 @@ class Core final : public nebula::Module {
     if (url.empty()) {
       url = component == "launcher" ? kLauncherManifestURL : kClientManifestURL;
     }
-    if (key.empty() && component == "launcher") key = kLauncherReleaseKey;
+    if (key.empty()) key = component == "launcher" ? kLauncherReleaseKey : kClientReleaseKey;
     JsonValue info = object_value();
     set_field(info, "component", text_value(component));
     set_field(info, "current", text_value(current));
@@ -3173,6 +3177,12 @@ class Core final : public nebula::Module {
     note(release_hex(nebula::base64_encode(key_bytes)) == "becae55bbc9ab156" &&
              release_hex("BECAE55BBC9AB156") == "BECAE55BBC9AB156",
          "release-encoding");
+    // Both embedded keys are the 32 bytes of a public key, in the base64 the
+    // release tool writes, so a build with no settings can still verify a
+    // release of either component.
+    note(release_hex(kLauncherReleaseKey).size() == 64 &&
+             release_hex(kClientReleaseKey).size() == 64,
+         "release-keys");
     // A setting that survives a restart must survive normalization too: the
 
     // mode, start-anyway and the remembered accounts are part of that contract.
