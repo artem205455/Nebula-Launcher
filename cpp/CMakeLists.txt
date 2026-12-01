@@ -178,6 +178,30 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
+# Nebula.Auth.dll — Microsoft sign-in, Xbox Live, XSTS, Minecraft, the profile
+# ---------------------------------------------------------------------------
+add_library(Nebula.Auth SHARED Nebula/Modules/Auth/auth.cpp)
+target_link_libraries(Nebula.Auth PRIVATE nebula_shared)
+set_target_properties(Nebula.Auth PROPERTIES
+  PREFIX ""
+  OUTPUT_NAME "Nebula.Auth"
+  CXX_VISIBILITY_PRESET hidden
+  VISIBILITY_INLINES_HIDDEN ON
+)
+if(WIN32)
+  # bcrypt for the verifier's random bytes, ws2_32 for the loopback listener
+  # the browser answers on.
+  target_link_libraries(Nebula.Auth PRIVATE bcrypt ws2_32)
+  set_target_properties(Nebula.Auth PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+else()
+  add_custom_command(TARGET Nebula.Auth POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:Nebula.Auth>
+            ${CMAKE_BINARY_DIR}/Nebula.Auth.dll
+    COMMENT "Naming the module as the manifest does"
+  )
+endif()
+
+# ---------------------------------------------------------------------------
 # Tools and tests
 # ---------------------------------------------------------------------------
 add_executable(nebula-manifest tools/nebula-manifest/main.cpp)
