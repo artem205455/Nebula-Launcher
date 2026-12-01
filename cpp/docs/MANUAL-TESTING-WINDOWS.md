@@ -5,10 +5,33 @@ this repository claims they passed: CI builds the tree, runs the modules' own
 vectors and checks the C ABI, and everything below needs a Microsoft account, a
 real network and a window on a screen.
 
-Test from the folder the workflow's `nebula-cpp-windows` artefact was copied
-into: `Nebula.exe`, `NebulaUpdater.exe`, the modules, `manifest.json`,
-`platforms/qwindows.dll` and the C++ runtime DLLs together in one folder, which
-is what the installer puts on disk.
+## 0. The package to test
+
+The workflow's `build` job uploads one artefact, `nebula-cpp-windows`, on the
+run's own page (Actions → the run → Artifacts). Unzip it into **one folder with
+no spaces in its path**, for example `C:\NebulaTest`, and check that it holds:
+
+| File | What it is |
+| --- | --- |
+| `Nebula.exe` | the launcher |
+| `Nebula.Security.dll`, `Nebula.Network.dll`, `Nebula.Storage.dll` | digests, HTTPS and ZIP, the records |
+| `Nebula.Auth.dll`, `Nebula.Skins.dll`, `Nebula.Minecraft.dll` | the Microsoft chain, the Skins API, the game |
+| `Nebula.Core.dll`, `Nebula.UI.dll` | the coordinator, the window |
+| `NebulaUpdater.exe` | the replacement the launcher cannot do to itself |
+| `Qt6Core.dll`, `Qt6Gui.dll`, `Qt6Widgets.dll`, `Qt6Network.dll` | the Qt the window is built against |
+| `platforms\qwindows.dll` | the Qt platform plugin, in a `platforms` folder **beside** `Nebula.exe` |
+| `libstdc++-6.dll`, `libgcc_s_seh-1.dll`, `libwinpthread-1.dll` | the C++ runtime every module was compiled with |
+| `manifest.json`, `SHA256SUMS` | what the bootstrap verifies, and the digests of the files above |
+
+Nothing is installed by these tests: the folder is the launcher. A missing
+`platforms\qwindows.dll` is a window that cannot open ("This application failed
+to start because no Qt platform plugin could be initialized"), which is itself
+worth writing down. Run the launcher as the same Windows user every time: the
+vault is protected by DPAPI for that user, and another account cannot read it.
+
+The log's folder opens from Settings → Logs, and the file itself is
+`%LOCALAPPDATA%\Nebula\logs\launcher.log`: it is what makes a failure
+explainable, so keep it with any report.
 
 ## 1. The launcher starts
 
