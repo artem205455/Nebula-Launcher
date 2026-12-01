@@ -48,13 +48,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # The runner may or may not carry sudo: it runs as root inside a
+          # container here, where `sudo` itself is not installed, and a step
+          # that insists on it fails with 127 before it installs anything.
+          apt() {
+            export DEBIAN_FRONTEND=noninteractive
+            if command -v sudo >/dev/null 2>&1; then sudo apt-get "$@"; else apt-get "$@"; fi
+          }
           need=""
           command -v cmake >/dev/null || need="$need cmake"
           command -v g++ >/dev/null || need="$need g++"
           command -v make >/dev/null || need="$need make"
           if [ -n "$need" ]; then
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq $need
+            apt update -qq
+            apt install -y -qq $need || { echo "::error::the runner cannot install:$need"; exit 1; }
           fi
           cmake --version | head -1
           g++ --version | head -1
@@ -116,15 +123,23 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          apt() {
+            export DEBIAN_FRONTEND=noninteractive
+            if command -v sudo >/dev/null 2>&1; then sudo apt-get "$@"; else apt-get "$@"; fi
+          }
           need=""
           command -v x86_64-w64-mingw32-g++ >/dev/null || need="$need mingw-w64"
           command -v cmake >/dev/null || need="$need cmake"
           command -v g++ >/dev/null || need="$need g++"
           if [ -n "$need" ]; then
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq $need
+            apt update -qq
+            apt install -y -qq $need || { echo "::error::the runner cannot install:$need"; exit 1; }
           fi
           x86_64-w64-mingw32-g++ --version | head -1
+          command -v x86_64-w64-mingw32-objdump >/dev/null || {
+            echo "::error::the cross binutils (x86_64-w64-mingw32-objdump) are missing"
+            exit 1
+          }
 
       # The manifest tool is a build tool: it runs on the runner, not on the
       # player's machine, so the Windows build needs a native copy of it.
