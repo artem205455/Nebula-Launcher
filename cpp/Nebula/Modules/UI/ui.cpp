@@ -598,7 +598,7 @@ QImage skin_body(const QImage& texture, bool slim) {
   return canvas;
 }
 
-// The window. It is one QMainWindow with a rail and five pages, and it never
+// The window. It is one QMainWindow with a rail and seven pages, and it never
 // does work of its own: every action is one Nebula.Core command.
 class LauncherWindow final : public QMainWindow {
  public:
@@ -839,7 +839,7 @@ class LauncherWindow final : public QMainWindow {
     launcher_version_->setText("Launcher " + field(state_, "launcherVersion"));
     about_launcher_->setText("Launcher " + field(state_, "launcherVersion"));
     about_client_->setText(client_version.isEmpty() ? QStringLiteral("not installed") : client_version);
-    about_game_->setText(game_dir);
+    about_game_->setText("Minecraft 1.8.9 · Forge " + field(profile, "forge") + " · " + game_dir);
 
     const bool waiting_sign_in = field(sign_in, "state") == "waiting";
     hero_sign_in_->setText(waiting_sign_in ? QStringLiteral("Cancel sign-in")
@@ -2122,10 +2122,10 @@ class LauncherWindow final : public QMainWindow {
     auto* actions = new QHBoxLayout();
     auto* check_launcher = button("Check launcher updates");
     QObject::connect(check_launcher, &QPushButton::clicked, this,
-                     [this] { act("update.check", "{\\"component\\":\\"launcher\\"}"); });
+                     [this] { act("update.check", "{\"component\":\\"launcher\\"}"); });
     auto* check_client = button("Check client updates", true);
     QObject::connect(check_client, &QPushButton::clicked, this,
-                     [this] { act("update.check", "{\\"component\\":\\"client\\"}"); });
+                     [this] { act("update.check", "{\"component\":\\"client\\"}"); });
     actions->addWidget(check_launcher);
     actions->addWidget(check_client);
     actions->addStretch(1);
@@ -2203,7 +2203,7 @@ class LauncherWindow final : public QMainWindow {
     links_layout->addWidget(text_label("PROJECT", "eyebrow"));
     auto* website = button("Nebula website");
     QObject::connect(website, &QPushButton::clicked, this, [this] {
-      act("shell.open", "{\\"which\\":\\"url\\",\\"url\\":\\"https://nebula.xyz.ci\\"}");
+      act("shell.open", "{\"which\":\"url\",\"url\":\\"https://nebula.xyz.ci\\"}");
     });
     links_layout->addWidget(website, 0, Qt::AlignLeft);
     layout->addWidget(links);
