@@ -2271,17 +2271,15 @@ class Core final : public nebula::Module {
       }
       return true;
     }
-    if (module_call("Nebula.Minecraft", "optifine.info",
+    if (module_call("Nebula.Minecraft", "optifine.install",
                     "{\"gameDir\":" + nebula::json_quote(game_dir_lockfree()) + "}", answer,
                     error) != NEBULA_OK) {
-      failure = error;
+      failure = error.empty() ? "OptiFine could not be installed automatically" : error;
       return false;
     }
     const auto document = nebula::parse_json(answer, nullptr);
     if (!document || !document->bool_or("installed", false)) {
-      failure =
-          "OptiFine is not installed: open the official page, download the file and choose it on "
-          "the Versions page";
+      failure = "OptiFine installation did not return a verified installed file";
       return false;
     }
     return true;
@@ -2430,20 +2428,71 @@ class Core final : public nebula::Module {
     host().emit("core:state", state_json());
   }
 
-  int32_t optifine_install(const JsonValue& args, std::string& out, std::string& error) {
-    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
-    const std::string source = nebula::trim(args.string_or("source"));
-    const std::string request = "{\"gameDir\":" + nebula::json_quote(game_dir_lockfree()) +
-                                ",\"source\":" + nebula::json_quote(source) + "}";
+  static void NEBULA_CALL optifine_task(void* user) {
+    if (user == nullptr) return;
+    static_cast<Core*>(user)->run_optifine_install();
+  }
+
+  void run_optifine_install() {
+    std::string source;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      source = optifine_source_;
+      optifine_source_.clear();
+    }
+    const std::string request =
+        "{\"gameDir\":" + nebula::json_quote(game_dir_lockfree()) +
+        ",\"source\":" + nebula::json_quote(source) + "}";
     std::string answer;
-    if (module_call("Nebula.Minecraft", "optifine.install", request, answer, error) !=
+    std::string failure;
+    if (module_call("Nebula.Minecraft", "optifine.install", request, answer, failure) !=
         NEBULA_OK) {
-      return NEBULA_E_ARGUMENT;
+      if (failure.empty()) failure = "OptiFine could not be installed automatically";
+      end_job(false, failure);
+      host().emit("core:error",
+                  "{\"code\":\"optifine\",\"message\":" +
+                      nebula::json_quote(failure) + "}");
+      return;
+    }
+    const auto installed = nebula::parse_json(answer, nullptr);
+    if (!installed || !installed->bool_or("installed", false)) {
+      failure = "OptiFine installation did not return a verified installed file";
+      end_job(false, failure);
+      host().emit("core:error",
+                  "{\"code\":\"optifine\",\"message\":" +
+                      nebula::json_quote(failure) + "}");
+      return;
     }
     std::string ignored;
     refresh_locked(ignored);
+    end_job(true, "OptiFine is installed");
+    host().emit("core:state", state_json());
+  }
+
+  int32_t optifine_install(const JsonValue& args, std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    {
+      std::lock_guard<std::mutex> lock(run_mutex_);
+      if (job_busy_ || running_) {
+        error = "the launcher is busy";
+        return NEBULA_E_STATE;
+      }
+    }
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      optifine_source_ = nebula::trim(args.string_or("source"));
+    }
+    begin_job("optifine", "downloading and verifying OptiFine");
+    if (host().post("core:optifine", &Core::optifine_task, this) == nullptr) {
+      {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        optifine_source_.clear();
+      }
+      end_job(false, "the OptiFine installation cannot be started");
+      error = "the OptiFine installation cannot be started";
+      return NEBULA_E_STATE;
+    }
     out = state_json();
-    host().emit("core:state", out);
     return NEBULA_OK;
   }
 
@@ -2717,6 +2766,26 @@ class Core final : public nebula::Module {
       set_update(component, info);
       return NEBULA_E_INTEGRITY;
     }
+    const std::string manifest_component =
+        nebula::lower(nebula::trim(document->string_or("component")));
+    const std::string manifest_channel =
+        nebula::lower(nebula::trim(document->string_or("channel")));
+    const std::string manifest_key_id =
+        nebula::trim(document->string_or("key_id",
+                                         component == "launcher" ? "launcher-release-1"
+                                                                 : "client-release-1"));
+    const std::string expected_key_id =
+        component == "launcher" ? "launcher-release-1" : "client-release-1";
+    if (manifest_component != component || manifest_channel != "stable" ||
+        manifest_key_id != expected_key_id) {
+      const std::string message =
+          "the release manifest is not the stable " + component +
+          " release signed under " + expected_key_id;
+      set_field(info, "message", text_value(message));
+      set_update(component, info);
+      error = message;
+      return NEBULA_E_INTEGRITY;
+    }
     const int schema = static_cast<int>(document->integer_or("schema", 0));
     if (schema != kReleaseSchema) {
       const std::string message = "the release manifest has schema " + std::to_string(schema) +
@@ -2762,6 +2831,15 @@ class Core final : public nebula::Module {
     if (released.empty()) released = document->string_or("releasedAt");
     set_field(info, "releasedAt", text_value(released));
     if (package != nullptr && package->is_object()) {
+      const std::string format = nebula::lower(nebula::trim(package->string_or("format", "zip")));
+      if (format != "zip" || package->bool_or("encrypted", false)) {
+        const std::string message =
+            "the signed " + component + " package must be an unencrypted ZIP archive";
+        set_field(info, "message", text_value(message));
+        set_update(component, info);
+        error = message;
+        return NEBULA_E_INTEGRITY;
+      }
       set_field(info, "size", integer_value(package->integer_or("size", 0)));
       set_field(info, "package", *package);
     }
@@ -2998,7 +3076,7 @@ class Core final : public nebula::Module {
       uuid = nebula::trim(account_.string_or("uuid"));
       account_type = nebula::lower(nebula::trim(account_.string_or("accountType")));
       client_version = nebula::trim(client_.string_or("version"));
-      client_digest = nebula::trim(client_.string_or("sha256"));
+      client_digest = nebula::trim(client_.string_or("jarSha256"));
       memory = settings_.integer_or("memoryMB", 2048);
       width = settings_.integer_or("windowWidth", 854);
       height = settings_.integer_or("windowHeight", 480);
@@ -3163,12 +3241,19 @@ class Core final : public nebula::Module {
     const std::string game_dir = nebula::trim(launch_args_.string_or("gameDir"));
     const std::string java = nebula::trim(launch_args_.string_or("java"));
     if (step == "java") {
+      // A saved Java path can become stale when the launcher folder is moved,
+      // cleaned or replaced. Validate it before trusting it; an invalid saved
+      // path must never block the first launch when the managed Java can be
+      // downloaded automatically.
       std::string path = java;
-      if (path.empty()) {
-        // Nothing is pinned and nothing was found: the runtime the game needs
-        // is downloaded and saved as the player's Java, instead of refusing a
-        // launch on a machine that never had one. 1.8.9 needs Java 8 and no
-        // other Java, so this is the only runtime that can be installed here.
+      std::string java_error;
+      bool usable = false;
+      if (!path.empty()) {
+        usable = module_call("Nebula.Minecraft", "java.find",
+                             "{\"path\":" + nebula::json_quote(path) + "}",
+                             answer, java_error) == NEBULA_OK;
+      }
+      if (!usable) {
         if (cancel_requested_) {
           failure = "the run was cancelled";
           return failure;
@@ -3177,41 +3262,119 @@ class Core final : public nebula::Module {
         std::string install_failure;
         path = install_java(install_failure);
         if (path.empty()) {
-          failure = install_failure.empty() ? std::string("no Java 8 runtime is configured")
-                                           : install_failure;
+          failure = install_failure.empty() ? std::string("Java 8 could not be installed automatically")
+                                            : install_failure;
+          if (!java_error.empty()) failure += "; saved Java path was invalid: " + java_error;
           return failure;
         }
-        std::lock_guard<std::mutex> lock(run_mutex_);
-        set_field(launch_args_, "java", text_value(path));
+        {
+          std::lock_guard<std::mutex> lock(run_mutex_);
+          set_field(launch_args_, "java", text_value(path));
+        }
       }
-      std::string error;
+      std::string verify_error;
       if (module_call("Nebula.Minecraft", "java.find",
-                       "{\"path\":" + nebula::json_quote(path) + "}", answer, error) != NEBULA_OK) {
-        failure = error;
+                      "{\"path\":" + nebula::json_quote(path) + "}", answer,
+                      verify_error) != NEBULA_OK) {
+        failure = "the managed Java 8 runtime failed verification: " + verify_error;
         return failure;
       }
       return {};
     }
     if (step == "client") {
-      const std::string version = nebula::trim(launch_args_.string_or("clientVersion"));
-      const std::string digest = nebula::lower(nebula::trim(launch_args_.string_or("clientSha256")));
-      if (version.empty() || digest.empty()) {
-        failure = "the client's version and digest are not known";
+      // Play owns the complete first-run path. It verifies the signed release,
+      // checks the installed jar against its jar digest, and downloads the
+      // package when it is missing, damaged or behind the stable release.
+      JsonValue release_args = object_value();
+      set_field(release_args, "component", text_value("client"));
+      std::string release_text;
+      std::string release_error;
+      if (update_check_now(release_args, release_text, release_error) != NEBULA_OK) {
+        failure = release_error.empty() ? "the signed client release could not be checked"
+                                        : release_error;
         return failure;
       }
-      std::string error;
-      if (module_call("Nebula.Minecraft", "client.check",
-                       "{\"gameDir\":" + nebula::json_quote(game_dir) +
-                           ",\"version\":" + nebula::json_quote(version) +
-                           ",\"sha256\":" + nebula::json_quote(digest) + "}",
-                       answer, error) != NEBULA_OK) {
-        failure = error;
+      const auto release = nebula::parse_json(release_text, nullptr);
+      const JsonValue* package = release && release->is_object() ? release->get("package") : nullptr;
+      const std::string latest = release && release->is_object()
+                                     ? nebula::trim(release->string_or("latest"))
+                                     : std::string();
+      const std::string package_url =
+          package != nullptr && package->is_object() ? nebula::trim(package->string_or("url"))
+                                                      : std::string();
+      const std::string package_digest =
+          package != nullptr && package->is_object()
+              ? nebula::lower(nebula::trim(package->string_or("sha256")))
+              : std::string();
+      const int64_t package_size =
+          package != nullptr && package->is_object() ? package->integer_or("size", 0) : 0;
+      if (latest.empty() || package_url.empty() || !nebula::is_hex_digest(package_digest) ||
+          package_size <= 0) {
+        failure = release && release->is_object()
+                      ? release->string_or("message", "the signed client release has no usable package")
+                      : "the signed client release is not a valid document";
         return failure;
       }
-      const auto document = nebula::parse_json(answer, nullptr);
-      if (!document || !document->bool_or("healthy", false)) {
-        failure = "the installed client does not match its digest";
-        return failure;
+
+      std::string installed_version = nebula::trim(launch_args_.string_or("clientVersion"));
+      std::string installed_digest =
+          nebula::lower(nebula::trim(launch_args_.string_or("clientSha256")));
+      bool healthy = false;
+      if (!installed_version.empty() && nebula::is_hex_digest(installed_digest)) {
+        std::string check_answer;
+        std::string check_error;
+        if (module_call("Nebula.Minecraft", "client.check",
+                        "{\"gameDir\":" + nebula::json_quote(game_dir) +
+                            ",\"version\":" + nebula::json_quote(installed_version) +
+                            ",\"sha256\":" + nebula::json_quote(installed_digest) + "}",
+                        check_answer, check_error) == NEBULA_OK) {
+          const auto check = nebula::parse_json(check_answer, nullptr);
+          healthy = check && check->bool_or("healthy", false);
+        }
+      }
+
+      const bool update_available = release->bool_or("available", false);
+      if (!healthy || update_available) {
+        if (cancel_requested_) {
+          failure = "the run was cancelled";
+          return failure;
+        }
+        publish("client", 0, "downloading Nebula Client " + latest);
+        JsonValue install_args = object_value();
+        set_field(install_args, "gameDir", text_value(game_dir));
+        set_field(install_args, "url", text_value(package_url));
+        set_field(install_args, "sha256", text_value(package_digest));
+        set_field(install_args, "size", integer_value(package_size));
+        set_field(install_args, "version", text_value(latest));
+        std::string install_answer;
+        std::string install_error;
+        if (module_call("Nebula.Minecraft", "client.install", nebula::json_write(install_args),
+                        install_answer, install_error) != NEBULA_OK) {
+          failure = install_error.empty() ? "the Nebula Client package could not be installed"
+                                          : install_error;
+          return failure;
+        }
+        const auto installed = nebula::parse_json(install_answer, nullptr);
+        const std::string installed_digest =
+            installed ? nebula::lower(nebula::trim(installed->string_or("sha256"))) : std::string();
+        const std::string installed_name =
+            installed ? nebula::trim(installed->string_or("version")) : std::string();
+        if (installed_name.empty() || !nebula::is_hex_digest(installed_digest)) {
+          failure = "the installed client did not return a verified jar digest";
+          return failure;
+        }
+        {
+          std::lock_guard<std::mutex> lock(run_mutex_);
+          set_field(launch_args_, "clientVersion", text_value(installed_name));
+          set_field(launch_args_, "clientSha256", text_value(installed_digest));
+        }
+        std::string refresh_error;
+        if (refresh_locked(refresh_error) != NEBULA_OK) {
+          failure = refresh_error.empty() ? "the installed client state could not be refreshed"
+                                          : refresh_error;
+          return failure;
+        }
+        host().emit("core:state", state_json());
       }
       return {};
     }
@@ -3542,6 +3705,7 @@ class Core final : public nebula::Module {
   JsonValue server_status_;
   JsonValue update_;
   JsonValue job_args_;
+  std::string optifine_source_;
   std::string sign_in_state_ = "idle";
   std::string sign_in_detail_;
   void* sign_in_task_ = nullptr;

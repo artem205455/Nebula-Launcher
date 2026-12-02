@@ -351,9 +351,9 @@ bool Engine::load_settings(std::string& failure) {
   settings_["install.marker"] = "install.json";
   settings_["install.updateDir"] = ".nebula-update";
   settings_["url.launcherManifest"] =
-      "https://installer.nebula.xyz.ci/launcher/stable/launcher-manifest.json";
+      "https://installer.nebula.xyz.ci:39079/launcher/stable/launcher-manifest.json";
   settings_["url.clientManifest"] =
-      "https://installer.nebula.xyz.ci/client/stable/client-manifest.json";
+      "https://installer.nebula.xyz.ci:39079/client/stable/client-manifest.json";
   settings_["url.skins"] = "https://nebula.xyz.ci/api/skins";
   settings_["url.panel"] = "";
   settings_["microsoft.clientId"] = "ff21113e-815a-4837-bd33-5b32978c4e19";

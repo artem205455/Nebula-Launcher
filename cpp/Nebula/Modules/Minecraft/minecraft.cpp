@@ -437,24 +437,29 @@ class Minecraft final : public nebula::Module {
     std::error_code filesystem_error;
     if (std::filesystem::is_directory(nebula::fs_path(path), filesystem_error)) {
       executable = nebula::path_join(nebula::path_join(path, "bin"), "java.exe");
-    }
-    if (!std::filesystem::exists(nebula::fs_path(executable), filesystem_error)) {
-      // The Adoptium archive unpacks into a folder of its own
-      // (`jdk8u412-b08-jre`), so a runtime folder that the launcher named is
-      // that folder's parent: the executable is one level down and is never
-      // guessed from a name.
-      std::error_code listing_error;
-      if (std::filesystem::is_directory(nebula::fs_path(path), filesystem_error)) {
-        for (const auto& entry :
-             std::filesystem::directory_iterator(nebula::fs_path(path), listing_error)) {
-          std::error_code kind_error;
-          if (!entry.is_directory(kind_error)) continue;
-          const std::string candidate =
-              nebula::path_join(nebula::path_join(nebula::path_join(path, entry.path().filename().string()),
-                                                  "bin"),
-                                "java.exe");
-          if (!std::filesystem::exists(nebula::fs_path(candidate), filesystem_error)) continue;
-          executable = candidate;
+      if (!std::filesystem::is_regular_file(nebula::fs_path(executable), filesystem_error)) {
+        // Adoptium has shipped archives with an additional runtime directory
+        // level. Search the extracted tree instead of assuming one fixed ZIP
+        // layout; do not follow directory symlinks or leave the managed folder.
+        std::error_code listing_error;
+        std::filesystem::recursive_directory_iterator it(
+            nebula::fs_path(path), std::filesystem::directory_options::skip_permission_denied,
+            listing_error);
+        const std::filesystem::recursive_directory_iterator end;
+        for (; it != end; it.increment(listing_error)) {
+          if (listing_error) {
+            listing_error.clear();
+            continue;
+          }
+          if (it.depth() > 6) {
+            if (it->is_directory(listing_error)) it.disable_recursion_pending();
+            continue;
+          }
+          if (!it->is_regular_file(listing_error)) continue;
+          if (nebula::lower(it->path().filename().string()) != "java.exe") continue;
+          const auto parent = it->path().parent_path();
+          if (nebula::lower(parent.filename().string()) != "bin") continue;
+          executable = it->path().string();
           break;
         }
       }
@@ -1639,45 +1644,12 @@ class Minecraft final : public nebula::Module {
       error = "the Java 8 archive cannot be unpacked: " + extract_error;
       return NEBULA_E_IO;
     }
-    // The archive holds one runtime folder; the executable is inside it, and it
-    // is the only thing that proves the download is a JRE.
-    std::string home;
-    uint64_t bytes = 0;
-    bool directory = false;
-    const std::string direct = nebula::path_join(nebula::path_join(target, "bin"), "java.exe");
-    if (stat_file(direct, bytes, directory) && !directory) {
-      home = target;
-    } else {
-      std::string listing;
-      std::string listing_error;
-      if (bridge("Nebula.Storage", "list", "{\"dir\":" + nebula::json_quote(target) + "}", listing,
-                 listing_error) == NEBULA_OK) {
-        const auto entries = nebula::parse_json(listing, nullptr);
-        const JsonValue* list = entries ? entries->get("entries") : nullptr;
-        if (list != nullptr && list->is_array()) {
-          for (const JsonValue& entry : list->array) {
-            if (!entry.bool_or("dir", false)) continue;
-            const std::string candidate =
-                nebula::path_join(nebula::path_join(nebula::path_join(target, entry.string_or(
-                                                                               "name")),
-                                                    "bin"),
-                                  "java.exe");
-            uint64_t candidate_bytes = 0;
-            bool candidate_dir = false;
-            if (!stat_file(candidate, candidate_bytes, candidate_dir) || candidate_dir) continue;
-            home = nebula::path_join(target, entry.string_or("name"));
-            break;
-          }
-        }
-      }
-    }
-    if (home.empty()) {
-      error = "the Java 8 archive holds no java.exe";
-      return NEBULA_E_INTEGRITY;
-    }
+    // The ZIP layout varies between Adoptium builds. Ask java.find to
+    // discover java.exe recursively under the extraction root and execute it;
+    // a fixed one-directory assumption caused valid downloads to be rejected.
     JsonValue find_args;
     find_args.kind = JsonValue::Kind::Object;
-    find_args.object.emplace_back("path", string_value(home));
+    find_args.object.emplace_back("path", string_value(target));
     std::string found;
     if (int32_t status = java_find(find_args, found, error); status != NEBULA_OK) {
       error = "the downloaded Java 8 runtime cannot be used: " + error;
@@ -1976,7 +1948,7 @@ class Minecraft final : public nebula::Module {
   // another Minecraft version is not.
   int32_t optifine_install(const JsonValue& args, std::string& out, std::string& error) const {
     const std::string game_dir = nebula::trim(args.string_or("gameDir"));
-    const std::string source = nebula::trim(args.string_or("source"));
+    std::string source = nebula::trim(args.string_or("source"));
     if (game_dir.empty()) {
       error = "optifine.install needs the game folder";
       return NEBULA_E_ARGUMENT;
@@ -1993,9 +1965,50 @@ class Minecraft final : public nebula::Module {
       return NEBULA_OK;
     }
     if (source.empty()) {
-      error = "the OptiFine file has to be chosen from the official page first (" +
-              std::string(kOptiFineFile) + ")";
-      return NEBULA_E_ARGUMENT;
+      // Fetch the official OptiFine download page and follow its own generated
+      // downloadx link. The token on that link changes, so hard-coding a stale
+      // URL would make automatic installation randomly stop working.
+      const std::string page_url =
+          "https://optifine.net/adloadx?f=" + std::string(kOptiFineFile);
+      std::string page;
+      if (http_text(page_url, kMaxMetadataBytes, page, error) != NEBULA_OK) {
+        error = "the official OptiFine download page could not be read: " + error;
+        return NEBULA_E_NETWORK;
+      }
+      const size_t link_at = page.find("downloadx?f=");
+      if (link_at == std::string::npos) {
+        error = "the official OptiFine page did not provide its download link";
+        return NEBULA_E_STATE;
+      }
+      size_t link_end = page.find_first_of("\\\"'<>", link_at);
+      if (link_end == std::string::npos) link_end = page.size();
+      std::string download_url = page.substr(link_at, link_end - link_at);
+      size_t escaped = 0;
+      while ((escaped = download_url.find("&amp;", escaped)) != std::string::npos) {
+        download_url.replace(escaped, 5, "&");
+        ++escaped;
+      }
+      if (nebula::starts_with(download_url, "//")) {
+        download_url = "https:" + download_url;
+      } else if (nebula::starts_with(download_url, "/")) {
+        download_url = "https://optifine.net" + download_url;
+      } else if (!nebula::starts_with(download_url, "https://")) {
+        download_url = "https://optifine.net/" + download_url;
+      }
+      const std::string cache = host().path("cache");
+      if (cache.empty() || make_dir(cache, error) != NEBULA_OK) {
+        if (error.empty()) error = "the launcher's cache folder is not known";
+        return NEBULA_E_IO;
+      }
+      source = nebula::path_join(cache, kOptiFineFile);
+      std::string download_answer;
+      if (bridge("Nebula.Network", "download",
+                 "{\"url\":" + nebula::json_quote(download_url) +
+                     ",\"dest\":" + nebula::json_quote(source) + "}",
+                 download_answer, error) != NEBULA_OK) {
+        error = "the official OptiFine file could not be downloaded: " + error;
+        return NEBULA_E_NETWORK;
+      }
     }
     std::error_code filesystem_error;
     if (!std::filesystem::is_regular_file(nebula::fs_path(source), filesystem_error)) {
