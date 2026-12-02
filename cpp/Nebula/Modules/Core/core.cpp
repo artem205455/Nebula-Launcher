@@ -707,7 +707,11 @@ class Core final : public nebula::Module {
     set_field(view, "name", text_value(signed_in ? account_.string_or("name") : ""));
     set_field(view, "uuid", text_value(signed_in ? uuid : ""));
     set_field(view, "skin", text_value(signed_in ? account_.string_or("skin") : ""));
-    const bool entitled = signed_in && account_.bool_or("entitled", false);
+    // A Nebula Account plays Minecraft's offline mode: it owns the game it
+    // starts, so no Microsoft entitlement stands between it and the button.
+    const bool offline = nebula::equal_fold(
+        nebula::lower(nebula::trim(account_.string_or("accountType"))), "nebula");
+    const bool entitled = signed_in && (offline || account_.bool_or("entitled", false));
     set_field(view, "entitled", bool_value(entitled));
     set_field(view, "tokenExpires", text_value(signed_in ? account_.string_or("expiresAt") : ""));
     std::string status = "signed-out";
@@ -1419,6 +1423,14 @@ class Core final : public nebula::Module {
     }
     if (nebula::trim(session.string_or("uuid")).empty()) {
       error = "no account is signed in";
+      return NEBULA_E_STATE;
+    }
+    // A Nebula Account's token is the Skins service's, and the Microsoft
+    // chain knows nothing of it: the window renews it by connecting again, and
+    // this command says so instead of asking Auth for a token it never issued.
+    if (nebula::equal_fold(nebula::lower(nebula::trim(session.string_or("accountType"))),
+                           "nebula")) {
+      error = "a Nebula Account's session is renewed by Nebula Skins";
       return NEBULA_E_STATE;
     }
     void* task = host().post("core:refresh", &Core::refresh_task, this);
