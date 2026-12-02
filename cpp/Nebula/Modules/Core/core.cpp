@@ -3274,8 +3274,10 @@ class Core final : public nebula::Module {
     }
     {
       std::lock_guard<std::mutex> lock(run_mutex_);
-      // A run that started the game leaves it running: the launcher no longer
-      // owns that process, and the run slot is free again.
+      // A run that started the game keeps the slot until the game exits: the
+      // launcher is not busy with a step any more, but it is still the
+      // launcher of a running game, and one game at a time is what a player
+      // expects from the button. run_watch clears it when the process ends.
       running_ = ok && game_started_;
       failed_ = !ok;
       if (!ok) {
