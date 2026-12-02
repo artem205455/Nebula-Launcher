@@ -2003,8 +2003,8 @@ class Minecraft final : public nebula::Module {
       source = nebula::path_join(cache, kOptiFineFile);
       std::string download_answer;
       if (bridge("Nebula.Network", "download",
-                 "{\\"url\\":" + nebula::json_quote(download_url) +
-                     ",\\"dest\\":" + nebula::json_quote(source) + "}",
+                 "{\"url\":" + nebula::json_quote(download_url) +
+                     ",\"dest\":" + nebula::json_quote(source) + "}",
                  download_answer, error) != NEBULA_OK) {
         error = "the official OptiFine file could not be downloaded: " + error;
         return NEBULA_E_NETWORK;
