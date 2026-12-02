@@ -238,9 +238,6 @@ class Core final : public nebula::Module {
     if (command == "account.signout") return account_signout(out, error);
     if (command == "account.refresh") return account_refresh(out, error);
     if (command == "account.switch") return account_switch(*document, out, error);
-    if (command == "licence.refresh") return licence_refresh(out, error);
-    if (command == "licence.activate") return licence_activate(out, error);
-    if (command == "licence.revoke") return licence_revoke(out, error);
     if (command == "skins.connect") return skins_connect(out, error);
     if (command == "skins.cancel") return skins_cancel(out, error);
     if (command == "skins.disconnect") return skins_disconnect(out, error);
@@ -767,7 +764,6 @@ class Core final : public nebula::Module {
     set_field(document, "accounts", accounts_);
     set_field(document, "signIn", sign_in_document_locked());
     set_field(document, "skins", skins_view_);
-    set_field(document, "licence", licence_view_locked());
     JsonValue nebula_account = object_value();
     set_field(nebula_account, "configured", bool_value(false));
     set_field(nebula_account, "status", text_value("not_configured"));
@@ -1251,12 +1247,6 @@ class Core final : public nebula::Module {
     }
     if (!uuid.empty()) {
       vault_remove("account-" + uuid);
-      // A sign-out ends the licence of the account that is leaving and nothing
-      // else: licence_forget() drops that state and removes the game's
-      // licence.json, so the next launch cannot read a ticket of an account
-      // that is no longer signed in. It is called only here, after the
-      // account's own vault entry is gone, and never for another account.
-      licence_forget();
       JsonValue patch = object_value();
       set_field(patch, "accountUUID", text_value(""));
       std::string settings_error;
@@ -1296,10 +1286,6 @@ class Core final : public nebula::Module {
       error = "that account is not stored on this machine";
       return NEBULA_E_NOT_FOUND;
     }
-    // A switch that succeeded is what ends the previous account's licence: a
-    // switch that failed above leaves the signed-in account exactly as it was,
-    // and its ticket with it.
-    licence_forget();
     JsonValue patch = object_value();
     set_field(patch, "accountUUID", text_value(uuid));
     std::string settings_error;
@@ -3235,10 +3221,9 @@ class Core final : public nebula::Module {
   int32_t run_start(const JsonValue& args, std::string& out, std::string& error) {
     if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
     if (needs_renewal()) run_refresh();
-    // The licence is asked first, before the run slot is taken and before a
-    // single step installs anything: a launch is one path, and every caller of
-    // it — the button, a shortcut or a second command — meets this door.
-    if (int32_t status = licence_gate(error); status != NEBULA_OK) return status;
+    // A launch asks nothing of the licence service any more: the product is
+    // free, a Nebula Account and a Microsoft account both start here, and no
+    // ticket stands between the button and the game.
     // The arguments are built before the slot is taken: the account and the
     // settings are read under their own lock, and the run slot is a short one.
     const JsonValue launch = launch_arguments(args);
