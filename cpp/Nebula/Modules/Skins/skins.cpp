@@ -307,8 +307,8 @@ bool check_base(std::string_view base, std::string& error) {
 }
 
 // ---------------------------------------------------------------------------
-// One call to the service. A status that is not 2xx carries the service's own
-// body, which is the sentence the player needs.
+// One call to the service. A status that is not 2xx is the service refusing,
+// and the answer's own `error` field is the sentence the caller reads.
 // ---------------------------------------------------------------------------
 class Skins final : public nebula::Module {
  public:
@@ -365,8 +365,25 @@ class Skins final : public nebula::Module {
   }
 
  private:
+  // The service's own sentence for a refusal: the error code it sends
+  // (`licence_revoked`, `seat_limit`, `invalid_request`), or the human message
+  // beside it. The code is what the licence's states are read from, so it is
+  // kept instead of being replaced by a sentence about the network.
+  static std::string refusal_reason(const std::string& body, int64_t status) {
+    const auto document = nebula::parse_json(body, nullptr);
+    if (document && document->is_object()) {
+      const std::string code = nebula::trim(document->string_or("error"));
+      if (!code.empty()) return code;
+      const std::string message = nebula::trim(document->string_or("message"));
+      if (!message.empty()) return message;
+    }
+    return "the Skins service answered " + std::to_string(status);
+  }
+
   // One request through Nebula.Network. `body` is sent as it is (a PNG is not
-  // text), and every header the service needs is set here.
+  // text), and every header the service needs is set here. A completed
+  // exchange is an answer whatever its status: a 4xx is the service refusing,
+  // and its own sentence is the one the caller shows.
   int32_t request(const std::string& method, const std::string& url, const std::string& bearer,
                   const std::string& body, const std::string& content_type, std::string& answer,
                   std::string& error) const {
@@ -390,8 +407,8 @@ class Skins final : public nebula::Module {
     std::string raw;
     const int32_t status = host().call("Nebula.Network", "http.request", arguments, raw);
     if (status != NEBULA_OK) {
-      // The service's own sentence, not a number: the network module already
-      // put the body of a refusal into its answer.
+      // A transport failure: DNS, TLS, a timeout, an answer too large. The
+      // service answered nothing, and the sentence is the module's own.
       error = raw;
       const auto refusal = nebula::parse_json(raw, nullptr);
       if (refusal && refusal->is_object() && !refusal->string_or("error").empty()) {
@@ -405,6 +422,11 @@ class Skins final : public nebula::Module {
       return NEBULA_E_STATE;
     }
     answer = document->string_or("body");
+    const int64_t code = document->integer_or("status", 0);
+    if (code < 200 || code >= 300) {
+      error = refusal_reason(answer, code);
+      return NEBULA_E_NETWORK;
+    }
     return NEBULA_OK;
   }
 
@@ -1214,6 +1236,12 @@ int32_t Skins::selftest(std::string& out, std::string& error) {
        "refusal");
   note(parse_answer("{\"status\":\"pending\"}", document, parse_error) && document.is_object(),
        "answer");
+  // A refusal's code is what the licence's states are read from, so it survives
+  // the answer: a 403 of `licence_revoked` is that code, not a network error.
+  note(refusal_reason("{\"error\":\"licence_revoked\",\"message\":\"x\"}", 403) ==
+               "licence_revoked" &&
+           refusal_reason("", 500) == "the Skins service answered 500",
+       "refusal-code");
 
   if (!failed.empty()) {
     error = "failed: " + failed;

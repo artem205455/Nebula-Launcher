@@ -440,8 +440,23 @@ class Auth final : public nebula::Module {
       error = "Nebula.Network answered without a body";
       return NEBULA_E_STATE;
     }
+    // The body is kept whatever the status: an OAuth refusal is a document with
+    // `error` in it, and the caller reads that document rather than a number.
     answer = document->string_or("body");
+    const int64_t code = document->integer_or("status", 0);
+    if (code < 200 || code >= 300) {
+      error = "the service answered " + std::to_string(code) + ": " + answer;
+      return NEBULA_E_NETWORK;
+    }
     return NEBULA_OK;
+  }
+
+  // The token endpoint's refusal: `invalid_grant` is "sign in again" and
+  // anything else is a failure to retry. Reading the endpoint's own document is
+  // what makes an expired session and a broken network two different answers.
+  static int32_t token_refusal(const std::string& body) {
+    return body.find("invalid_grant") != std::string::npos ? NEBULA_E_NOT_FOUND
+                                                          : NEBULA_E_NETWORK;
   }
 
   // The token endpoint: a form POST, and the only place a code or a refresh
@@ -452,14 +467,12 @@ class Auth final : public nebula::Module {
                                 "\"Accept\":\"application/json\"}";
     std::string answer;
     const int32_t status = call_network("POST", kTokenURL, headers, form, answer, error);
-    if (status != NEBULA_OK) return status;
+    if (status != NEBULA_OK) return token_refusal(answer);
     std::string access_token;
     std::string refresh_token;
     int64_t expires_in = 0;
     if (!parse_token_answer(answer, access_token, refresh_token, expires_in, error)) {
-      // `invalid_grant` is "sign in again", not "retry": the sentence says so.
-      return answer.find("invalid_grant") != std::string::npos ? NEBULA_E_NOT_FOUND
-                                                              : NEBULA_E_NETWORK;
+      return NEBULA_E_NETWORK;
     }
     out = "{\"accessToken\":" + nebula::json_quote(access_token) +
           ",\"refreshToken\":" + nebula::json_quote(refresh_token) +
@@ -879,6 +892,11 @@ class Auth final : public nebula::Module {
          "token");
     note(!parse_token_answer("{\"error\":\"invalid_grant\"}", token, refresh, expires, error),
          "token-error");
+    // An expired session and a broken network are two answers: the endpoint's
+    // own `invalid_grant` says "sign in again", and anything else is retried.
+    note(token_refusal("{\"error\":\"invalid_grant\"}") == NEBULA_E_NOT_FOUND &&
+             token_refusal("") == NEBULA_E_NETWORK,
+         "token-refusal");
     std::string user_hash;
     note(parse_xbl("{\"Token\":\"x\",\"DisplayClaims\":{\"xui\":[{\"uhs\":\"u\"}]}}", token,
                    user_hash, error) &&

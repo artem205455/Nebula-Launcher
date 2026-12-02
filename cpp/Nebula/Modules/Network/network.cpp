@@ -17,7 +17,8 @@
 //                                checked before anything is written
 //   http.fetch  {url,maxBytes}    a small document (a manifest, an API answer)
 //   http.request{method,url,headers,body,maxBytes}  one request with a body,
-//                                 which is what an OAuth token endpoint needs
+//                                 which is what an OAuth token endpoint needs;
+//                                 the answer's status is the caller's to read
 //   download    {url,dest,sha256,size,resume}  resumed, digest-checked
 //   ping        {address,timeoutMs}            Minecraft Server List Ping
 #include "abi.hpp"
@@ -947,8 +948,9 @@ class Network final : public nebula::Module {
 
   // One request with a method, headers and a body: the Microsoft token
   // endpoints take a form body and answer JSON, and a GET cannot carry either.
-  // The same limits apply as for every other answer, and a non-2xx status is a
-  // refusal with the host's own body in it, which is what an OAuth error is.
+  // The same limits apply as for every other answer. A status the host answered
+  // is an answer, a 4xx included: its body carries the service's own sentence,
+  // and only a transport failure is a refusal here.
   static int32_t http_request_command(const JsonValue& args, std::string& out,
                                       std::string& error) {
     constexpr size_t kMaxBodyBytes = 1u << 20;
@@ -988,10 +990,6 @@ class Network final : public nebula::Module {
     HttpResult result;
     if (!http_request(method, url, headers, body, static_cast<uint64_t>(max_bytes), 0, nullptr,
                       result, error)) {
-      return NEBULA_E_NETWORK;
-    }
-    if (result.status < 200 || result.status >= 300) {
-      error = "the host answered " + std::to_string(result.status) + ": " + result.body;
       return NEBULA_E_NETWORK;
     }
     out = "{\"status\":" + std::to_string(result.status) +
