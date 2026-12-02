@@ -726,7 +726,6 @@ class LauncherWindow final : public QMainWindow {
       banner_title_->setText("The run stopped");
       banner_text_->setText(field(run, "detail"));
     }
-    skip_integrity_->setChecked(flag(state_, "skipIntegrity", false));
 
     // --- the four tiles ---------------------------------------------------
     set_pill(client_state_,
@@ -2312,12 +2311,6 @@ class LauncherWindow final : public QMainWindow {
     install_control_layout->addWidget(open_install, 0, Qt::AlignLeft);
     advanced_layout->addWidget(
         card_row("This installation", "For a problem report", install_control));
-    skip_integrity_ = new QCheckBox("Start even when a file does not match");
-    QObject::connect(skip_integrity_, &QCheckBox::toggled, this, [this](bool on) {
-      act("settings.set", std::string("{\"skipIntegrity\":") + (on ? "true" : "false") + "}");
-    });
-    advanced_layout->addWidget(
-        card_row("Start anyway", "Skips the integrity pass for the next launch", skip_integrity_));
     layout->addWidget(advanced);
 
     // --- about ------------------------------------------------------------
@@ -2471,7 +2464,6 @@ class LauncherWindow final : public QMainWindow {
   QLineEdit* jvm_args_ = nullptr;
   QComboBox* language_combo_ = nullptr;
   QCheckBox* animations_ = nullptr;
-  QCheckBox* skip_integrity_ = nullptr;
   QLabel* launcher_version_ = nullptr;
   QLabel* launcher_latest_ = nullptr;
   QLabel* launcher_hint_ = nullptr;
