@@ -172,7 +172,7 @@ void test_licence() {
   // The test key: this repository's own, named for what it is, pinned by no
   // build and used to sign these tickets and nothing else. The production key
   // never signs anything here.
-  const std::string seed_text = "nebula licence test seed 000001";
+  const std::string seed_text = "nebula licence test key 00000001";
   check(seed_text.size() == 32, "the test seed is 32 bytes");
   const std::string seed = hex_encode(seed_text);
   const std::string key = ed25519_public_key_hex(seed);
@@ -248,7 +248,7 @@ void test_licence() {
   // A ticket signed by another key: a test key the launcher does not pin, and
   // a signature that is well formed but wrong.
   {
-    const std::string other_seed_text = "nebula licence test seed 000002";
+    const std::string other_seed_text = "nebula licence test key 00000002";
     const std::string other_seed = hex_encode(other_seed_text);
     const std::string other_ticket = ticket_for(other_seed, document(account, device_hex, now + 300));
     check(!licence_ticket_verify(other_ticket, key, account, device, seen, why),
