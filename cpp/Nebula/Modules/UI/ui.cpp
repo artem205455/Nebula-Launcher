@@ -39,10 +39,13 @@
 #  include <windows.h>
 #endif
 
+#include <QtCore/QAbstractAnimation>
+#include <QtCore/QEasingCurve>
 #include <QtCore/QEvent>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QPointF>
+#include <QtCore/QPropertyAnimation>
 #include <QtCore/QRect>
 #include <QtCore/QSignalBlocker>
 #include <QtCore/QString>
@@ -63,9 +66,11 @@
 #include <QtNetwork/QNetworkReply>
 #include <QtNetwork/QNetworkRequest>
 #include <QtWidgets/QApplication>
+#include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
 #include <QtWidgets/QFileDialog>
 #include <QtWidgets/QFrame>
+#include <QtWidgets/QGraphicsOpacityEffect>
 #include <QtWidgets/QGridLayout>
 #include <QtWidgets/QHBoxLayout>
 #include <QtWidgets/QLabel>
@@ -107,36 +112,36 @@ using nebula::JsonValue;
 const char kStyle[] = R"QSS(
 * { outline: none; }
 QWidget {
-  background: #0a0e16; color: #edf2f8; font-size: 13px;
+  background: #0a0e15; color: #e8eef7; font-size: 13px;
   font-family: "Segoe UI", "Inter", sans-serif;
   selection-background-color: #1d4ed8; selection-color: #ffffff;
 }
-QWidget#sidebar { background: #0a0e16; border-right: 1px solid rgba(173,198,228,30); }
+QWidget#sidebar { background: #0b1017; border-right: 1px solid rgba(140,168,205,26); }
 QWidget#card, QWidget#tile, QWidget#hero, QWidget#account {
-  border: 1px solid rgba(173,198,228,36); border-radius: 12px; background: #101722;
+  border: 1px solid rgba(140,168,205,30); border-radius: 12px; background: #0f1620;
 }
-QWidget#tile { background: #101722; }
-QWidget#hero { border-radius: 16px; background: #101722; }
+QWidget#tile { background: #101822; }
+QWidget#hero { border-radius: 16px; background: #0f1620; }
 QWidget#account { border-radius: 10px; background: #0d141d; }
-QWidget#banner { background: #171b23; border: 1px solid #67502c; border-radius: 12px; }
-QWidget#hairline { background: rgba(173,198,228,30); }
+QWidget#banner { background: #1a1420; border: 1px solid #4a2b45; border-radius: 12px; }
+QWidget#hairline { background: rgba(140,168,205,26); }
 QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; border: none; }
 QLabel { background: transparent; }
-QLabel[role="eyebrow"] { color: #8292a6; font-size: 11px; font-weight: 700; }
+QLabel[role="eyebrow"] { color: #6f7f96; font-size: 11px; font-weight: 700; }
 QLabel[role="title"] { color: #f3f7ff; font-size: 24px; font-weight: 700; }
-QLabel[role="sub"] { color: #9aa7b8; font-size: 13px; }
+QLabel[role="sub"] { color: #93a1b4; font-size: 13px; }
 QLabel[role="label"] { color: #e8eef7; font-weight: 600; }
-QLabel[role="hint"] { color: #9aa7b8; font-size: 12px; }
+QLabel[role="hint"] { color: #8b99ac; font-size: 12px; }
 QLabel[role="value"] { color: #e8eef7; font-size: 14px; font-weight: 600; }
 QLabel[role="big"] { color: #f3f7ff; font-size: 17px; font-weight: 700; }
-QLabel[role="path"] { color: #9aa7b8; font-size: 11px; font-family: "Cascadia Mono", "Consolas", monospace; }
+QLabel[role="path"] { color: #8b99ac; font-size: 11px; font-family: "Cascadia Mono", "Consolas", monospace; }
 QLabel[role="warn"] { color: #ffc46b; font-size: 12px; }
 QLabel[role="error"] { color: #ff8a8a; font-size: 12px; }
 QLabel[role="accent"] { color: #35b8ff; font-weight: 700; }
 QLabel#brand { color: #f3f7ff; font-size: 16px; font-weight: 800; }
-QLabel#brandSub { color: #8292a6; font-size: 10px; font-weight: 700; }
+QLabel#brandSub { color: #6f7f96; font-size: 10px; font-weight: 700; }
 QLabel#heroName { color: #f3f7ff; font-size: 19px; font-weight: 700; }
-QLabel#heroHint { color: #9aa7b8; font-size: 12px; }
+QLabel#heroHint { color: #93a1b4; font-size: 12px; }
 QLabel#sideName { color: #dfe8f4; font-size: 12px; font-weight: 600; }
 QLabel#sideHint { color: #7f8ea3; font-size: 11px; }
 QLabel#mark {
@@ -147,37 +152,37 @@ QLabel#markImage { background: transparent; border: none; }
 QLabel#pill, QLabel#pillOff, QLabel#pillMuted {
   border-radius: 8px; padding: 2px 8px; font-size: 11px; font-weight: 700;
 }
-QLabel#pill { background: rgba(22,140,255,28); border: 1px solid rgba(53,184,255,64); color: #8fd8ff; }
+QLabel#pill { background: rgba(47,124,246,26); border: 1px solid rgba(53,184,255,64); color: #8fd8ff; }
 QLabel#pillOff { background: rgba(255,196,107,20); border: 1px solid rgba(255,196,107,58); color: #ffc46b; }
-QLabel#pillMuted { background: rgba(173,198,228,16); border: 1px solid rgba(173,198,228,36); color: #9aa7b8; }
+QLabel#pillMuted { background: rgba(140,168,205,16); border: 1px solid rgba(140,168,205,44); color: #9aa7b8; }
 QLabel#dotOk { background: #58d19a; border-radius: 4px; }
 QLabel#dotWarn { background: #ffc46b; border-radius: 4px; }
 QPushButton {
-  background: #131c29; border: 1px solid rgba(173,198,228,36); border-radius: 9px;
+  background: #131c29; border: 1px solid rgba(140,168,205,40); border-radius: 9px;
   padding: 7px 14px; color: #d5e0ee; font-weight: 600;
 }
 QPushButton:hover { background: #1a2637; border-color: rgba(53,184,255,90); color: #f3f7ff; }
-QPushButton:pressed { background: #0e1723; border-color: rgba(22,140,255,130); }
-QPushButton:disabled { color: #5a6879; background: #0d141d; border-color: rgba(173,198,228,16); }
+QPushButton:pressed { background: #0e1723; border-color: rgba(47,124,246,130); }
+QPushButton:disabled { color: #5a6879; background: #0d141d; border-color: rgba(140,168,205,16); }
 QPushButton:focus { border-color: #35b8ff; }
 QPushButton[primary="true"] {
-  background: #168cff; border: 1px solid #2f7cf6; color: #ffffff; font-weight: 700;
+  background: #1d54c9; border: 1px solid #2f7cf6; color: #ffffff; font-weight: 700;
 }
-QPushButton[primary="true"]:hover { background: #1264ce; border-color: #35b8ff; }
-QPushButton[primary="true"]:pressed { background: #0b4e9b; }
+QPushButton[primary="true"]:hover { background: #2464e0; border-color: #35b8ff; }
+QPushButton[primary="true"]:pressed { background: #16409a; }
 QPushButton[primary="true"]:disabled { background: #16233a; border-color: #1e2f49; color: #56688a; }
 QPushButton[danger="true"] { background: #241722; border-color: #5c3a4c; color: #ffb4c8; }
 QPushButton[danger="true"]:hover { background: #33202e; border-color: #8f5570; }
 QPushButton#nav { background: transparent; border: none; padding: 0; }
 QPushButton#play {
-  background: #168cff; border: 1px solid #35b8ff; border-radius: 14px; color: #ffffff;
+  background: #1d54c9; border: 1px solid #35b8ff; border-radius: 14px; color: #ffffff;
   font-size: 19px; font-weight: 800;
 }
-QPushButton#play:hover { background: #1264ce; }
-QPushButton#play:pressed { background: #0b4e9b; }
+QPushButton#play:hover { background: #2464e0; }
+QPushButton#play:pressed { background: #16409a; }
 QPushButton#play:disabled { background: #16233a; border-color: #1e2f49; color: #56688a; }
 QLineEdit, QComboBox, QSpinBox {
-  background: #0c131c; border: 1px solid rgba(173,198,228,36); border-radius: 9px;
+  background: #0c131c; border: 1px solid rgba(140,168,205,44); border-radius: 9px;
   padding: 7px 10px; color: #e8eef7;
 }
 QLineEdit:hover, QComboBox:hover, QSpinBox:hover { border-color: rgba(140,168,205,80); }
@@ -187,23 +192,23 @@ QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {
 }
 QLineEdit::placeholder { color: #63728a; }
 QComboBox QAbstractItemView {
-  background: #101722; border: 1px solid rgba(173,198,228,36);
+  background: #0f1620; border: 1px solid rgba(140,168,205,44);
   selection-background-color: #1d4ed8; selection-color: #ffffff;
   border-radius: 9px; padding: 4px;
 }
 QSpinBox::up-button, QSpinBox::down-button { width: 16px; border: none; background: transparent; }
 QSpinBox::up-arrow, QSpinBox::down-arrow { image: none; border: none; width: 0; height: 0; }
 QProgressBar {
-  background: #0c131c; border: 1px solid rgba(173,198,228,36); border-radius: 5px;
+  background: #0c131c; border: 1px solid rgba(140,168,205,30); border-radius: 5px;
   height: 8px; text-align: center; color: transparent;
 }
 QProgressBar::chunk { background: #35b8ff; border-radius: 4px; }
 QListWidget {
-  background: #0c131c; border: 1px solid rgba(173,198,228,36); border-radius: 10px; padding: 4px;
+  background: #0c131c; border: 1px solid rgba(140,168,205,30); border-radius: 10px; padding: 4px;
 }
 QListWidget::item { padding: 8px 10px; border-radius: 8px; }
 QListWidget::item:hover { background: #16202e; }
-QListWidget::item:selected { background: rgba(22,140,255,52); color: #ffffff; }
+QListWidget::item:selected { background: rgba(47,124,246,54); color: #ffffff; }
 QCheckBox { color: #d5e0ee; spacing: 8px; }
 QCheckBox::indicator {
   width: 16px; height: 16px; border-radius: 5px;
@@ -211,15 +216,15 @@ QCheckBox::indicator {
 }
 QCheckBox::indicator:hover { border-color: #35b8ff; }
 QCheckBox::indicator:checked { background: #2f7cf6; border-color: #35b8ff; }
-QCheckBox::indicator:disabled { background: #0d141d; border-color: rgba(173,198,228,16); }
-QStatusBar { background: #0b1017; color: #9aa7b8; border-top: 1px solid rgba(173,198,228,30); }
+QCheckBox::indicator:disabled { background: #0d141d; border-color: rgba(140,168,205,16); }
+QStatusBar { background: #0b1017; color: #8b99ac; border-top: 1px solid rgba(140,168,205,26); }
 QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
 QScrollBar::handle:vertical { background: #22314a; border-radius: 5px; min-height: 32px; }
 QScrollBar::handle:vertical:hover { background: #2f4368; }
 QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 QToolTip {
-  background: #101722; color: #e8eef7; border: 1px solid rgba(173,198,228,36); padding: 4px;
+  background: #0f1620; color: #e8eef7; border: 1px solid rgba(140,168,205,44); padding: 4px;
 }
 )QSS";
 
@@ -326,6 +331,24 @@ void set_dot(QLabel* label, bool good) {
     label->style()->unpolish(label);
     label->style()->polish(label);
   }
+}
+
+// A page change fades its new content in. Disabled by the saved setting, and
+// the whole effect is one short opacity animation rather than a slide, because a
+// slide across a stacked widget drags the page it replaces with it.
+void fade_in(QWidget* widget, bool animations) {
+  if (!animations || widget == nullptr) return;
+  auto* effect = new QGraphicsOpacityEffect(widget);
+  widget->setGraphicsEffect(effect);
+  auto* animation = new QPropertyAnimation(effect, "opacity", widget);
+  animation->setDuration(150);
+  animation->setStartValue(0.0);
+  animation->setEndValue(1.0);
+  animation->setEasingCurve(QEasingCurve::InOutQuad);
+  QObject::connect(animation, &QPropertyAnimation::finished, widget, [widget] {
+    widget->setGraphicsEffect(nullptr);
+  });
+  animation->start(QAbstractAnimation::DeleteWhenStopped);
 }
 
 // A grid that reflows: four columns on a wide window, two in the middle and one
@@ -589,6 +612,7 @@ class LauncherWindow final : public QMainWindow {
     const JsonValue& run = node("run");
     const JsonValue& skins = node("skins");
     const JsonValue& servers = node("servers");
+    const JsonValue& last = node("lastLaunch");
     const JsonValue& sign_in = node("signIn");
 
     const bool signed_in = flag(account, "signedIn", false);
@@ -660,6 +684,21 @@ class LauncherWindow final : public QMainWindow {
                                                        : QStringLiteral("The profile is not prepared")));
     set_dot(hero_dot_, prepared && client_healthy && java_found);
 
+    // --- the launch bar ---------------------------------------------------
+    if (home_mode_label_ != nullptr) {
+      home_mode_label_->setText(optifine_wanted ? QStringLiteral("Forge 11.15.1.2318 · OptiFine")
+                                                : QStringLiteral("Forge 11.15.1.2318"));
+    }
+    for (QPushButton* segment : {mode_forge_, mode_optifine_, profile_forge_, profile_optifine_}) {
+      if (segment == nullptr) continue;
+      const bool active = segment->property("modeValue").toString() == mode;
+      if (segment->property("primary").toBool() != active) {
+        segment->setProperty("primary", active);
+        segment->style()->unpolish(segment);
+        segment->style()->polish(segment);
+      }
+    }
+
     // --- the run bar ------------------------------------------------------
     stage_->setText(stage.isEmpty() ? QStringLiteral("idle") : stage);
     percent_label_->setText(QString::number(percent) + "%");
@@ -687,6 +726,7 @@ class LauncherWindow final : public QMainWindow {
       banner_title_->setText("The run stopped");
       banner_text_->setText(field(run, "detail"));
     }
+    skip_integrity_->setChecked(flag(state_, "skipIntegrity", false));
 
     // --- the four tiles ---------------------------------------------------
     set_pill(client_state_,
@@ -769,6 +809,862 @@ class LauncherWindow final : public QMainWindow {
     menu_sign_in_->setText(waiting_sign_in ? QStringLiteral("Cancel sign-in")
                                           : QStringLiteral("Sign in with Microsoft"));
 
+    // --- the last launch --------------------------------------------------
+    if (flag(last, "present", false)) {
+      last_card_->setVisible(true);
+      last_at_->setText(field(last, "at"));
+      last_mode_->setText(field(last, "mode"));
+      last_client_->setText(field(last, "client"));
+      last_exit_->setText(flag(last, "exited", false)
+                              ? QString::number(number(last, "exitCode", 0))
+                              : QStringLiteral("still running"));
+      const long long uptime = last.integer_or("uptimeMs", 0);
+      last_uptime_->setText(flag(last, "exited", false)
+                                ? QString::number(uptime / 1000) + " s"
+                                : QStringLiteral("-"));
+    } else {
+      last_card_->setVisible(false);
+    }
+
+    // --- versions ---------------------------------------------------------
+    profile_name_->setText(field(profile, "name"));
+    profile_sub_->setText("Minecraft " + field(profile, "minecraft") + " · Forge " +
+                          field(profile, "forge"));
+    set_pill(profile_state_, prepared ? QStringLiteral("Prepared") : QStringLiteral("Not prepared"),
+             prepared ? "pill" : "pillMuted");
+    profile_dir_->setText(field(profile, "dir"));
+    set_pill(optifine_state_,
+             flag(optifine, "installed", false) ? "OptiFine " + field(optifine, "version")
+                                               : QStringLiteral("Not installed"),
+             flag(optifine, "installed", false) ? "pill" : "pillMuted");
+    optifine_detail_->setText(field(optifine, "detail"));
+    versions_list_->clear();
+    auto add_version = [this](const QString& name, const QString& note, bool installed) {
+      auto* item = new QListWidgetItem(name + "   ·   " + note);
+      item->setForeground(installed ? QColor(0xe8, 0xee, 0xf7) : QColor(0x8b, 0x99, 0xac));
+      versions_list_->addItem(item);
+    };
+    add_version("Minecraft 1.8.9", "the version this launcher prepares", true);
+    add_version("1.8.9-forge " + field(profile, "forge"),
+                prepared ? QStringLiteral("prepared on disk") : QStringLiteral("not prepared"),
+                prepared);
+
+    // --- servers ----------------------------------------------------------
+    servers_list_->clear();
+    const JsonValue* list = servers.get("list");
+    if (list != nullptr && list->is_array()) {
+      for (const JsonValue& entry : list->array) {
+        if (!entry.is_object()) continue;
+        const bool checked = flag(entry, "checked", false);
+        const bool online = flag(entry, "online", false);
+        QString line = field(entry, "name").isEmpty() ? field(entry, "address")
+                                                     : field(entry, "name");
+        line += "   ·   " + field(entry, "address");
+        if (!checked) {
+          line += "   ·   not checked";
+        } else if (online) {
+          line += "   ·   " + QString::number(number(entry, "players", 0)) + "/" +
+                  QString::number(number(entry, "max", 0)) + "   ·   " +
+                  field(entry, "version") + "   ·   " +
+                  QString::number(number(entry, "latencyMs", 0)) + " ms";
+        } else {
+          line += "   ·   " + field(entry, "error");
+        }
+        auto* item = new QListWidgetItem(line);
+        item->setData(Qt::UserRole, field(entry, "id"));
+        item->setForeground(checked && online ? QColor(0xe8, 0xee, 0xf7) : QColor(0x8b, 0x99, 0xac));
+        servers_list_->addItem(item);
+      }
+    }
+    servers_empty_->setVisible(servers_list_->count() == 0);
+
+    // --- skins ------------------------------------------------------------
+    const bool linked = flag(skins, "linked", false);
+    const QString skins_status = field(skins, "status");
+    set_pill(skins_state_, linked ? QStringLiteral("Connected") : QStringLiteral("Not connected"),
+             linked ? "pill" : "pillMuted");
+    skins_name_->setText(linked ? field(skins, "name") : QStringLiteral("Nebula Skins"));
+    skins_uuid_->setText(field(skins, "uuid"));
+    skins_uuid_->setVisible(!field(skins, "uuid").isEmpty());
+    skins_hint_->setText(field(skins, "detail"));
+    skins_connect_->setVisible(!linked && skins_status != "waiting");
+    skins_cancel_->setVisible(skins_status == "waiting");
+    skins_disconnect_->setVisible(linked);
+    skins_code_->setText(field(skins, "code"));
+    skins_code_row_->setVisible(!field(skins, "code").isEmpty());
+    skins_address_->setText(field(skins, "url"));
+    skins_address_->setVisible(!field(skins, "url").isEmpty());
+    skins_upload_->setEnabled(chosen_skin_ready_ && !chosen_skin_base64_.empty() && linked);
+    skins_delete_->setEnabled(linked);
+    skins_history_->clear();
+    const JsonValue* entries = skins.get("history");
+    if (entries != nullptr && entries->is_array()) {
+      for (const JsonValue& entry : entries->array) {
+        if (!entry.is_object()) continue;
+        const bool current = flag(entry, "current", false);
+        auto* item = new QListWidgetItem(
+            (current ? QStringLiteral("current   ·   ") : QString()) + field(entry, "model") +
+            "   ·   " +
+            (current ? QStringLiteral("in use") : field(entry, "updatedAt")));
+        item->setData(Qt::UserRole, field(entry, "url"));
+        skins_history_->addItem(item);
+      }
+    }
+    skins_history_empty_->setVisible(skins_history_->count() == 0);
+    const JsonValue* current_skin = skins.get("skin");
+    if (current_skin != nullptr && current_skin->is_object()) {
+      const QString url = field(*current_skin, "url");
+      if (url != current_skin_url_ && !url.isEmpty()) {
+        current_skin_url_ = url;
+        load_texture(url, [this](const QImage& texture) {
+          const QImage face = skin_face(texture);
+          if (!face.isNull()) {
+            skins_face_->setPixmap(QPixmap::fromImage(face).scaled(64, 64, Qt::KeepAspectRatio,
+                                                                   Qt::FastTransformation));
+          }
+          const QImage body = skin_body(texture, field(node("skins"), "model") == "slim");
+          if (!body.isNull()) {
+            skins_stage_->setPixmap(QPixmap::fromImage(body).scaled(200, 400, Qt::KeepAspectRatio,
+                                                                    Qt::FastTransformation));
+          }
+        });
+      }
+    } else {
+      skins_stage_->clear();
+    }
+    if (!field(account, "skin").isEmpty() && field(account, "skin") != account_skin_url_) {
+      account_skin_url_ = field(account, "skin");
+      load_texture(account_skin_url_, [this](const QImage& texture) {
+        const QImage face = skin_face(texture);
+        if (face.isNull()) return;
+        const QPixmap pixmap = QPixmap::fromImage(face).scaled(44, 44, Qt::KeepAspectRatio,
+                                                               Qt::FastTransformation);
+        hero_face_->setPixmap(pixmap);
+        hero_face_->setVisible(true);
+        top_face_->setPixmap(QPixmap::fromImage(face).scaled(30, 30, Qt::KeepAspectRatio,
+                                                             Qt::FastTransformation));
+        top_face_->setVisible(true);
+      });
+    }
+
+    // --- settings ---------------------------------------------------------
+    set_game_dir_->setText(game_dir);
+    const int memory = number(state_, "memoryMB", 2048);
+    const int memory_index = memory_combo_->findData(memory);
+    if (memory_index >= 0) {
+      QSignalBlocker blocker(memory_combo_);
+      memory_combo_->setCurrentIndex(memory_index);
+    }
+    window_width_->setValue(number(state_, "windowWidth", 854));
+    window_height_->setValue(number(state_, "windowHeight", 480));
+    if (!editing_jvm_) jvm_args_->setText(field(state_, "jvmArgs"));
+    {
+      QSignalBlocker blocker(animations_);
+      animations_->setChecked(flag(state_, "animations", true));
+    }
+    const int language_index = language_combo_->findData(field(state_, "language"));
+    if (language_index >= 0) {
+      QSignalBlocker blocker(language_combo_);
+      language_combo_->setCurrentIndex(language_index);
+    }
+    const JsonValue& launcher_info = node("update").get("launcher") != nullptr
+                                         ? *node("update").get("launcher")
+                                         : empty_object();
+    launcher_hint_->setText(field(launcher_info, "message"));
+    launcher_latest_->setText(field(launcher_info, "latest"));
+    update_launcher_->setVisible(flag(launcher_info, "available", false));
+
+    // The switcher lists every account remembered in launcher.json. Rebuilding
+    // it only when the list changed keeps an open drop-down from closing under
+    // the player's cursor on every poll.
+    const JsonValue* accounts = state_.get("accounts");
+    QStringList account_names;
+    if (accounts != nullptr && accounts->is_array()) {
+      for (const JsonValue& entry : accounts->array) {
+        if (!entry.is_object()) continue;
+        const QString uuid = field(entry, "uuid");
+        if (uuid.isEmpty()) continue;
+        account_names << uuid + "\n" + field(entry, "name");
+      }
+    }
+    if (account_names != account_signature_) {
+      account_signature_ = account_names;
+      QSignalBlocker blocker(account_switch_);
+      account_switch_->clear();
+      if (accounts != nullptr && accounts->is_array()) {
+        for (const JsonValue& entry : accounts->array) {
+          if (!entry.is_object()) continue;
+          const QString uuid = field(entry, "uuid");
+          if (uuid.isEmpty()) continue;
+          account_switch_->addItem(field(entry, "name"), uuid);
+          if (flag(entry, "active", false)) {
+            account_switch_->setCurrentIndex(account_switch_->count() - 1);
+          }
+        }
+      }
+      account_switch_->setVisible(account_switch_->count() > 1);
+    }
+
+    set_busy(busy);
+    setWindowTitle("Nebula · " + player);
+  }
+
+ protected:
+  void closeEvent(QCloseEvent* event) override {
+    if (on_quit_) on_quit_();
+    event->accept();
+  }
+
+  void resizeEvent(QResizeEvent* event) override {
+    QMainWindow::resizeEvent(event);
+    const int width = event->size().width();
+    const int columns = width >= 1340 ? 4 : (width >= 1050 ? 2 : 1);
+    if (tile_grid_ != nullptr) tile_grid_->reflow(columns);
+    const int pairs = width >= 1010 ? 2 : 1;
+    for (FlowGrid* grid : {version_grid_, servers_grid_, skins_grid_}) {
+      if (grid != nullptr) grid->reflow(pairs);
+    }
+    const bool rail = width < 1060;
+    if (rail != rail_) {
+      rail_ = rail;
+      apply_rail();
+    }
+  }
+
+ private:
+  const JsonValue& node(const char* key) {
+    const JsonValue* value = state_.get(key);
+    return value != nullptr && value->is_object() ? *value : empty_object();
+  }
+
+  // One command on Nebula.Core. The window never talks to a module directly:
+  // everything it asks for is the coordinator's own answer.
+  int32_t run(std::string_view command, const std::string& args, std::string& answer) {
+    if (!call_) return NEBULA_E_STATE;
+    return call_(command, args, answer);
+  }
+
+  // A command whose refusal is shown on the page and in the status bar. Core
+  // answers most actions with the whole state, but run.start and run.cancel
+  // answer with their own document; applying those as state used to wipe the
+  // account, the pages and the progress out of the window. The authoritative
+  // state always comes from `state`.
+  // A Nebula Account signs in with its nickname and its password. The command
+  // is Core's, and its refusal is shown under the form: a wrong password is
+  // answered by the service there, and the status bar alone hides it.
+  void sign_in_named() {
+    if (named_button_ == nullptr || named_nick_ == nullptr || named_password_ == nullptr) {
+      return;
+    }
+    const std::string nick = named_nick_->text().trimmed().toStdString();
+    const std::string password = named_password_->text().toStdString();
+    if (nick.empty() || password.empty()) {
+      named_error_->setText(QStringLiteral("The nickname and the password are needed"));
+      return;
+    }
+    named_error_->setText(QString());
+    named_button_->setText(QStringLiteral("Signing in…"));
+    named_button_->setEnabled(false);
+    named_nick_->setEnabled(false);
+    named_password_->setEnabled(false);
+    // The command starts the request on Core's worker and answers at once, so
+    // the window keeps drawing while the service answers: the state Core
+    // publishes says when the attempt ended and what it refused.
+    act("account.login", "{\"nick\":" + nebula::json_quote(nick) +
+                             ",\"password\":" + nebula::json_quote(password) + "}");
+    named_password_->clear();
+  }
+
+  bool act(std::string_view command, const std::string& args) {
+    std::string answer;
+    const int32_t status = run(command, args, answer);
+    if (status != NEBULA_OK) {
+      std::string message = answer;
+      const auto document = nebula::parse_json(answer, nullptr);
+      if (document && document->is_object()) message = document->string_or("error", answer);
+      if (message.empty()) message = "the launcher refused the command";
+      if (command == "account.login" && named_error_ != nullptr) {
+        named_error_->setText(qt(message));
+        named_button_->setEnabled(true);
+        named_button_->setText(QStringLiteral("Sign in with a Nebula Account"));
+      }
+      statusBar()->showMessage(qt(message), 8000);
+      poll();
+      return false;
+    }
+    const auto document = nebula::parse_json(answer, nullptr);
+    std::string message;
+    if (document && document->is_object()) message = document->string_or("message");
+    const bool waiting = command == "account.signin" || command == "account.cancel" ||
+                         command == "skins.connect" || command == "servers.refresh" ||
+                         command == "profile.prepare" || command == "client.install" ||
+                         command == "java.install" || command == "run.start" ||
+                         command == "run.cancel" || command == "update.apply" ||
+                         command == "account.refresh";
+    poll();
+    if (message.empty() && !waiting) {
+      if (command == "settings.set") message = "Saved";
+      else if (command == "refresh") message = "Checked";
+      else if (command == "account.signout") message = "Signed out";
+      else if (command == "skins.disconnect") message = "Disconnected";
+      else if (command == "optifine.remove" || command == "optifine.install") message = "Done";
+    }
+    if (!message.empty()) statusBar()->showMessage(qt(message), 6000);
+    return true;
+  }
+
+  // Installing the client needs a signed release. Core keeps that release in the
+  // state only after a check, so ask for the check first instead of looking at
+  // a field that has never been filled and reporting a false "not configured".
+  bool install_client() {
+    auto package_of = [this]() -> const JsonValue* {
+      const JsonValue* client = node("update").get("client");
+      if (client == nullptr || !client->is_object()) return nullptr;
+      return client->get("package");
+    };
+    if (package_of() == nullptr) {
+      // The check is a network round trip and Core runs it on its own worker, so
+      // the answer arrives in the state the window polls; reading it right here
+      // would be reading the state from before the check.
+      if (act("update.check", "{\"component\":\"client\"}")) {
+        statusBar()->showMessage(
+            "checking the client release: press Install client again when it is listed", 8000);
+      }
+      return false;
+    }
+    const JsonValue* client = node("update").get("client");
+    const JsonValue* package = package_of();
+    if (client == nullptr || package == nullptr || !package->is_object() ||
+        package->string_or("url").empty()) {
+      const JsonValue* info = client != nullptr ? client->get("message") : nullptr;
+      statusBar()->showMessage(
+          info != nullptr && info->is_string()
+              ? qt(info->text)
+              : qt("no client release is configured: a signed release manifest and key are "
+                   "needed before a package is trusted"),
+          8000);
+      return false;
+    }
+    return act("client.install",
+               "{\"url\":" + nebula::json_quote(package->string_or("url")) +
+                   ",\"sha256\":" + nebula::json_quote(package->string_or("sha256")) +
+                   ",\"size\":" + std::to_string(package->integer_or("size", 0)) +
+                   ",\"version\":" + nebula::json_quote(client->string_or("version")) + "}");
+  }
+
+  // A Java runtime the player picked themselves. It is checked by starting it:
+  // Minecraft 1.8.9 needs Java 8, and a Java 17 path saved without a check is
+  // a launch that fails later with a message about the game.
+  void choose_java() {
+    const QString file = QFileDialog::getOpenFileName(this, "Choose java.exe", QString(),
+                                                     "Java runtime (java.exe)");
+    if (file.isEmpty()) return;
+    std::string answer;
+    if (run("java.detect", "{\"path\":" + nebula::json_quote(file.toStdString()) + "}", answer) !=
+        NEBULA_OK) {
+      std::string message = answer;
+      const auto document = nebula::parse_json(answer, nullptr);
+      if (document && document->is_object()) message = document->string_or("error", answer);
+      statusBar()->showMessage(
+          qt(message.empty() ? std::string("that file is not a Java 8 runtime") : message), 8000);
+      return;
+    }
+    act("settings.set", "{\"javaPath\":" + nebula::json_quote(file.toStdString()) + "}");
+  }
+
+  void poll() {
+    std::string answer;
+    if (run("state", "{}", answer) != NEBULA_OK) return;
+    const auto document = nebula::parse_json(answer, nullptr);
+    if (document && document->is_object()) apply_state(*document);
+  }
+
+  void set_busy(bool busy) {
+    if (busy == busy_) return;
+    busy_ = busy;
+    if (busy) {
+      QApplication::setOverrideCursor(Qt::WaitCursor);
+    } else {
+      while (QApplication::overrideCursor() != nullptr) QApplication::restoreOverrideCursor();
+    }
+  }
+
+  void set_page(int index) {
+    if (index < 0 || index >= static_cast<int>(nav_.size())) return;
+    for (int i = 0; i < static_cast<int>(nav_.size()); ++i) nav_[i]->setChecked(i == index);
+    pages_->setCurrentIndex(index);
+    fade_in(pages_->currentWidget(), flag(state_, "animations", true));
+  }
+
+  void apply_rail() {
+    if (sidebar_ != nullptr) sidebar_->setFixedWidth(rail_ ? 84 : 244);
+    if (brand_label_ != nullptr) brand_label_->setVisible(!rail_);
+    if (brand_sub_ != nullptr) brand_sub_->setVisible(!rail_);
+    if (account_box_ != nullptr) account_box_->setVisible(!rail_);
+    if (side_version_ != nullptr) side_version_->setVisible(!rail_);
+    for (NavButton* item : nav_) item->set_compact(rail_);
+  }
+
+  void load_texture(const QString& url, std::function<void(const QImage&)> done) {
+    if (url.isEmpty()) return;
+    QNetworkRequest request{QUrl(url)};
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::NoLessSafeRedirectPolicy);
+    QNetworkReply* reply = network_->get(request);
+    QObject::connect(reply, &QNetworkReply::finished, this, [reply, done]() {
+      const QByteArray bytes = reply->readAll();
+      reply->deleteLater();
+      QImage image;
+      if (!image.loadFromData(bytes)) return;
+      done(image);
+    });
+  }
+
+  QWidget* build_sidebar() {
+    auto* sidebar = new QWidget();
+    sidebar_ = sidebar;
+    sidebar->setObjectName("sidebar");
+    sidebar->setFixedWidth(244);
+    auto* layout = new QVBoxLayout(sidebar);
+    layout->setContentsMargins(14, 16, 14, 14);
+    layout->setSpacing(4);
+
+    auto* brand_row = new QHBoxLayout();
+    brand_row->setSpacing(10);
+    auto* mark = new QLabel();
+    mark->setFixedSize(38, 38);
+    mark->setAlignment(Qt::AlignCenter);
+    const QIcon icon = brand_icon();
+    if (!icon.isNull()) {
+      mark->setObjectName("markImage");
+      mark->setPixmap(icon.pixmap(32, 32));
+    } else {
+      mark->setObjectName("mark");
+      mark->setText("N");
+    }
+    auto* brand_texts = new QVBoxLayout();
+    brand_texts->setSpacing(0);
+    brand_label_ = new QLabel("NEBULA");
+    brand_label_->setObjectName("brand");
+    brand_sub_ = new QLabel("LAUNCHER");
+    brand_sub_->setObjectName("brandSub");
+    brand_texts->addWidget(brand_label_);
+    brand_texts->addWidget(brand_sub_);
+    brand_row->addWidget(mark);
+    brand_row->addLayout(brand_texts, 1);
+    layout->addLayout(brand_row);
+    layout->addSpacing(12);
+
+    const struct {
+      NavButton::Glyph glyph;
+      const char* name;
+    } pages[] = {{NavButton::Glyph::Home, "Home"},
+                 {NavButton::Glyph::Versions, "Versions"},
+                 {NavButton::Glyph::Servers, "Servers"},
+                 {NavButton::Glyph::Skins, "Skins"},
+                 {NavButton::Glyph::Settings, "Settings"}};
+    for (int index = 0; index < 5; ++index) {
+      auto* item = new NavButton(pages[index].glyph, qt(pages[index].name));
+      QObject::connect(item, &QPushButton::clicked, this, [this, index] { set_page(index); });
+      nav_.push_back(item);
+      layout->addWidget(item);
+    }
+    layout->addStretch(1);
+
+    auto* account = new QWidget();
+    account->setObjectName("account");
+    account_box_ = account;
+    auto* account_layout = new QVBoxLayout(account);
+    account_layout->setContentsMargins(10, 10, 10, 10);
+    account_layout->setSpacing(6);
+    auto* face_row = new QHBoxLayout();
+    face_row->setSpacing(9);
+    top_face_ = new QLabel();
+    top_face_->setFixedSize(30, 30);
+    top_face_->setVisible(false);
+    auto* names = new QVBoxLayout();
+    names->setSpacing(0);
+    top_account_ = new QLabel("Not signed in");
+    top_account_->setObjectName("sideName");
+    hero_status_copy_ = new QLabel("Minecraft 1.8.9");
+    hero_status_copy_->setObjectName("sideHint");
+    names->addWidget(top_account_);
+    names->addWidget(hero_status_copy_);
+    face_row->addWidget(top_face_);
+    face_row->addLayout(names, 1);
+    account_layout->addLayout(face_row);
+    account_switch_ = new QComboBox();
+    account_switch_->setVisible(false);
+    QObject::connect(account_switch_, &QComboBox::activated, this, [this](int index) {
+      const QString uuid = account_switch_->itemData(index).toString();
+      if (uuid.isEmpty()) return;
+      act("account.switch", "{\"uuid\":" + nebula::json_quote(uuid.toStdString()) + "}");
+    });
+    account_layout->addWidget(account_switch_);
+    menu_sign_in_ = button("Sign in with Microsoft");
+    QObject::connect(menu_sign_in_, &QPushButton::clicked, this, [this] {
+      act(field(node("signIn"), "state") == "waiting" ? "account.cancel" : "account.signin", "{}");
+    });
+    menu_refresh_ = button("Renew the session");
+    menu_refresh_->setVisible(false);
+    QObject::connect(menu_refresh_, &QPushButton::clicked, this,
+                     [this] { act("account.refresh", "{}"); });
+    menu_sign_out_ = button("Sign out");
+    menu_sign_out_->setVisible(false);
+    QObject::connect(menu_sign_out_, &QPushButton::clicked, this,
+                     [this] { act("account.signout", "{}"); });
+    account_layout->addWidget(menu_sign_in_);
+    account_layout->addWidget(menu_refresh_);
+    account_layout->addWidget(menu_sign_out_);
+    layout->addWidget(account);
+    side_version_ = new QLabel("Launcher 1.0.0");
+    side_version_->setObjectName("sideHint");
+    side_version_->setAlignment(Qt::AlignCenter);
+    layout->addWidget(side_version_);
+    return sidebar;
+  }
+
+  QWidget* page_of(QWidget* content) {
+    auto* page = new QWidget();
+    auto* outer = new QVBoxLayout(page);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
+    auto* scroll = new QScrollArea();
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto* host = new QWidget();
+    auto* host_layout = new QHBoxLayout(host);
+    host_layout->setContentsMargins(26, 22, 26, 22);
+    host_layout->setSpacing(0);
+    content->setMaximumWidth(1180);
+    host_layout->addStretch(1);
+    host_layout->addWidget(content, 24);
+    host_layout->addStretch(1);
+    scroll->setWidget(host);
+    outer->addWidget(scroll);
+    return page;
+  }
+
+  QWidget* build_home() {
+    auto* content = new QWidget();
+    auto* layout = new QVBoxLayout(content);
+    layout->setSpacing(14);
+    layout->addWidget(page_header("PLAY", "Launch Minecraft",
+                                 "Nebula Client · Minecraft 1.8.9 · Forge 11.15.1.2318"));
+
+    // --- the hero ---------------------------------------------------------
+    auto* hero = new QWidget();
+    hero->setObjectName("hero");
+    hero->setMinimumHeight(196);
+    auto* hero_layout = new QHBoxLayout(hero);
+    hero_layout->setContentsMargins(26, 22, 26, 22);
+    hero_layout->setSpacing(24);
+
+    auto* left = new QVBoxLayout();
+    left->setSpacing(12);
+    auto* identity = new QHBoxLayout();
+    identity->setSpacing(12);
+    hero_face_ = new QLabel();
+    hero_face_->setFixedSize(46, 46);
+    hero_face_->setVisible(false);
+    auto* identity_texts = new QVBoxLayout();
+    identity_texts->setSpacing(1);
+    hero_account_ = new QLabel("Not signed in");
+    hero_account_->setObjectName("heroName");
+    hero_account_detail_ = new QLabel("No Microsoft account is signed in");
+    hero_account_detail_->setObjectName("heroHint");
+    identity_texts->addWidget(hero_account_);
+    identity_texts->addWidget(hero_account_detail_);
+    identity->addWidget(hero_face_);
+    identity->addLayout(identity_texts, 1);
+    hero_sign_in_ = button("Sign in with Microsoft", true);
+    hero_sign_out_ = button("Sign out");
+    hero_sign_out_->setVisible(false);
+    // The Nebula Account form: a nickname, a password and one button. It is the
+    // second way to sign in, not a second interface: the one command of Core,
+    // with the two values that account proves.
+    named_nick_ = new QLineEdit(this);
+    named_nick_->setPlaceholderText(QStringLiteral("Nebula Account nickname"));
+    named_password_ = new QLineEdit(this);
+    named_password_->setEchoMode(QLineEdit::Password);
+    named_password_->setPlaceholderText(QStringLiteral("password"));
+    named_button_ = button("Sign in with a Nebula Account");
+    named_error_ = new QLabel(this);
+    named_error_->setWordWrap(true);
+    QObject::connect(named_button_, &QPushButton::clicked, this, [this] { sign_in_named(); });
+    QObject::connect(named_password_, &QLineEdit::returnPressed, this,
+                     [this] { sign_in_named(); });
+    identity->addWidget(named_nick_);
+    identity->addWidget(named_password_);
+    identity->addWidget(named_button_);
+    identity->addWidget(named_error_);
+    QObject::connect(hero_sign_in_, &QPushButton::clicked, this, [this] {
+      act(field(node("signIn"), "state") == "waiting" ? "account.cancel" : "account.signin", "{}");
+    });
+    QObject::connect(hero_sign_out_, &QPushButton::clicked, this,
+                     [this] { act("account.signout", "{}"); });
+    identity->addWidget(hero_sign_in_);
+    identity->addWidget(hero_sign_out_);
+    left->addLayout(identity);
+
+    auto* tags = new QHBoxLayout();
+    tags->setSpacing(6);
+    auto* tag_mc = new QLabel("Minecraft 1.8.9");
+    tag_mc->setObjectName("pillMuted");
+    hero_mode_ = new QLabel("Forge");
+    hero_mode_->setObjectName("pillMuted");
+    hero_client_ = new QLabel("1.0.0");
+    hero_client_->setObjectName("pill");
+    tags->addWidget(tag_mc);
+    tags->addWidget(hero_mode_);
+    tags->addWidget(hero_client_);
+    tags->addStretch(1);
+    left->addLayout(tags);
+
+    auto* state_row = new QHBoxLayout();
+    state_row->setSpacing(8);
+    hero_dot_ = new QLabel();
+    hero_dot_->setFixedSize(9, 9);
+    hero_dot_->setObjectName("dotWarn");
+    hero_status_ = text_label("The client is not installed", "hint", true);
+    state_row->addWidget(hero_dot_);
+    state_row->addWidget(hero_status_, 1);
+    left->addLayout(state_row);
+    left->addStretch(1);
+    hero_layout->addLayout(left, 1);
+
+    auto* right = new QVBoxLayout();
+    right->setSpacing(8);
+    right->setAlignment(Qt::AlignCenter);
+    play_ = button("Play", false);
+    play_->setObjectName("play");
+    play_->setMinimumSize(228, 62);
+    play_->setMaximumWidth(268);
+    play_->setCursor(Qt::PointingHandCursor);
+    QObject::connect(play_, &QPushButton::clicked, this, [this] { act("run.start", "{}"); });
+    play_hint_ = text_label("Play installs what is missing, then starts the game", "hint", true);
+    play_hint_->setAlignment(Qt::AlignCenter);
+    play_hint_->setMaximumWidth(268);
+    right->addWidget(play_, 0, Qt::AlignHCenter);
+    right->addWidget(play_hint_);
+    hero_layout->addLayout(right, 0);
+    layout->addWidget(hero);
+
+    // --- the launch bar ---------------------------------------------------
+    auto* bar = card();
+    auto* bar_layout = new QHBoxLayout(bar);
+    bar_layout->setContentsMargins(22, 16, 22, 16);
+    bar_layout->setSpacing(26);
+    auto* version_field = new QVBoxLayout();
+    version_field->setSpacing(3);
+    version_field->addWidget(text_label("VERSION", "eyebrow"));
+    version_field->addWidget(text_label("Minecraft 1.8.9", "value"));
+    bar_layout->addLayout(version_field);
+    auto* divider_one = hairline();
+    divider_one->setFixedHeight(34);
+    divider_one->setFixedWidth(1);
+    bar_layout->addWidget(divider_one);
+    auto* mode_field = new QVBoxLayout();
+    mode_field->setSpacing(5);
+    mode_field->addWidget(text_label("INSTALLATION", "eyebrow"));
+    auto* mode_row = new QHBoxLayout();
+    mode_row->setSpacing(6);
+    mode_forge_ = button("Forge");
+    mode_forge_->setProperty("modeValue", "forge");
+    mode_optifine_ = button("Forge + OptiFine");
+    mode_optifine_->setProperty("modeValue", "forge-optifine");
+    QObject::connect(mode_forge_, &QPushButton::clicked, this,
+                     [this] { act("settings.set", "{\"mode\":\"forge\"}"); });
+    QObject::connect(mode_optifine_, &QPushButton::clicked, this,
+                     [this] { act("settings.set", "{\"mode\":\"forge-optifine\"}"); });
+    mode_row->addWidget(mode_forge_);
+    mode_row->addWidget(mode_optifine_);
+    mode_row->addStretch(1);
+    mode_field->addLayout(mode_row);
+    bar_layout->addLayout(mode_field, 1);
+    auto* what = new QVBoxLayout();
+    what->setSpacing(3);
+    what->addWidget(text_label("WHAT WILL BE INSTALLED", "eyebrow"));
+    home_mode_label_ = text_label("Forge 11.15.1.2318", "value");
+    what->addWidget(home_mode_label_);
+    bar_layout->addLayout(what);
+    layout->addWidget(bar);
+
+    // --- the run bar ------------------------------------------------------
+    progress_card_ = card();
+    auto* progress_layout = new QVBoxLayout(progress_card_);
+    progress_layout->setContentsMargins(22, 16, 22, 16);
+    progress_layout->setSpacing(8);
+    auto* progress_head = new QHBoxLayout();
+    stage_ = text_label("idle", "label");
+    percent_label_ = text_label("0%", "accent");
+    progress_head->addWidget(stage_);
+    progress_head->addStretch(1);
+    progress_head->addWidget(percent_label_);
+    progress_layout->addLayout(progress_head);
+    bar_ = new QProgressBar();
+    bar_->setRange(0, 100);
+    bar_->setTextVisible(false);
+    bar_->setFixedHeight(8);
+    progress_layout->addWidget(bar_);
+    auto* progress_foot = new QHBoxLayout();
+    progress_detail_ = text_label("", "hint", true);
+    cancel_ = button("Cancel");
+    cancel_->setVisible(false);
+    QObject::connect(cancel_, &QPushButton::clicked, this, [this] { act("run.cancel", "{}"); });
+    progress_foot->addWidget(progress_detail_, 1);
+    progress_foot->addWidget(cancel_);
+    progress_layout->addLayout(progress_foot);
+    progress_card_->setVisible(false);
+    layout->addWidget(progress_card_);
+
+    // --- the banner -------------------------------------------------------
+    banner_ = new QWidget();
+    banner_->setObjectName("banner");
+    auto* banner_layout = new QHBoxLayout(banner_);
+    banner_layout->setContentsMargins(18, 14, 18, 14);
+    banner_layout->setSpacing(14);
+    auto* banner_texts = new QVBoxLayout();
+    banner_texts->setSpacing(2);
+    banner_title_ = text_label("The run stopped", "label");
+    banner_text_ = text_label("", "hint", true);
+    banner_texts->addWidget(banner_title_);
+    banner_texts->addWidget(banner_text_);
+    auto* start_anyway = button("Start anyway");
+    QObject::connect(start_anyway, &QPushButton::clicked, this, [this] {
+      act("settings.set", "{\"skipIntegrity\":true}");
+      banner_->setVisible(false);
+      act("run.start", "{}");
+    });
+    auto* dismiss = button("Dismiss");
+    QObject::connect(dismiss, &QPushButton::clicked, this, [this] { banner_->setVisible(false); });
+    banner_layout->addLayout(banner_texts, 1);
+    banner_layout->addWidget(start_anyway);
+    banner_layout->addWidget(dismiss);
+    banner_->setVisible(false);
+    layout->addWidget(banner_);
+
+    // --- the four tiles ---------------------------------------------------
+    tile_grid_ = new FlowGrid();
+    layout->addLayout(tile_grid_);
+
+    auto* client_tile = tile();
+    auto* client_layout = new QVBoxLayout(client_tile);
+    client_layout->setContentsMargins(18, 16, 18, 16);
+    client_layout->setSpacing(6);
+    auto* client_head = new QHBoxLayout();
+    client_head->addWidget(text_label("CLIENT", "eyebrow"));
+    client_head->addStretch(1);
+    client_state_ = text_label("Missing", "hint");
+    client_state_->setObjectName("pillOff");
+    client_head->addWidget(client_state_);
+    client_layout->addLayout(client_head);
+    client_value_ = text_label("Not installed", "big");
+    client_layout->addWidget(client_value_);
+    client_sub_ = text_label("", "hint", true);
+    client_layout->addWidget(client_sub_);
+    client_layout->addStretch(1);
+    client_action_ = button("Install client");
+    QObject::connect(client_action_, &QPushButton::clicked, this, [this] { install_client(); });
+    client_layout->addWidget(client_action_, 0, Qt::AlignLeft);
+    tile_grid_->add(client_tile);
+
+    auto* integrity_tile = tile();
+    auto* integrity_layout = new QVBoxLayout(integrity_tile);
+    integrity_layout->setContentsMargins(18, 16, 18, 16);
+    integrity_layout->setSpacing(6);
+    auto* integrity_head = new QHBoxLayout();
+    integrity_head->addWidget(text_label("INTEGRITY", "eyebrow"));
+    integrity_head->addStretch(1);
+    integrity_state_ = text_label("Not checked", "hint");
+    integrity_state_->setObjectName("pillMuted");
+    integrity_head->addWidget(integrity_state_);
+    integrity_layout->addLayout(integrity_head);
+    integrity_value_ = text_label("Not checked", "big");
+    integrity_layout->addWidget(integrity_value_);
+    integrity_layout->addWidget(
+        text_label("Every file of the client package is hashed", "hint", true));
+    integrity_layout->addStretch(1);
+    auto* recheck = button("Check the files");
+    QObject::connect(recheck, &QPushButton::clicked, this, [this] { act("refresh", "{}"); });
+    integrity_layout->addWidget(recheck, 0, Qt::AlignLeft);
+    tile_grid_->add(integrity_tile);
+
+    auto* java_tile = tile();
+    auto* java_layout = new QVBoxLayout(java_tile);
+    java_layout->setContentsMargins(18, 16, 18, 16);
+    java_layout->setSpacing(6);
+    auto* java_head = new QHBoxLayout();
+    java_head->addWidget(text_label("JAVA 8", "eyebrow"));
+    java_head->addStretch(1);
+    java_state_ = text_label("Missing", "hint");
+    java_state_->setObjectName("pillOff");
+    java_head->addWidget(java_state_);
+    java_layout->addLayout(java_head);
+    java_value_ = text_label("Java 8 is not installed", "big");
+    java_layout->addWidget(java_value_);
+    java_sub_ = text_label("", "hint", true);
+    java_layout->addWidget(java_sub_);
+    java_problem_ = text_label("", "warn", true);
+    java_problem_->setVisible(false);
+    java_layout->addWidget(java_problem_);
+    java_path_ = text_label("", "path");
+    java_layout->addWidget(java_path_);
+    java_layout->addStretch(1);
+    auto* java_actions = new QHBoxLayout();
+    java_actions->setSpacing(6);
+    java_install_ = button("Install Java 8", true);
+    QObject::connect(java_install_, &QPushButton::clicked, this,
+                     [this] { act("java.install", "{}"); });
+    java_choose_ = button("Choose…");
+    QObject::connect(java_choose_, &QPushButton::clicked, this, [this] { choose_java(); });
+    java_actions->addWidget(java_install_);
+    java_actions->addWidget(java_choose_);
+    java_actions->addStretch(1);
+    java_layout->addLayout(java_actions);
+    tile_grid_->add(java_tile);
+
+    auto* folder_tile = tile();
+    auto* folder_layout = new QVBoxLayout(folder_tile);
+    folder_layout->setContentsMargins(18, 16, 18, 16);
+    folder_layout->setSpacing(6);
+    auto* folder_head = new QHBoxLayout();
+    folder_head->addWidget(text_label("GAME FOLDER", "eyebrow"));
+    folder_head->addStretch(1);
+    auto* tag_189 = new QLabel("1.8.9");
+    tag_189->setObjectName("pillMuted");
+    folder_head->addWidget(tag_189);
+    folder_layout->addLayout(folder_head);
+    folder_value_ = text_label("", "path", true);
+    folder_layout->addWidget(folder_value_);
+    folder_sub_ = text_label("", "hint", true);
+    folder_layout->addWidget(folder_sub_);
+    folder_layout->addStretch(1);
+    auto* change = button("Change");
+    QObject::connect(change, &QPushButton::clicked, this, [this] { set_page(4); });
+    folder_layout->addWidget(change, 0, Qt::AlignLeft);
+    tile_grid_->add(folder_tile);
+
+    // --- the last launch --------------------------------------------------
+    last_card_ = card();
+    auto* last_layout = new QVBoxLayout(last_card_);
+    last_layout->setContentsMargins(18, 16, 18, 16);
+    last_layout->setSpacing(8);
+    last_layout->addWidget(text_label("LAST LAUNCH", "eyebrow"));
+    auto* last_grid = new QGridLayout();
+    last_grid->setHorizontalSpacing(22);
+    last_grid->setVerticalSpacing(4);
+    const char* names[] = {"WHEN", "MODE", "CLIENT", "EXIT CODE", "DURATION"};
+    QLabel** values[] = {&last_at_, &last_mode_, &last_client_, &last_exit_, &last_uptime_};
+    for (int index = 0; index < 5; ++index) {
+      last_grid->addWidget(text_label(qt(names[index]), "eyebrow"), 0, index);
+      *values[index] = text_label("-", "value");
+      last_grid->addWidget(*values[index], 1, index);
+    }
+    last_layout->addLayout(last_grid);
+    last_card_->setVisible(false);
+    layout->addWidget(last_card_);
     layout->addStretch(1);
     return page_of(content);
   }
@@ -1322,6 +2218,28 @@ class LauncherWindow final : public QMainWindow {
     launch_layout->addWidget(card_row("JVM arguments", "", jvm_control));
     layout->addWidget(launch);
 
+    // --- interface --------------------------------------------------------
+    auto* interface_card = card();
+    auto* interface_layout = new QVBoxLayout(interface_card);
+    interface_layout->setContentsMargins(16, 14, 16, 14);
+    interface_layout->setSpacing(0);
+    interface_layout->addWidget(text_label("INTERFACE", "eyebrow"));
+    animations_ = new QCheckBox("Smooth transitions");
+    QObject::connect(animations_, &QCheckBox::toggled, this, [this](bool on) {
+      act("settings.set", std::string("{\"animations\":") + (on ? "true" : "false") + "}");
+    });
+    interface_layout->addWidget(
+        card_row("Animations", "Turn them off on a machine that stutters", animations_));
+    language_combo_ = new QComboBox();
+    language_combo_->addItem("English", "en");
+    language_combo_->setEnabled(false);
+    language_combo_->setToolTip(
+        "The Russian strings are not part of this build; the setting is kept so a translation can "
+        "use the same record");
+    interface_layout->addWidget(
+        card_row("Language", "Russian is not part of this build", language_combo_));
+    layout->addWidget(interface_card);
+
     // --- the launcher -----------------------------------------------------
     auto* launcher = card();
     auto* launcher_layout = new QVBoxLayout(launcher);
@@ -1401,6 +2319,12 @@ class LauncherWindow final : public QMainWindow {
     install_control_layout->addWidget(open_install, 0, Qt::AlignLeft);
     advanced_layout->addWidget(
         card_row("This installation", "For a problem report", install_control));
+    skip_integrity_ = new QCheckBox("Start even when a file does not match");
+    QObject::connect(skip_integrity_, &QCheckBox::toggled, this, [this](bool on) {
+      act("settings.set", std::string("{\"skipIntegrity\":") + (on ? "true" : "false") + "}");
+    });
+    advanced_layout->addWidget(
+        card_row("Start anyway", "Skips the integrity pass for the next launch", skip_integrity_));
     layout->addWidget(advanced);
 
     // --- about ------------------------------------------------------------
@@ -1434,7 +2358,6 @@ class LauncherWindow final : public QMainWindow {
   JsonValue state_;
   bool busy_ = false;
   bool rail_ = false;
-  bool client_install_after_check_ = false;
 
   std::vector<NavButton*> nav_;
   QWidget* sidebar_ = nullptr;
@@ -1467,6 +2390,9 @@ class LauncherWindow final : public QMainWindow {
   QLabel* named_error_ = nullptr;
   QPushButton* play_ = nullptr;
   QLabel* play_hint_ = nullptr;
+  QPushButton* mode_forge_ = nullptr;
+  QPushButton* mode_optifine_ = nullptr;
+  QLabel* home_mode_label_ = nullptr;
   QWidget* progress_card_ = nullptr;
   QLabel* stage_ = nullptr;
   QLabel* percent_label_ = nullptr;
@@ -1491,6 +2417,12 @@ class LauncherWindow final : public QMainWindow {
   QPushButton* java_choose_ = nullptr;
   QLabel* folder_value_ = nullptr;
   QLabel* folder_sub_ = nullptr;
+  QWidget* last_card_ = nullptr;
+  QLabel* last_at_ = nullptr;
+  QLabel* last_mode_ = nullptr;
+  QLabel* last_client_ = nullptr;
+  QLabel* last_exit_ = nullptr;
+  QLabel* last_uptime_ = nullptr;
 
   // versions
   QLabel* profile_name_ = nullptr;
@@ -1544,6 +2476,9 @@ class LauncherWindow final : public QMainWindow {
   QSpinBox* window_width_ = nullptr;
   QSpinBox* window_height_ = nullptr;
   QLineEdit* jvm_args_ = nullptr;
+  QComboBox* language_combo_ = nullptr;
+  QCheckBox* animations_ = nullptr;
+  QCheckBox* skip_integrity_ = nullptr;
   QLabel* launcher_version_ = nullptr;
   QLabel* launcher_latest_ = nullptr;
   QLabel* launcher_hint_ = nullptr;
