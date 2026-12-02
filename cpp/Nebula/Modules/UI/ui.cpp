@@ -2122,10 +2122,10 @@ class LauncherWindow final : public QMainWindow {
     auto* actions = new QHBoxLayout();
     auto* check_launcher = button("Check launcher updates");
     QObject::connect(check_launcher, &QPushButton::clicked, this,
-                     [this] { act("update.check", "{\"component\":\\"launcher\\"}"); });
+                     [this] { act("update.check", "{\"component\":\"launcher\"}"); });
     auto* check_client = button("Check client updates", true);
     QObject::connect(check_client, &QPushButton::clicked, this,
-                     [this] { act("update.check", "{\"component\":\\"client\\"}"); });
+                     [this] { act("update.check", "{\"component\":\"client\"}"); });
     actions->addWidget(check_launcher);
     actions->addWidget(check_client);
     actions->addStretch(1);
@@ -2203,7 +2203,7 @@ class LauncherWindow final : public QMainWindow {
     links_layout->addWidget(text_label("PROJECT", "eyebrow"));
     auto* website = button("Nebula website");
     QObject::connect(website, &QPushButton::clicked, this, [this] {
-      act("shell.open", "{\"which\":\"url\",\"url\":\\"https://nebula.xyz.ci\\"}");
+      act("shell.open", "{\"which\":\"url\",\"url\":\"https://nebula.xyz.ci\"}");
     });
     links_layout->addWidget(website, 0, Qt::AlignLeft);
     layout->addWidget(links);
