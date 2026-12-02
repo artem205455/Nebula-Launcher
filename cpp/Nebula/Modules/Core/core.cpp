@@ -3163,12 +3163,19 @@ class Core final : public nebula::Module {
     const std::string game_dir = nebula::trim(launch_args_.string_or("gameDir"));
     const std::string java = nebula::trim(launch_args_.string_or("java"));
     if (step == "java") {
+      // A saved Java path can become stale when the launcher folder is moved,
+      // cleaned or replaced. Validate it before trusting it; an invalid saved
+      // path must never block the first launch when the managed Java can be
+      // downloaded automatically.
       std::string path = java;
-      if (path.empty()) {
-        // Nothing is pinned and nothing was found: the runtime the game needs
-        // is downloaded and saved as the player's Java, instead of refusing a
-        // launch on a machine that never had one. 1.8.9 needs Java 8 and no
-        // other Java, so this is the only runtime that can be installed here.
+      std::string java_error;
+      bool usable = false;
+      if (!path.empty()) {
+        usable = module_call("Nebula.Minecraft", "java.find",
+                             "{\"path\":" + nebula::json_quote(path) + "}",
+                             answer, java_error) == NEBULA_OK;
+      }
+      if (!usable) {
         if (cancel_requested_) {
           failure = "the run was cancelled";
           return failure;
@@ -3177,17 +3184,21 @@ class Core final : public nebula::Module {
         std::string install_failure;
         path = install_java(install_failure);
         if (path.empty()) {
-          failure = install_failure.empty() ? std::string("no Java 8 runtime is configured")
-                                           : install_failure;
+          failure = install_failure.empty() ? std::string("Java 8 could not be installed automatically")
+                                            : install_failure;
+          if (!java_error.empty()) failure += "; saved Java path was invalid: " + java_error;
           return failure;
         }
-        std::lock_guard<std::mutex> lock(run_mutex_);
-        set_field(launch_args_, "java", text_value(path));
+        {
+          std::lock_guard<std::mutex> lock(run_mutex_);
+          set_field(launch_args_, "java", text_value(path));
+        }
       }
-      std::string error;
+      std::string verify_error;
       if (module_call("Nebula.Minecraft", "java.find",
-                       "{\"path\":" + nebula::json_quote(path) + "}", answer, error) != NEBULA_OK) {
-        failure = error;
+                      "{\"path\":" + nebula::json_quote(path) + "}", answer,
+                      verify_error) != NEBULA_OK) {
+        failure = "the managed Java 8 runtime failed verification: " + verify_error;
         return failure;
       }
       return {};
