@@ -437,24 +437,29 @@ class Minecraft final : public nebula::Module {
     std::error_code filesystem_error;
     if (std::filesystem::is_directory(nebula::fs_path(path), filesystem_error)) {
       executable = nebula::path_join(nebula::path_join(path, "bin"), "java.exe");
-    }
-    if (!std::filesystem::exists(nebula::fs_path(executable), filesystem_error)) {
-      // The Adoptium archive unpacks into a folder of its own
-      // (`jdk8u412-b08-jre`), so a runtime folder that the launcher named is
-      // that folder's parent: the executable is one level down and is never
-      // guessed from a name.
-      std::error_code listing_error;
-      if (std::filesystem::is_directory(nebula::fs_path(path), filesystem_error)) {
-        for (const auto& entry :
-             std::filesystem::directory_iterator(nebula::fs_path(path), listing_error)) {
-          std::error_code kind_error;
-          if (!entry.is_directory(kind_error)) continue;
-          const std::string candidate =
-              nebula::path_join(nebula::path_join(nebula::path_join(path, entry.path().filename().string()),
-                                                  "bin"),
-                                "java.exe");
-          if (!std::filesystem::exists(nebula::fs_path(candidate), filesystem_error)) continue;
-          executable = candidate;
+      if (!std::filesystem::is_regular_file(nebula::fs_path(executable), filesystem_error)) {
+        // Adoptium has shipped archives with an additional runtime directory
+        // level. Search the extracted tree instead of assuming one fixed ZIP
+        // layout; do not follow directory symlinks or leave the managed folder.
+        std::error_code listing_error;
+        std::filesystem::recursive_directory_iterator it(
+            nebula::fs_path(path), std::filesystem::directory_options::skip_permission_denied,
+            listing_error);
+        const std::filesystem::recursive_directory_iterator end;
+        for (; it != end; it.increment(listing_error)) {
+          if (listing_error) {
+            listing_error.clear();
+            continue;
+          }
+          if (it.depth() > 6) {
+            if (it->is_directory(listing_error)) it.disable_recursion_pending();
+            continue;
+          }
+          if (!it->is_regular_file(listing_error)) continue;
+          if (nebula::lower(it->path().filename().string()) != "java.exe") continue;
+          const auto parent = it->path().parent_path();
+          if (nebula::lower(parent.filename().string()) != "bin") continue;
+          executable = it->path().string();
           break;
         }
       }
@@ -1639,45 +1644,12 @@ class Minecraft final : public nebula::Module {
       error = "the Java 8 archive cannot be unpacked: " + extract_error;
       return NEBULA_E_IO;
     }
-    // The archive holds one runtime folder; the executable is inside it, and it
-    // is the only thing that proves the download is a JRE.
-    std::string home;
-    uint64_t bytes = 0;
-    bool directory = false;
-    const std::string direct = nebula::path_join(nebula::path_join(target, "bin"), "java.exe");
-    if (stat_file(direct, bytes, directory) && !directory) {
-      home = target;
-    } else {
-      std::string listing;
-      std::string listing_error;
-      if (bridge("Nebula.Storage", "list", "{\"dir\":" + nebula::json_quote(target) + "}", listing,
-                 listing_error) == NEBULA_OK) {
-        const auto entries = nebula::parse_json(listing, nullptr);
-        const JsonValue* list = entries ? entries->get("entries") : nullptr;
-        if (list != nullptr && list->is_array()) {
-          for (const JsonValue& entry : list->array) {
-            if (!entry.bool_or("dir", false)) continue;
-            const std::string candidate =
-                nebula::path_join(nebula::path_join(nebula::path_join(target, entry.string_or(
-                                                                               "name")),
-                                                    "bin"),
-                                  "java.exe");
-            uint64_t candidate_bytes = 0;
-            bool candidate_dir = false;
-            if (!stat_file(candidate, candidate_bytes, candidate_dir) || candidate_dir) continue;
-            home = nebula::path_join(target, entry.string_or("name"));
-            break;
-          }
-        }
-      }
-    }
-    if (home.empty()) {
-      error = "the Java 8 archive holds no java.exe";
-      return NEBULA_E_INTEGRITY;
-    }
+    // The ZIP layout varies between Adoptium builds. Ask java.find to
+    // discover java.exe recursively under the extraction root and execute it;
+    // a fixed one-directory assumption caused valid downloads to be rejected.
     JsonValue find_args;
     find_args.kind = JsonValue::Kind::Object;
-    find_args.object.emplace_back("path", string_value(home));
+    find_args.object.emplace_back("path", string_value(target));
     std::string found;
     if (int32_t status = java_find(find_args, found, error); status != NEBULA_OK) {
       error = "the downloaded Java 8 runtime cannot be used: " + error;
