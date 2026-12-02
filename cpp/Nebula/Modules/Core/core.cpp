@@ -2428,20 +2428,71 @@ class Core final : public nebula::Module {
     host().emit("core:state", state_json());
   }
 
-  int32_t optifine_install(const JsonValue& args, std::string& out, std::string& error) {
-    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
-    const std::string source = nebula::trim(args.string_or("source"));
-    const std::string request = "{\"gameDir\":" + nebula::json_quote(game_dir_lockfree()) +
-                                ",\"source\":" + nebula::json_quote(source) + "}";
+  static void NEBULA_CALL optifine_task(void* user) {
+    if (user == nullptr) return;
+    static_cast<Core*>(user)->run_optifine_install();
+  }
+
+  void run_optifine_install() {
+    std::string source;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      source = optifine_source_;
+      optifine_source_.clear();
+    }
+    const std::string request =
+        "{\\"gameDir\\":" + nebula::json_quote(game_dir_lockfree()) +
+        ",\\"source\\":" + nebula::json_quote(source) + "}";
     std::string answer;
-    if (module_call("Nebula.Minecraft", "optifine.install", request, answer, error) !=
+    std::string failure;
+    if (module_call("Nebula.Minecraft", "optifine.install", request, answer, failure) !=
         NEBULA_OK) {
-      return NEBULA_E_ARGUMENT;
+      if (failure.empty()) failure = "OptiFine could not be installed automatically";
+      end_job(false, failure);
+      host().emit("core:error",
+                  "{\\"code\\":\\"optifine\\",\\"message\\":" +
+                      nebula::json_quote(failure) + "}");
+      return;
+    }
+    const auto installed = nebula::parse_json(answer, nullptr);
+    if (!installed || !installed->bool_or("installed", false)) {
+      failure = "OptiFine installation did not return a verified installed file";
+      end_job(false, failure);
+      host().emit("core:error",
+                  "{\\"code\\":\\"optifine\\",\\"message\\":" +
+                      nebula::json_quote(failure) + "}");
+      return;
     }
     std::string ignored;
     refresh_locked(ignored);
+    end_job(true, "OptiFine is installed");
+    host().emit("core:state", state_json());
+  }
+
+  int32_t optifine_install(const JsonValue& args, std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    {
+      std::lock_guard<std::mutex> lock(run_mutex_);
+      if (job_busy_ || running_) {
+        error = "the launcher is busy";
+        return NEBULA_E_STATE;
+      }
+    }
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      optifine_source_ = nebula::trim(args.string_or("source"));
+    }
+    begin_job("optifine", "downloading and verifying OptiFine");
+    if (host().post("core:optifine", &Core::optifine_task, this) == nullptr) {
+      {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        optifine_source_.clear();
+      }
+      end_job(false, "the OptiFine installation cannot be started");
+      error = "the OptiFine installation cannot be started";
+      return NEBULA_E_STATE;
+    }
     out = state_json();
-    host().emit("core:state", out);
     return NEBULA_OK;
   }
 
@@ -3654,6 +3705,7 @@ class Core final : public nebula::Module {
   JsonValue server_status_;
   JsonValue update_;
   JsonValue job_args_;
+  std::string optifine_source_;
   std::string sign_in_state_ = "idle";
   std::string sign_in_detail_;
   void* sign_in_task_ = nullptr;
