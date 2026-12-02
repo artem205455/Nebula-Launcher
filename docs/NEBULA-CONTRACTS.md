@@ -157,42 +157,20 @@ update with a sentence instead of trusting nothing.
 | `nebula-verify` | Client `test` | the jar and its manifest describe each other |
 | `nebula-icon-check` | Launcher `build` | both EXE carry the installer's own icon |
 
-## 9. The licence and its ticket
+## 9. No licence
 
-| Path | Written by | Read by |
-| --- | --- | --- |
-| `<gamedir>/.nebula/licence.json` | Launcher (`Nebula.Skins` `licence.write`) | Client (`Licence`) |
+The product is free, so there is no licence document and no ticket: the
+launcher writes no `<gamedir>/.nebula/licence.json`, and the client verifies
+nothing on launch. A launch asks nothing of the licence service, so no key, no
+seat, no revocation and no expiry can refuse one; the only gate a launch
+passes is the Microsoft sign-in, and it is the game's own.
 
-`licence.json` is one document and nothing else:
-
-```json
-{"schema":1,"device":"<sha256 hex>","ticket":"<payload>.<signature>"}
-```
-
-The two segments are base64url without padding, and the payload is the licence
-service's own, signed with a key only the deployment holds (`Nebula-Installer`
-`skins/internal/licence`):
-
-```json
-{"schema":1,"subject":"<nebula uuid>","device":"<sha256 hex>","licence":<id>,
- "issuedAt":<unix>,"expiresAt":<unix>}
-```
-
-`device` is the SHA-256 of this machine's identifier, hashed a second time: the
-launcher sends the first hash as `deviceId`, the service hashes what it is sent,
-and a ticket that names another device is refused by the launcher and by the
-client. The two pinned forms are one key — hex `840364d5…0668` in the launcher,
-base64 `hANk1X6z…Bmg=` in the client — and `licence-key-pair` proves it.
-
-A launch asks the service for the licence, then for the ticket, and verifies it
-before the run slot is taken (`licence_gate`): no key, no account, a revoked
-licence, a seat limit, an unreachable service and a ticket for another device
-each refuse the launch with their own sentence, and none of them leaves a file.
-A sign-out and an account switch drop the ticket and remove the file; a ticket
-that runs out while the game is open is the client's own state.
+`<gamedir>/.nebula/nebula.json` is the one file the launcher writes for the
+mod: the Nebula UUID, the type of the account (a Nebula Account or a
+Microsoft one), the Minecraft profile, the API base and, for a Microsoft
+account, the official skin and cape addresses the launcher recorded. The mod
+draws each player by their own type: the catalog's cosmetics for a Nebula
+Account, Mojang's own for a Microsoft one.
 
 Real OAuth, a real Minecraft launch, the HUD and ClickGUI, skins, servers and
-the updater need a Windows machine; no check above claims them. The licence's
-key belongs to a deployment and is not in any repository: `licence-ticket` signs
-with a test key, and a real launch with a real key is a machine that runs the
-service.
+the updater need a Windows machine; no check above claims them.
