@@ -2271,17 +2271,15 @@ class Core final : public nebula::Module {
       }
       return true;
     }
-    if (module_call("Nebula.Minecraft", "optifine.info",
-                    "{\"gameDir\":" + nebula::json_quote(game_dir_lockfree()) + "}", answer,
+    if (module_call("Nebula.Minecraft", "optifine.install",
+                    "{\\"gameDir\\":" + nebula::json_quote(game_dir_lockfree()) + "}", answer,
                     error) != NEBULA_OK) {
-      failure = error;
+      failure = error.empty() ? "OptiFine could not be installed automatically" : error;
       return false;
     }
     const auto document = nebula::parse_json(answer, nullptr);
     if (!document || !document->bool_or("installed", false)) {
-      failure =
-          "OptiFine is not installed: open the official page, download the file and choose it on "
-          "the Versions page";
+      failure = "OptiFine installation did not return a verified installed file";
       return false;
     }
     return true;
