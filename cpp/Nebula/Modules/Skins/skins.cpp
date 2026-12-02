@@ -236,6 +236,14 @@ bool valid_hex_digest(std::string_view value) {
   return true;
 }
 
+// The body of POST /v1/account/login: the nickname and the password, and
+// nothing else. It is built here so the suite checks its shape without a
+// service, and it is never written to the log.
+std::string login_body(const std::string& nick, const std::string& password) {
+  return "{\"nick\":" + nebula::json_quote(nick) + ",\"password\":" +
+         nebula::json_quote(password) + "}";
+}
+
 // The document the mod reads, from the values a caller knows: the Nebula UUID
 // and the API base are its own, and the Minecraft profile, the type of the
 // account and the two official addresses are written only when this launch is
@@ -441,7 +449,7 @@ class Skins final : public nebula::Module {
       error = "account.login needs the password";
       return NEBULA_E_ARGUMENT;
     }
-    std::string body = "{\"nick\":" + quote(nick) + ",\"password\":" + quote(password) + "}";
+    std::string body = login_body(nick, password);
     const std::string url = base + "/v1/account/login";
     std::string answer;
     const int32_t status = request("POST", url, "", body, "application/json", answer, error);
@@ -1079,6 +1087,13 @@ int32_t Skins::selftest(std::string& out, std::string& error) {
            nebula_body.find("officialCape") == std::string::npos &&
            nebula_body.find("minecraftUuid") == std::string::npos,
        "client-nebula");
+
+  // The login body: the two values the service reads, and no token of any kind.
+  const std::string login = login_body("Notch", "a password");
+  note(login.find("\"nick\":\"Notch\"") != std::string::npos &&
+           login.find("\"password\":\"a password\"") != std::string::npos &&
+           login.find("token") == std::string::npos,
+       "login-body");
 
   if (!failed.empty()) {
     error = "failed: " + failed;

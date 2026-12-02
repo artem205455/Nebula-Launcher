@@ -101,6 +101,13 @@ The launcher's part is a **linking code**, not a token:
    account — that profile's UUID and its official skin and cape; the mod reads
    public data only, so it needs no token.
 
+A Nebula Account is the second identity of §2.1: it signs in with its nickname
+and its password (`POST /v1/account/login`), and the game it starts is Minecraft's
+own offline mode. Its Minecraft UUID is version 3 of `OfflinePlayer:<nick>`, which
+every launcher computes the same way, and its cosmetics are the catalog's. It
+needs no Microsoft sign-in, no official Minecraft licence and no Nebula licence,
+and the two identities are never linked by the launcher.
+
 **Why this is not "auth moved to the server".** The launcher's login is
 untouched; the site has its own flow, on its own redirect URI, because a web app
 cannot use the launcher's loopback. The launcher never sends a Microsoft token
