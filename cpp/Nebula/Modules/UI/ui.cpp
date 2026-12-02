@@ -236,6 +236,25 @@ QString field(const JsonValue& value, const char* key) {
   return qt(value.string_or(key));
 }
 
+// Core and module errors cross the ABI as JSON strings. Some older paths wrap
+// an already-encoded error in another JSON object; show the actual message,
+// never the escaped transport envelope.
+QString detail_field(const JsonValue& value, const char* key) {
+  std::string message = value.string_or(key);
+  for (int depth = 0; depth < 4 && !message.empty(); ++depth) {
+    const auto parsed = nebula::parse_json(message, nullptr);
+    if (!parsed || !parsed->is_object()) break;
+    std::string nested;
+    for (const char* candidate : {"message", "detail", "error", "reason"}) {
+      nested = nebula::trim(parsed->string_or(candidate));
+      if (!nested.empty()) break;
+    }
+    if (nested.empty() || nested == message) break;
+    message = std::move(nested);
+  }
+  return qt(message);
+}
+
 bool flag(const JsonValue& value, const char* key, bool fallback = false) {
   return value.is_object() ? value.bool_or(key, fallback) : fallback;
 }
@@ -724,7 +743,7 @@ class LauncherWindow final : public QMainWindow {
     else if (!banner_->isVisible()) {
       banner_->setVisible(true);
       banner_title_->setText("The run stopped");
-      banner_text_->setText(field(run, "detail"));
+      banner_text_->setText(detail_field(run, "detail"));
     }
 
     // --- the four tiles ---------------------------------------------------
@@ -766,7 +785,7 @@ class LauncherWindow final : public QMainWindow {
     java_sub_->setText(java_found ? QStringLiteral("Minecraft 1.8.9 runs on Java 8")
                                   : QStringLiteral("Downloaded from Adoptium into this "
                                                    "launcher's own folder"));
-    java_problem_->setText(field(java, "problem"));
+    java_problem_->setText(detail_field(java, "problem"));
     java_problem_->setVisible(!java_found);
     java_path_->setText(field(java, "path"));
     const bool installing_java = working && stage == "java";
