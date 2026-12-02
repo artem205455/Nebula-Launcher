@@ -1,0 +1,16 @@
+# The release manifests are verified with public Ed25519 keys. A public key is not
+# a secret, and the generic-api-key rule reads a base64 constant standing next to
+# a name that says "key" as one. The two values below are the public halves of
+# `launcher-release-1` and `client-release-1`, published in this repository on
+# purpose: the launcher embeds them and the installer's keyring carries the first.
+# Nothing else is allowed through: a private key in any file is still a finding.
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "the public Ed25519 keys of the Nebula release manifests"
+regexes = [
+  '''QRLwl4JbczGKMglqb0FinCIuM6VvGzaxt\+k0jiac1zI=''',
+  '''vsrlW7yitFY3hf9pEyWdN56CBgJJl0FS/27V1KF1Ns0=''',
+]

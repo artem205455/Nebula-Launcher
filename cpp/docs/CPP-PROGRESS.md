@@ -245,6 +245,57 @@ The four jobs of the run for `dd35122`
 artefact `nebula-cpp-windows` of that run is 22 766 143 bytes in 22 files, and
 `SHA256SUMS` names exactly those.
 
+## The contract with the installer's release tool
+
+The three repositories meet at two documents, and both were checked against the
+code that produces them rather than against their descriptions.
+
+**The release manifest.** `Nebula-Installer`'s `nebula-release` signs one
+canonical document — fixed field order, the component and `package.sha256`
+normalised, an empty optional field left out — and writes the signature and the
+public key in base64. The launcher verified the manifest *as it arrived*,
+including `key_id` and in the document's own order, and handed a base64
+signature to `Nebula.Security`, which decodes hex. A genuine release could
+never verify, so the client update and the launcher's own update were dead
+ends. `Nebula.Core` now builds the installer's canonical bytes, converts a key
+or a signature written in base64 to hex before the module sees it, reads
+`released_at` as well as `releasedAt`, and defaults the two release addresses
+to the gateway the Skins API is published on. The launcher's own key — the
+public half of `launcher-release-1` from the installer's keyring — ships as
+`launcherKey`, because a public key is not a secret; the client's key belongs
+to its release and stays a setting. `Nebula.Core --selftest` proves both with
+two vectors: the exact bytes the installer's tool signs for one sample
+manifest, and a base64 key converted to the bytes it carries.
+
+**The client record.** `Nebula-Client`'s `integrity/InstallRecord` reads
+`jarSha256` — the digest of the installed jar, which is what it hashes its own
+file against — and treats `sha256` as the package's digest. The launcher wrote
+the jar's digest into `sha256` and no `jarSha256` at all, so the client
+reported an installation that had a record and no checksum manifest as having
+no recorded digest either. `Nebula.Minecraft` now writes `product`, `channel`,
+both digests and the jar's size, and `Nebula.Core` checks the jar against
+`jarSha256`, falling back to `sha256` for a record an earlier build wrote.
+
+What is still open in this contract:
+
+1. `client.install` unpacks the package into the game folder without listing
+   the archive's entries first. The package digest is checked, so the files are
+   the publisher's, but a package that carried a path outside
+   `mods/NebulaClient-*.jar` and `nebula-files.json` would write it; the
+   client's own preflight requires exactly those two, and the launcher does not
+   yet.
+2. The release check is posted to Core's own worker now, so the window keeps
+   drawing while the manifest is fetched; what the check answered arrives in the
+   state the window polls. The manifest is still verified on that worker and not
+   in a separate process, so a manifest that took minutes would keep the run bar
+   busy for that time.
+3. The installer's `docs/RELEASE.md` still publishes the release addresses as
+   `http://151.115.98.31:39080` and `…:39081`, while this launcher defaults
+   to the gateway host (`https://installer.nebula.xyz.ci:39079`). One of the two
+   is the address the product answers on, and only the owner can say which; the
+   launcher keeps the gateway because that is the host the Skins API already
+   answers on.
+
 ## What is left
 
 1. **The manual checks on Windows 11** in

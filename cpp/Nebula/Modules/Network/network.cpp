@@ -12,6 +12,9 @@
 // Commands:
 //   selftest                      a stored ZIP written and read back, CRC checked
 //   zip.extract {archive,dest}    safe extraction, limits, per-entry CRC
+//   zip.entries {archive}        what the archive holds
+//   zip.check   {entries,allow,maxFiles,maxBytes}  the release's own file list,
+//                                checked before anything is written
 //   http.fetch  {url,maxBytes}    a small document (a manifest, an API answer)
 //   http.request{method,url,headers,body,maxBytes}  one request with a body,
 //                                 which is what an OAuth token endpoint needs
@@ -22,6 +25,7 @@
 #include "puff.h"
 #include "text.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -598,6 +602,7 @@ class Network final : public nebula::Module {
     }
     if (command == "zip.extract") return zip_extract(*document, out, error);
     if (command == "zip.entries") return zip_entries(*document, out, error);
+    if (command == "zip.check") return zip_check(*document, out, error);
     if (command == "zip.read") return zip_read(*document, out, error);
     if (command == "http.fetch") return http_fetch(*document, out, error);
     if (command == "http.request") return http_request_command(*document, out, error);
@@ -639,8 +644,9 @@ class Network final : public nebula::Module {
       error = "the extracted file does not match what was put in the archive";
       return NEBULA_E_INTEGRITY;
     }
+    if (!check_contract(error)) return NEBULA_E_INTEGRITY;
     out = "{\"module\":\"Nebula.Network\",\"abi\":" + std::to_string(NEBULA_ABI_VERSION) +
-          ",\"zip\":true,\"bytes\":" + std::to_string(written) + "}";
+          ",\"zip\":true,\"contract\":true,\"bytes\":" + std::to_string(written) + "}";
     return NEBULA_OK;
   }
 
@@ -706,6 +712,160 @@ class Network final : public nebula::Module {
     if (!extract_zip(archive, destination, error, &written, skip)) return NEBULA_E_INTEGRITY;
     out = "{\"bytes\":" + std::to_string(written) + "}";
     return NEBULA_OK;
+  }
+
+  // One release's own file list, checked before a single byte is written to the
+  // game folder. A client package is two entries and nothing else, so a name that
+  // is absolute, carries a `..`, uses a backslash, is a folder, differs from
+  // another only in case, or is outside the contract is refused with its own
+  // sentence. Reading the list first is what makes an installation safe: after
+  // extraction the file is already on disk, and that is too late.
+  static int32_t zip_check(const JsonValue& args, std::string& out, std::string& error) {
+    const JsonValue* entries = args.get("entries");
+    if (entries == nullptr || !entries->is_array()) {
+      error = "zip.check needs the archive's entries as a list";
+      return NEBULA_E_ARGUMENT;
+    }
+    std::vector<std::string> allowed;
+    const JsonValue* allow = args.get("allow");
+    if (allow != nullptr && allow->is_array()) {
+      for (const JsonValue& entry : allow->array) {
+        if (entry.is_string()) allowed.push_back(entry.text);
+      }
+    }
+    const int64_t max_files = args.integer_or("maxFiles", 0);
+    const int64_t max_bytes = args.integer_or("maxBytes", 0);
+    std::vector<std::string> accepted;
+    int64_t total = 0;
+    std::string problem;
+    int64_t count = 0;
+    for (const JsonValue& entry : entries->array) {
+      if (!entry.is_object()) {
+        problem = "an entry of the archive is not an object";
+        break;
+      }
+      const std::string name = entry.string_or("name");
+      const int64_t bytes = entry.integer_or("bytes", 0);
+      ++count;
+      if (name.empty()) {
+        problem = "an entry of the archive has no name";
+        break;
+      }
+      if (name.find('\\') != std::string::npos) {
+        problem = "an entry names a Windows separator: " + name;
+        break;
+      }
+      if (name.front() == '/' || (name.size() > 1 && name[1] == ':')) {
+        problem = "an entry is an absolute path: " + name;
+        break;
+      }
+      if (entry.bool_or("dir", false)) {
+        problem = "the archive carries a folder, and a release carries files: " + name;
+        break;
+      }
+      bool escape = false;
+      size_t start = 0;
+      while (start <= name.size()) {
+        const size_t end = name.find('/', start);
+        const std::string part =
+            name.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        if (part == ".." || part == ".") {
+          escape = true;
+          break;
+        }
+        if (end == std::string::npos) break;
+        start = end + 1;
+      }
+      if (escape) {
+        problem = "an entry names something outside the folder it unpacks into: " + name;
+        break;
+      }
+      if (!allowed.empty() && std::find(allowed.begin(), allowed.end(), name) == allowed.end()) {
+        problem = "an entry is outside the release contract: " + name;
+        break;
+      }
+      const std::string folded = nebula::lower(name);
+      bool duplicate = false;
+      for (const std::string& kept : accepted) {
+        if (nebula::lower(kept) != folded) continue;
+        duplicate = true;
+        problem = kept == name ? "an entry is named twice: " + name
+                               : "two entries differ only in case: " + kept + " and " + name;
+        break;
+      }
+      if (duplicate) break;
+      if (bytes < 0) {
+        problem = "an entry names a size below zero: " + name;
+        break;
+      }
+      accepted.push_back(name);
+      total += bytes;
+    }
+    if (problem.empty() && max_files > 0 && count > max_files) {
+      problem = "the archive names " + std::to_string(count) + " files, the contract allows " +
+                std::to_string(max_files);
+    }
+    if (problem.empty() && max_bytes > 0 && total > max_bytes) {
+      problem = "the archive holds " + std::to_string(total) + " bytes, the contract allows " +
+                std::to_string(max_bytes);
+    }
+    if (!problem.empty()) {
+      error = problem;
+      return NEBULA_E_INTEGRITY;
+    }
+    out = "{\"ok\":true,\"files\":" + std::to_string(accepted.size()) +
+          ",\"bytes\":" + std::to_string(total) + "}";
+    return NEBULA_OK;
+  }
+
+  // The release check, run as its own vector: the two entries of a client
+  // package pass, and every way a package can leave the contract is refused.
+  bool check_contract(std::string& error) const {
+    auto check = [&error](const std::string& entries, const std::string& allow, int64_t max_files,
+                          int64_t max_bytes, bool expect_ok) {
+      const std::string text = "{\"entries\":" + entries + ",\"allow\":" + allow +
+                              ",\"maxFiles\":" + std::to_string(max_files) +
+                              ",\"maxBytes\":" + std::to_string(max_bytes) + "}";
+      const auto document = nebula::parse_json(text, nullptr);
+      if (!document) {
+        error = "a zip.check vector is not a JSON object";
+        return false;
+      }
+      std::string answer;
+      std::string refusal;
+      const int32_t status = zip_check(*document, answer, refusal);
+      if (expect_ok != (status == NEBULA_OK)) {
+        error = expect_ok ? "a release the contract allows was refused: " + refusal
+                          : "a release outside the contract was accepted";
+        return false;
+      }
+      return true;
+    };
+    const char* allow =
+        "[\"mods/NebulaClient-1.0.0.jar\",\"nebula-files.json\"]";
+    const std::string plain =
+        "[{\"name\":\"nebula-files.json\",\"bytes\":120},"
+        "{\"name\":\"mods/NebulaClient-1.0.0.jar\",\"bytes\":4096}]";
+    if (!check(plain, allow, 2, 8192, true)) return false;
+    if (!check("[{\"name\":\"saves/world/level.dat\",\"bytes\":1}]", allow, 0, 0, false)) {
+      return false;
+    }
+    if (!check("[{\"name\":\"../Nebula.exe\",\"bytes\":1}]", allow, 0, 0, false)) return false;
+    if (!check("[{\"name\":\"mods\\\\NebulaClient-1.0.0.jar\",\"bytes\":1}]", allow, 0, 0, false)) {
+      return false;
+    }
+    if (!check("[{\"name\":\"/mods/NebulaClient-1.0.0.jar\",\"bytes\":1}]", allow, 0, 0, false)) {
+      return false;
+    }
+    if (!check("[{\"name\":\"mods\",\"bytes\":0,\"dir\":true}]", allow, 0, 0, false)) return false;
+    if (!check("[{\"name\":\"nebula-files.json\",\"bytes\":1},"
+                "{\"name\":\"NEBULA-FILES.JSON\",\"bytes\":1}]",
+                allow, 0, 0, false)) {
+      return false;
+    }
+    if (!check(plain, allow, 1, 0, false)) return false;
+    if (!check(plain, allow, 0, 100, false)) return false;
+    return true;
   }
 
   // What an archive holds: the names the launcher can then read one at a time,
