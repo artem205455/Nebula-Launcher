@@ -2998,7 +2998,7 @@ class Core final : public nebula::Module {
       uuid = nebula::trim(account_.string_or("uuid"));
       account_type = nebula::lower(nebula::trim(account_.string_or("accountType")));
       client_version = nebula::trim(client_.string_or("version"));
-      client_digest = nebula::trim(client_.string_or("sha256"));
+      client_digest = nebula::trim(client_.string_or("jarSha256"));
       memory = settings_.integer_or("memoryMB", 2048);
       width = settings_.integer_or("windowWidth", 854);
       height = settings_.integer_or("windowHeight", 480);
@@ -3193,25 +3193,99 @@ class Core final : public nebula::Module {
       return {};
     }
     if (step == "client") {
-      const std::string version = nebula::trim(launch_args_.string_or("clientVersion"));
-      const std::string digest = nebula::lower(nebula::trim(launch_args_.string_or("clientSha256")));
-      if (version.empty() || digest.empty()) {
-        failure = "the client's version and digest are not known";
+      // Play owns the complete first-run path. It verifies the signed release,
+      // checks the installed jar against its jar digest, and downloads the
+      // package when it is missing, damaged or behind the stable release.
+      JsonValue release_args = object_value();
+      set_field(release_args, "component", text_value("client"));
+      std::string release_text;
+      std::string release_error;
+      if (update_check_now(release_args, release_text, release_error) != NEBULA_OK) {
+        failure = release_error.empty() ? "the signed client release could not be checked"
+                                        : release_error;
         return failure;
       }
-      std::string error;
-      if (module_call("Nebula.Minecraft", "client.check",
-                       "{\"gameDir\":" + nebula::json_quote(game_dir) +
-                           ",\"version\":" + nebula::json_quote(version) +
-                           ",\"sha256\":" + nebula::json_quote(digest) + "}",
-                       answer, error) != NEBULA_OK) {
-        failure = error;
+      const auto release = nebula::parse_json(release_text, nullptr);
+      const JsonValue* package = release && release->is_object() ? release->get("package") : nullptr;
+      const std::string latest = release && release->is_object()
+                                     ? nebula::trim(release->string_or("latest"))
+                                     : std::string();
+      const std::string package_url =
+          package != nullptr && package->is_object() ? nebula::trim(package->string_or("url"))
+                                                      : std::string();
+      const std::string package_digest =
+          package != nullptr && package->is_object()
+              ? nebula::lower(nebula::trim(package->string_or("sha256")))
+              : std::string();
+      const int64_t package_size =
+          package != nullptr && package->is_object() ? package->integer_or("size", 0) : 0;
+      if (latest.empty() || package_url.empty() || !nebula::is_hex_digest(package_digest) ||
+          package_size <= 0) {
+        failure = release && release->is_object()
+                      ? release->string_or("message", "the signed client release has no usable package")
+                      : "the signed client release is not a valid document";
         return failure;
       }
-      const auto document = nebula::parse_json(answer, nullptr);
-      if (!document || !document->bool_or("healthy", false)) {
-        failure = "the installed client does not match its digest";
-        return failure;
+
+      std::string installed_version = nebula::trim(launch_args_.string_or("clientVersion"));
+      std::string installed_digest =
+          nebula::lower(nebula::trim(launch_args_.string_or("clientSha256")));
+      bool healthy = false;
+      if (!installed_version.empty() && nebula::is_hex_digest(installed_digest)) {
+        std::string check_answer;
+        std::string check_error;
+        if (module_call("Nebula.Minecraft", "client.check",
+                        "{\"gameDir\":" + nebula::json_quote(game_dir) +
+                            ",\"version\":" + nebula::json_quote(installed_version) +
+                            ",\"sha256\":" + nebula::json_quote(installed_digest) + "}",
+                        check_answer, check_error) == NEBULA_OK) {
+          const auto check = nebula::parse_json(check_answer, nullptr);
+          healthy = check && check->bool_or("healthy", false);
+        }
+      }
+
+      const bool update_available = release->bool_or("available", false);
+      if (!healthy || update_available) {
+        if (cancel_requested_) {
+          failure = "the run was cancelled";
+          return failure;
+        }
+        publish("client", 0, "downloading Nebula Client " + latest);
+        JsonValue install_args = object_value();
+        set_field(install_args, "gameDir", text_value(game_dir));
+        set_field(install_args, "url", text_value(package_url));
+        set_field(install_args, "sha256", text_value(package_digest));
+        set_field(install_args, "size", integer_value(package_size));
+        set_field(install_args, "version", text_value(latest));
+        std::string install_answer;
+        std::string install_error;
+        if (module_call("Nebula.Minecraft", "client.install", nebula::json_write(install_args),
+                        install_answer, install_error) != NEBULA_OK) {
+          failure = install_error.empty() ? "the Nebula Client package could not be installed"
+                                          : install_error;
+          return failure;
+        }
+        const auto installed = nebula::parse_json(install_answer, nullptr);
+        const std::string installed_digest =
+            installed ? nebula::lower(nebula::trim(installed->string_or("sha256"))) : std::string();
+        const std::string installed_name =
+            installed ? nebula::trim(installed->string_or("version")) : std::string();
+        if (installed_name.empty() || !nebula::is_hex_digest(installed_digest)) {
+          failure = "the installed client did not return a verified jar digest";
+          return failure;
+        }
+        {
+          std::lock_guard<std::mutex> lock(run_mutex_);
+          set_field(launch_args_, "clientVersion", text_value(installed_name));
+          set_field(launch_args_, "clientSha256", text_value(installed_digest));
+        }
+        std::string refresh_error;
+        if (refresh_locked(refresh_error) != NEBULA_OK) {
+          failure = refresh_error.empty() ? "the installed client state could not be refreshed"
+                                          : refresh_error;
+          return failure;
+        }
+        host().emit("core:state", state_json());
       }
       return {};
     }
