@@ -1356,7 +1356,7 @@ class LauncherWindow final : public QMainWindow {
     // --- the hero ---------------------------------------------------------
     auto* hero = new QWidget();
     hero->setObjectName("hero");
-    hero->setMinimumHeight(196);
+    hero->setMinimumHeight(224);
     auto* hero_layout = new QHBoxLayout(hero);
     hero_layout->setContentsMargins(26, 22, 26, 22);
     hero_layout->setSpacing(24);
@@ -1381,24 +1381,6 @@ class LauncherWindow final : public QMainWindow {
     hero_sign_in_ = button("Sign in with Microsoft", true);
     hero_sign_out_ = button("Sign out");
     hero_sign_out_->setVisible(false);
-    // The Nebula Account form: a nickname, a password and one button. It is the
-    // second way to sign in, not a second interface: the one command of Core,
-    // with the two values that account proves.
-    named_nick_ = new QLineEdit(this);
-    named_nick_->setPlaceholderText(QStringLiteral("Nebula Account nickname"));
-    named_password_ = new QLineEdit(this);
-    named_password_->setEchoMode(QLineEdit::Password);
-    named_password_->setPlaceholderText(QStringLiteral("password"));
-    named_button_ = button("Sign in with a Nebula Account");
-    named_error_ = new QLabel(this);
-    named_error_->setWordWrap(true);
-    QObject::connect(named_button_, &QPushButton::clicked, this, [this] { sign_in_named(); });
-    QObject::connect(named_password_, &QLineEdit::returnPressed, this,
-                     [this] { sign_in_named(); });
-    identity->addWidget(named_nick_);
-    identity->addWidget(named_password_);
-    identity->addWidget(named_button_);
-    identity->addWidget(named_error_);
     QObject::connect(hero_sign_in_, &QPushButton::clicked, this, [this] {
       act(field(node("signIn"), "state") == "waiting" ? "account.cancel" : "account.signin", "{}");
     });
@@ -1407,6 +1389,30 @@ class LauncherWindow final : public QMainWindow {
     identity->addWidget(hero_sign_in_);
     identity->addWidget(hero_sign_out_);
     left->addLayout(identity);
+
+    // The two account providers have their own row. This keeps the Microsoft
+    // action beside the profile while the Nebula Account fields stay readable
+    // instead of being squeezed into the identity line.
+    auto* named_row = new QHBoxLayout();
+    named_row->setSpacing(8);
+    named_nick_ = new QLineEdit(this);
+    named_nick_->setMinimumWidth(120);
+    named_nick_->setPlaceholderText(QStringLiteral("Nebula Account nickname"));
+    named_password_ = new QLineEdit(this);
+    named_password_->setMinimumWidth(110);
+    named_password_->setEchoMode(QLineEdit::Password);
+    named_password_->setPlaceholderText(QStringLiteral("Password"));
+    named_button_ = button("Nebula Account");
+    named_error_ = new QLabel(this);
+    named_error_->setWordWrap(true);
+    QObject::connect(named_button_, &QPushButton::clicked, this, [this] { sign_in_named(); });
+    QObject::connect(named_password_, &QLineEdit::returnPressed, this,
+                     [this] { sign_in_named(); });
+    named_row->addWidget(named_nick_, 1);
+    named_row->addWidget(named_password_, 1);
+    named_row->addWidget(named_button_);
+    left->addLayout(named_row);
+    left->addWidget(named_error_);
 
     auto* tags = new QHBoxLayout();
     tags->setSpacing(6);
