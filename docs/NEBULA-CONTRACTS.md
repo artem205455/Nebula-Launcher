@@ -156,8 +156,6 @@ update with a sentence instead of trusting nothing.
 | `zip.check` vectors | `Nebula.Network` selftest (CTest) | every archive outside the contract is refused before writing |
 | `nebula-verify` | Client `test` | the jar and its manifest describe each other |
 | `nebula-icon-check` | Launcher `build` | both EXE carry the installer's own icon |
-| `licence-ticket` | `nebula-tests` (CTest) | a ticket signed with a test key is accepted by the launch's own verification, and a changed signature, another account, another device, an expiry, another schema and a key this build does not pin are each refused |
-| `licence-key-pair` | same | the base64 key the client pins and the hex key the launcher pins are the same 32 bytes |
 
 ## 9. The licence and its ticket
 

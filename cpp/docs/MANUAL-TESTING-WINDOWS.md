@@ -68,15 +68,13 @@ explainable, so keep it with any report.
 | Close the launcher and start it again | The account is still there (the refresh token renews the chain without a browser) |
 | **Sign out** | The account is gone from the window, and `%LOCALAPPDATA%\Nebula\vault\account-<uuid>` is gone |
 | Sign in with two accounts, use the switcher | The game launches as the account that is active; the switcher is still filled after a restart because the names are saved in `launcher.json` and the sessions are in the vault |
-| A licence service that issues tickets: **Play** | `<gamedir>\.nebula\licence.json` is written, and the launcher does not start the game until the ticket it carries has been verified |
-| Open that file | `{"schema":1,"device":"<64 hex>","ticket":"<payload>.<signature>"}`, and no key and no seed |
-| Revoke the licence in the service, then **Play** | The launch is refused with "this licence is revoked", and `<gamedir>\.nebula\licence.json` does not exist |
-| Take every seat with other devices, then **Play** | The launch is refused with "every seat of this licence is taken; revoke a device first" |
-| A service whose key is not the one this build pins | **Play** is refused with "the licence service signs with another key than this build pins" |
-| Stop the licence service, then **Play** | The launch is refused: "the licence service could not be reached", and no ticket is left in the game folder |
-| Rename `Nebula.Skins.dll`, then **Play** | The launch is refused rather than started without a ticket, and the missing module is named |
-| **Sign out** with a ticket in the game folder | The ticket file goes with the account, and the next launch asks the service again |
-| Use the switcher to another account | The previous account's ticket file is removed before the switch, and the new account's ticket is fetched at the next launch |
+| A licence service that issues tickets: **Play** | The game starts: the product is free, and no ticket and no `<gamedir>\.nebula\licence.json` stand between the button and the game |
+| Revoke anything in a service, then **Play** | The game starts, because no service decides whether a launch happens |
+| Take every seat of an account with other devices, then **Play** | The game starts, because no seat limits a launch |
+| Stop every Nebula service, then **Play** | The game starts: a catalogue that cannot be reached leaves the game's own skins |
+| Rename `Nebula.Skins.dll`, then **Play** | The launch is refused and the missing module is named |
+| **Sign out** | The account is gone; the game's own cosmetics are drawn, and nothing else changes |
+| Use the switcher to another account | The account changes and the next launch is that account's |
 
 ## 3. Java, Minecraft 1.8.9 and Forge
 

@@ -5,7 +5,6 @@
 // 180-4 SHA-256/SHA-512, an IEEE 802.3 CRC-32 — not a value this repository
 // produced and then compared with itself.
 #include "hash.hpp"
-#include "licence.hpp"
 #include "text.hpp"
 
 #include <cstdint>
@@ -150,173 +149,6 @@ void test_ed25519() {
   check(!keyring_configured(""), "an empty keyring is not configured");
 }
 
-void test_licence() {
-  using namespace nebula;
-
-  // RFC 8032, section 7.1, TEST 1: the seed, its public key and the signature
-  // of the empty message. The signer exists only in a test build, and it is
-  // checked against the published values before it signs a ticket, so a broken
-  // field or group operation fails here rather than in a ticket check.
-  const std::string rfc_seed =
-      "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
-  check_equal(ed25519_public_key_hex(rfc_seed),
-              "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
-              "RFC 8032 TEST 1's public key is derived from its seed");
-  std::string rfc_signature;
-  check(ed25519_sign_hex(rfc_seed, "", rfc_signature), "the empty message is signed");
-  check_equal(rfc_signature,
-              "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc"
-              "61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b",
-              "RFC 8032 TEST 1's signature is reproduced");
-
-  // The test key: this repository's own, named for what it is, pinned by no
-  // build and used to sign these tickets and nothing else. The production key
-  // never signs anything here.
-  const std::string seed_text = "nebula licence test key 00000001";
-  check(seed_text.size() == 32, "the test seed is 32 bytes");
-  const std::string seed = hex_encode(seed_text);
-  const std::string key = ed25519_public_key_hex(seed);
-  check(licence_key_shape(key), "the test key has the shape a build pins");
-  check(key != kLicencePublicKey, "the test key is not the pinned one");
-  check(licence_key_shape(kLicencePublicKey), "the pinned key has the shape it is read with");
-  // The two pinned forms are one key: the base64 the mod compiles into its
-  // build, and the hex this build pins, are the same 32 bytes. A pair that
-  // drifted apart is a launcher and a mod that never agree on a ticket.
-  check_equal(licence_key_hex("hANk1X6zohETYR7vRhyRrKSu6NwKdB6qzRKUo26ABmg="),
-              std::string(kLicencePublicKey),
-              "the base64 key and the hex key are one key");
-  check(licence_key_hex("not a key").empty(), "a value that is not a key is refused");
-
-  // A ticket is `<payload base64url>.<signature base64url>`, signed over the
-  // encoded payload — the bytes the verification hashes.
-  const auto base64url = [](std::string_view bytes) {
-    static const char* digits =
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    std::string out;
-    uint32_t buffer = 0;
-    int bits = 0;
-    for (char c : bytes) {
-      buffer = (buffer << 8) | static_cast<uint32_t>(static_cast<unsigned char>(c));
-      bits += 8;
-      while (bits >= 6) {
-        bits -= 6;
-        out += digits[(buffer >> bits) & 0x3F];
-      }
-    }
-    if (bits > 0) out += digits[(buffer << (6 - bits)) & 0x3F];
-    return out;
-  };
-  const auto document = [](const std::string& account, const std::string& device_hex,
-                            long long expires) {
-    return std::string("{\"schema\":1,\"subject\":\"") + account + "\",\"device\":\"" +
-           device_hex + "\",\"expiresAt\":" + std::to_string(expires) + "}";
-  };
-  const auto ticket_for = [&](const std::string& signing_seed,
-                               const std::string& payload) {
-    const std::string encoded = base64url(payload);
-    std::string signature_hex;
-    if (!ed25519_sign_hex(signing_seed, encoded, signature_hex)) return std::string();
-    std::vector<uint8_t> bytes;
-    if (!hex_decode(signature_hex, bytes)) return std::string();
-    return encoded + "." + base64url(std::string(bytes.begin(), bytes.end()));
-  };
-
-  const std::string account = "7c9e6679-7425-40de-944b-e07b7a56f9d2";
-  const std::string device = "device-one";
-  const std::string device_hex = Sha256::hex(device);
-  const auto now = static_cast<long long>(std::time(nullptr));
-  std::string seen;
-  std::string why;
-
-  // A valid ticket, signed by the test key for this account, this device and a
-  // time five minutes ahead.
-  const std::string ticket = ticket_for(seed, document(account, device_hex, now + 300));
-  check(!ticket.empty(), "a ticket is signed");
-  seen.clear();
-  why.clear();
-  check(licence_ticket_verify(ticket, key, account, device, seen, why),
-        "a valid ticket verifies");
-  check_equal(seen, device_hex, "the ticket's device is the SHA-256 it names");
-  check(why.empty(), "a valid ticket says nothing");
-
-  // A signature that was changed: one character of the first signature byte,
-  // which is not a padding bit.
-  {
-    std::string tampered = ticket;
-    const size_t dot = tampered.find('.');
-    check(dot != std::string::npos, "the ticket has two segments");
-    if (dot != std::string::npos && dot + 1 < tampered.size()) {
-      tampered[dot + 1] = tampered[dot + 1] == 'A' ? 'B' : 'A';
-      check(!licence_ticket_verify(tampered, key, account, device, seen, why) && !why.empty(),
-            "a changed signature is refused");
-    }
-  }
-
-  // A ticket signed by another key: a test key the launcher does not pin, and
-  // a signature that is well formed but wrong.
-  {
-    const std::string other_seed_text = "nebula licence test key 00000002";
-    const std::string other_seed = hex_encode(other_seed_text);
-    const std::string other_ticket = ticket_for(other_seed, document(account, device_hex, now + 300));
-    check(!licence_ticket_verify(other_ticket, key, account, device, seen, why),
-          "a ticket signed by another key is refused");
-  }
-
-  // Another account, another device.
-  check(!licence_ticket_verify(ticket, key, "another-account", device, seen, why),
-        "a ticket for another account is refused");
-  check(!licence_ticket_verify(ticket, key, account, "device-two", seen, why),
-        "a ticket for another device is refused");
-
-  // An expiry that has passed, and expiries that are not a time at all.
-  {
-    const std::string expired = ticket_for(seed, document(account, device_hex, now - 60));
-    seen.clear();
-    why.clear();
-    check(!licence_ticket_verify(expired, key, account, device, seen, why) &&
-              why.find("expired") != std::string::npos,
-          "an expired ticket is refused as expired");
-    const std::string zero = ticket_for(seed, document(account, device_hex, 0));
-    check(!licence_ticket_verify(zero, key, account, device, seen, why),
-          "a zero expiry is refused");
-    const std::string negative = ticket_for(seed, document(account, device_hex, -1));
-    check(!licence_ticket_verify(negative, key, account, device, seen, why),
-          "a negative expiry is refused");
-  }
-
-  // A schema this build does not read, and a payload that is not an object.
-  {
-    const std::string other_schema = ticket_for(
-        seed, "{\"schema\":2,\"subject\":\"" + account + "\",\"device\":\"" + device_hex +
-                  "\",\"expiresAt\":" + std::to_string(now + 300) + "}");
-    check(!licence_ticket_verify(other_schema, key, account, device, seen, why),
-          "another schema is refused");
-    const std::string garbage = ticket_for(seed, "not a ticket document");
-    check(!licence_ticket_verify(garbage, key, account, device, seen, why),
-          "a payload that is not an object is refused");
-  }
-
-  // No pinned key, an empty ticket, and a ticket whose shape is wrong.
-  check(!licence_ticket_verify(ticket, "", account, device, seen, why) &&
-            !why.empty(),
-        "a build with no key refuses every ticket");
-  check(!licence_ticket_verify("", key, account, device, seen, why), "an empty ticket is refused");
-  check(!licence_ticket_verify("not a ticket", key, account, device, seen, why),
-        "a ticket that is not two segments is refused");
-  check(!licence_ticket_verify("cGF5bG9hZA.Zm9v", key, account, device, seen, why),
-        "a signature that is not 64 bytes is refused");
-
-  // The service's answers, said as the licence states the window shows. A
-  // revoked licence is one of them: no ticket verifies against it, and the
-  // state it maps to is the one a launch refuses on.
-  check_equal(licence_state_for("licence_revoked"), "revoked", "a revoked licence");
-  check_equal(licence_state_for("licence_not_found"), "not_activated",
-              "an account with no licence");
-  check_equal(licence_state_for("seat_limit"), "seat_limit", "every seat taken");
-  check_equal(licence_state_for("licence_unavailable"), "no_key", "a service with no key");
-  check(!licence_sentence_for("licence_revoked").empty(), "a revoked licence is explained");
-}
-
 }  // namespace
 
 int main() {
@@ -326,7 +158,6 @@ int main() {
   test_json();
   test_digests();
   test_ed25519();
-  test_licence();
   if (failures == 0) {
     std::printf("nebula-tests: every check passed\n");
     return 0;

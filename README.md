@@ -81,8 +81,8 @@ bootstrap then has to accept.
 no GitHub-hosted runner:
 
 * `test` — the native GCC build with warnings as errors, `ctest` (the shared
-  vectors, the manifest fixture, the licence tickets, and `Nebula.exe --selftest`,
-  which loads every module through the C ABI and runs its own `selftest`);
+  vectors, the manifest fixture, and `Nebula.exe --selftest`, which loads every
+  module through the C ABI and runs its own `selftest`);
 * `build` — the same tree cross-compiled for Windows x64 against Qt 6, the
   manifest written against those files, `objdump` proving every DLL exports
   exactly the five ABI symbols and is not an empty stub, and the package
