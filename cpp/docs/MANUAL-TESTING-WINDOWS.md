@@ -57,7 +57,7 @@ explainable, so keep it with any report.
 | Rename `Nebula.Core.dll`, start again | A dialog names the missing module and offers `Nebula-Setup.exe`; the launcher does **not** open half a window |
 | Put the file back, start again | The window opens normally |
 
-## 2. Microsoft sign-in and the licence
+## 2. Microsoft sign-in and the game folder
 
 | Step | Expected |
 | --- | --- |

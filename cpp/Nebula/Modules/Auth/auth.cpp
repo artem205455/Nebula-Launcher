@@ -314,8 +314,25 @@ bool normalise_uuid(std::string_view raw, std::string& out) {
   return true;
 }
 
+// The address of the one ACTIVE texture of a profile's list: the skin's list is
+// `skins` and the cape's is `capes`, and a list this build cannot read leaves
+// the address empty rather than believed.
+void texture_url(const JsonValue* list, std::string& url) {
+  url.clear();
+  if (list == nullptr || !list->is_array()) return;
+  for (const JsonValue& entry : list->array) {
+    if (!entry.is_object()) continue;
+    if (!nebula::equal_fold(nebula::trim(entry.string_or("state")), "ACTIVE")) continue;
+    const std::string address = nebula::trim(entry.string_or("url"));
+    if (nebula::starts_with(address, "https://")) {
+      url = address;
+      break;
+    }
+  }
+}
+
 bool parse_profile(const std::string& text, std::string& uuid, std::string& name,
-                   std::string& skin, std::string& error) {
+                   std::string& skin, std::string& cape, std::string& error) {
   const auto document = nebula::parse_json(text, nullptr);
   if (!document || !document->is_object()) {
     error = "the profile answer is not a JSON object";
@@ -330,19 +347,8 @@ bool parse_profile(const std::string& text, std::string& uuid, std::string& name
     error = "the profile carries no name";
     return false;
   }
-  skin.clear();
-  const JsonValue* skins = document->get("skins");
-  if (skins != nullptr && skins->is_array()) {
-    for (const JsonValue& entry : skins->array) {
-      if (!entry.is_object()) continue;
-      if (!nebula::equal_fold(nebula::trim(entry.string_or("state")), "ACTIVE")) continue;
-      const std::string url = entry.string_or("url");
-      if (nebula::starts_with(url, "http")) {
-        skin = url;
-        break;
-      }
-    }
-  }
+  texture_url(document->get("skins"), skin);
+  texture_url(document->get("capes"), cape);
   return true;
 }
 
@@ -663,16 +669,19 @@ class Auth final : public nebula::Module {
       return NEBULA_E_ARGUMENT;
     }
 
-    // The profile: the name, the UUID and the skin the game shows.
+    // The profile: the name, the UUID, the skin and the cape Mojang draws for
+    // this account, which are the ones a Microsoft-account launch passes on.
     status = call_network("GET", kProfileURL, bearer, "", answer, error);
     if (status != NEBULA_OK) return status;
     std::string uuid;
     std::string name;
     std::string skin;
-    if (!parse_profile(answer, uuid, name, skin, error)) return NEBULA_E_INTEGRITY;
+    std::string cape;
+    if (!parse_profile(answer, uuid, name, skin, cape, error)) return NEBULA_E_INTEGRITY;
 
     out = "{\"profile\":{\"id\":" + nebula::json_quote(uuid) + ",\"name\":" +
           nebula::json_quote(name) + ",\"skin\":" + nebula::json_quote(skin) +
+          ",\"cape\":" + nebula::json_quote(cape) +
           "},\"minecraft\":{\"token\":" + nebula::json_quote(minecraft_token) +
           ",\"expiresIn\":" + std::to_string(expires_in) + "},\"xuid\":" +
           nebula::json_quote(user_hash) + ",\"entitled\":true}";
@@ -921,13 +930,21 @@ class Auth final : public nebula::Module {
     std::string uuid;
     std::string name;
     std::string skin;
+    std::string cape;
     note(parse_profile(
              "{\"id\":\"069a79f444e94726a5befca90e38aaf5\",\"name\":\"Notch\","
-             "\"skins\":[{\"state\":\"ACTIVE\",\"url\":\"http://textures.minecraft.net/x\"}]}",
-             uuid, name, skin, error) &&
+             "\"skins\":[{\"state\":\"ACTIVE\",\"url\":\"https://textures.minecraft.net/skin\"}],"
+             "\"capes\":[{\"state\":\"ACTIVE\",\"url\":\"https://textures.minecraft.net/cape\"},"
+             "{\"state\":\"INACTIVE\",\"url\":\"https://textures.minecraft.net/old\"}]}",
+             uuid, name, skin, cape, error) &&
              uuid == "069a79f4-44e9-4726-a5be-fca90e38aaf5" && name == "Notch" &&
-             nebula::starts_with(skin, "http"),
+             nebula::starts_with(skin, "http") &&
+             cape == "https://textures.minecraft.net/cape",
          "profile");
+    note(parse_profile("{\"id\":\"069a79f444e94726a5befca90e38aaf5\",\"name\":\"Notch\"}",
+                       uuid, name, skin, cape, error) &&
+             skin.empty() && cape.empty(),
+         "profile-no-cosmetics");
     note(!normalise_uuid("not-a-uuid", uuid), "uuid");
     note(uuid_text("ff21113e-815a-4837-bd33-5b32978c4e19"), "uuid-dashed");
 

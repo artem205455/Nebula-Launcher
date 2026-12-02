@@ -96,8 +96,10 @@ The launcher's part is a **linking code**, not a token:
    confirmed;
 4. the launcher polls `GET /v1/link/{state}`; it receives the Nebula UUID and a
    token pair **once**, and stores the pair with DPAPI as its own `skins` record;
-5. the launcher writes `<gamedir>/.nebula/nebula.json` with `nebulaUuid` and the
-   API base; the mod reads public data only, so it needs no token.
+5. the launcher writes `<gamedir>/.nebula/nebula.json` with `nebulaUuid`, the API
+   base, the Minecraft profile and the type of the account, and — for a Microsoft
+   account — that profile's UUID and its official skin and cape; the mod reads
+   public data only, so it needs no token.
 
 **Why this is not "auth moved to the server".** The launcher's login is
 untouched; the site has its own flow, on its own redirect URI, because a web app

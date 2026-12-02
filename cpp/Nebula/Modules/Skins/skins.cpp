@@ -229,6 +229,29 @@ bool valid_hex_digest(std::string_view value) {
   return true;
 }
 
+// The document the mod reads, from the values a caller knows: the Nebula UUID
+// and the API base are its own, and the Minecraft profile, the type of the
+// account and the two official addresses are written only when this launch is
+// one. A value that is not known is left out, so the mod never draws a guess.
+std::string client_body(const std::string& uuid, const std::string& base,
+                         const std::string& nick, const std::string& minecraft_uuid,
+                         const std::string& type, const std::string& official_skin,
+                         const std::string& official_cape) {
+  std::string body = "{\"schema\":2,\"nebulaUuid\":" + nebula::json_quote(uuid) +
+                     ",\"apiBase\":" + nebula::json_quote(base);
+  if (!nick.empty()) body += ",\"minecraftNick\":" + nebula::json_quote(nick);
+  if (!minecraft_uuid.empty()) body += ",\"minecraftUuid\":" + nebula::json_quote(minecraft_uuid);
+  if (!type.empty()) body += ",\"accountType\":" + nebula::json_quote(type);
+  if (!official_skin.empty()) {
+    body += ",\"officialSkin\":" + nebula::json_quote(official_skin);
+  }
+  if (!official_cape.empty()) {
+    body += ",\"officialCape\":" + nebula::json_quote(official_cape);
+  }
+  body += "}";
+  return body;
+}
+
 std::string trim_base(std::string_view base) {
   std::string text = nebula::trim(base);
   while (!text.empty() && text.back() == '/') text.pop_back();
@@ -741,6 +764,8 @@ class Skins final : public nebula::Module {
     const std::string uuid = nebula::lower(nebula::trim(args.string_or("nebulaUuid")));
     const std::string base = trim_base(args.string_or("apiBase"));
     const std::string nick = nebula::trim(args.string_or("minecraftNick"));
+    const std::string minecraft_uuid =
+        nebula::lower(nebula::trim(args.string_or("minecraftUuid")));
     const std::string type = nebula::lower(nebula::trim(args.string_or("accountType")));
     const std::string official_skin = nebula::trim(args.string_or("officialSkin"));
     const std::string official_cape = nebula::trim(args.string_or("officialCape"));
@@ -758,6 +783,10 @@ class Skins final : public nebula::Module {
     }
     if (!nick.empty() && !valid_nick(nick)) {
       error = "the Minecraft profile is not a Minecraft name: " + nick;
+      return NEBULA_E_ARGUMENT;
+    }
+    if (!minecraft_uuid.empty() && !valid_uuid(minecraft_uuid)) {
+      error = "the Minecraft profile UUID is not a UUID: " + minecraft_uuid;
       return NEBULA_E_ARGUMENT;
     }
     // The identity this launch is, and the official addresses it recorded: a
@@ -784,21 +813,8 @@ class Skins final : public nebula::Module {
       error = "the game folder cannot be written: " + filesystem_error.message();
       return NEBULA_E_IO;
     }
-    std::string body = "{\"schema\":2,\"nebulaUuid\":" + quote(uuid) +
-                       ",\"apiBase\":" + quote(base);
-    if (!nick.empty()) {
-      body += ",\"minecraftNick\":" + quote(nick);
-    }
-    if (!type.empty()) {
-      body += ",\"accountType\":" + quote(type);
-    }
-    if (!official_skin.empty()) {
-      body += ",\"officialSkin\":" + quote(official_skin);
-    }
-    if (!official_cape.empty()) {
-      body += ",\"officialCape\":" + quote(official_cape);
-    }
-    body += "}";
+    std::string body = client_body(uuid, base, nick, minecraft_uuid, type, official_skin,
+                                    official_cape);
     const std::string temporary = folder + ".tmp";
     {
       std::ofstream stream(nebula::fs_path(temporary), std::ios::binary | std::ios::trunc);
@@ -975,6 +991,32 @@ int32_t Skins::selftest(std::string& out, std::string& error) {
                "player_not_found" &&
            refusal_reason("", 500) == "the Skins service answered 500",
        "refusal-code");
+
+  // The document the mod reads: the type of the account, the Minecraft profile
+  // and the two official addresses of it are written, and a Nebula account
+  // carries none of the official ones.
+  const std::string microsoft_body = client_body(
+      "7c9e6679-7425-40de-944b-e07fc1f90ae7", "https://nebula.xyz.ci/api/skins", "Notch",
+      "069a79f4-44e9-4726-a5be-fca90e38aaf5", "microsoft",
+      "https://textures.minecraft.net/texture/1111", "https://textures.minecraft.net/texture/2222");
+  note(microsoft_body.find("\"accountType\":\"microsoft\"") != std::string::npos, "client-type");
+  note(microsoft_body.find("\"minecraftUuid\":\"069a79f4-44e9-4726-a5be-fca90e38aaf5\"") !=
+           std::string::npos,
+       "client-uuid");
+  note(microsoft_body.find("\"officialSkin\":\"https://textures.minecraft.net/texture/1111\"") !=
+           std::string::npos,
+       "client-skin");
+  note(microsoft_body.find("\"officialCape\":\"https://textures.minecraft.net/texture/2222\"") !=
+           std::string::npos,
+       "client-cape");
+  const std::string nebula_body = client_body(
+      "7c9e6679-7425-40de-944b-e07fc1f90ae7", "https://nebula.xyz.ci/api/skins", "Notch", "",
+      "nebula", "", "");
+  note(nebula_body.find("\"accountType\":\"nebula\"") != std::string::npos &&
+           nebula_body.find("officialSkin") == std::string::npos &&
+           nebula_body.find("officialCape") == std::string::npos &&
+           nebula_body.find("minecraftUuid") == std::string::npos,
+       "client-nebula");
 
   if (!failed.empty()) {
     error = "failed: " + failed;

@@ -73,10 +73,10 @@ so the resource cannot silently disappear.
 
 No sign-in, game, OptiFine, skins or updater result is claimed by CI: those
 remain the owner's Windows 11 checks in
-[MANUAL-TESTING-WINDOWS.md](MANUAL-TESTING-WINDOWS.md). The licence is the one
-exception: `ctest` signs a ticket with a test key and runs it through the very
-function a launch uses, and it proves the hex key this build pins and the base64
-key the client pins are one key.
+[MANUAL-TESTING-WINDOWS.md](MANUAL-TESTING-WINDOWS.md). The shared layer is the
+one exception: `ctest` checks RFC 8032's published vectors, the manifest
+fixture and every `--selftest` vector of the modules, and it needs no Windows
+machine.
 
 ## Earlier history
 
@@ -224,7 +224,7 @@ which is why four cards were squeezed until their text was clipped.
 
 | Page | What it does |
 | --- | --- |
-| Home | the account and the licence; the installation (Forge or Forge + OptiFine); one Play button that says what it will do; the run bar with a Cancel that exists only while a preparation can be cancelled; the client, integrity, Java and game-folder tiles; the last launch; the "the run stopped" banner |
+| Home | the account; the installation (Forge or Forge + OptiFine); one Play button that says what it will do; the run bar with a Cancel that exists only while a preparation can be cancelled; the client, integrity, Java and game-folder tiles; the last launch; the "the run stopped" banner |
 | Versions | the 1.8.9-forge profile with `prepare`, `client.install`, `refresh` and `remove`; OptiFine install from the player's own file, remove, the official page; what is on disk |
 | Servers | add, remove and one Server List Ping for every favourite, with each server's own players, version and latency |
 | Skins | link start and poll, cancel, disconnect, refresh, a PNG chosen from disk, upload classic or slim, delete, the texture history |
