@@ -71,9 +71,12 @@ so the resource cannot silently disappear.
 * QSS is one token set for all five pages with hover, pressed, checked and
   disabled states, and a 160 ms fade on page change when animations are on.
 
-No OAuth, licence, game, OptiFine, skins or updater result is claimed by CI:
-those remain the owner's Windows 11 checks in
-[MANUAL-TESTING-WINDOWS.md](MANUAL-TESTING-WINDOWS.md).
+No sign-in, game, OptiFine, skins or updater result is claimed by CI: those
+remain the owner's Windows 11 checks in
+[MANUAL-TESTING-WINDOWS.md](MANUAL-TESTING-WINDOWS.md). The licence is the one
+exception: `ctest` signs a ticket with a test key and runs it through the very
+function a launch uses, and it proves the hex key this build pins and the base64
+key the client pins are one key.
 
 ## Earlier history
 
@@ -93,8 +96,7 @@ state (Play/Cancel wiped the window); `normalized_settings` silently dropping
 being empty after a restart; a false "install client" claim when no signed
 release had been checked; a Stop button that could not stop the game; and a
 language selector offering Russian strings that do not exist. All remain
-honest: no OAuth, licence, game, OptiFine, skins or update result is claimed by
-CI.
+honest: no sign-in, game, OptiFine, skins or update result is claimed by CI.
 
 Every part is implemented, the parity table has no partial row left, and the
 Windows job builds the whole tree — `Nebula.UI` against Qt 6 included — and
