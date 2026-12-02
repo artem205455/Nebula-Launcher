@@ -1117,31 +1117,30 @@ class LauncherWindow final : public QMainWindow {
   // state only after a check, so ask for the check first instead of looking at
   // a field that has never been filled and reporting a false "not configured".
   bool install_client() {
-    auto package_of = [this]() -> const JsonValue* {
-      const JsonValue* client = node("update").get("client");
-      if (client == nullptr || !client->is_object()) return nullptr;
-      return client->get("package");
-    };
-    if (package_of() == nullptr) {
-      // The check is a network round trip and Core runs it on its own worker, so
-      // the answer arrives in the state the window polls; reading it right here
-      // would be reading the state from before the check.
+    const JsonValue* client = node("update").get("client");
+    const JsonValue* package = client != nullptr && client->is_object()
+                                   ? client->get("package")
+                                   : nullptr;
+    if (package == nullptr) {
+      // One click owns the whole flow: check the signed manifest, wait for the
+      // worker's state update, then start the install without asking the player
+      // to press the same button a second time.
+      if (client_install_after_check_) return false;
+      client_install_after_check_ = true;
       if (act("update.check", "{\"component\":\"client\"}")) {
-        statusBar()->showMessage(
-            "checking the client release: press Install client again when it is listed", 8000);
+        statusBar()->showMessage("Checking the client release…", 8000);
+      } else {
+        client_install_after_check_ = false;
       }
       return false;
     }
-    const JsonValue* client = node("update").get("client");
-    const JsonValue* package = package_of();
-    if (client == nullptr || package == nullptr || !package->is_object() ||
-        package->string_or("url").empty()) {
-      const JsonValue* info = client != nullptr ? client->get("message") : nullptr;
+    if (!package->is_object() || package->string_or("url").empty() ||
+        package->string_or("sha256").empty() || client->string_or("version").empty()) {
+      const JsonValue* info = client->get("message");
       statusBar()->showMessage(
           info != nullptr && info->is_string()
               ? qt(info->text)
-              : qt("no client release is configured: a signed release manifest and key are "
-                   "needed before a package is trusted"),
+              : qt("The signed client release does not contain a usable package."),
           8000);
       return false;
     }
@@ -1177,6 +1176,26 @@ class LauncherWindow final : public QMainWindow {
     if (run("state", "{}", answer) != NEBULA_OK) return;
     const auto document = nebula::parse_json(answer, nullptr);
     if (document && document->is_object()) apply_state(*document);
+    if (!client_install_after_check_) return;
+
+    const JsonValue* updates = state_.get("update");
+    const JsonValue* client = updates != nullptr ? updates->get("client") : nullptr;
+    const JsonValue* package = client != nullptr && client->is_object()
+                                   ? client->get("package")
+                                   : nullptr;
+    if (package != nullptr && package->is_object() && !package->string_or("url").empty()) {
+      client_install_after_check_ = false;
+      install_client();
+      return;
+    }
+
+    // A completed check with no package is a real failure, not an endless
+    // spinner. Surface the manifest/network error and let the player retry.
+    if (!flag(node("run"), "busy", false)) {
+      client_install_after_check_ = false;
+      const std::string message = client != nullptr ? client->string_or("message") : std::string();
+      if (!message.empty()) statusBar()->showMessage(qt(message), 10000);
+    }
   }
 
   void set_busy(bool busy) {
@@ -2364,6 +2383,7 @@ class LauncherWindow final : public QMainWindow {
   JsonValue state_;
   bool busy_ = false;
   bool rail_ = false;
+  bool client_install_after_check_ = false;
 
   std::vector<NavButton*> nav_;
   QWidget* sidebar_ = nullptr;
