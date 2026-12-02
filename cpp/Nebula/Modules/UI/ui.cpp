@@ -86,6 +86,7 @@
 #include <QtWidgets/QSpinBox>
 #include <QtWidgets/QStackedWidget>
 #include <QtWidgets/QStatusBar>
+#include <QtWidgets/QTabWidget>
 #include <QtWidgets/QStyle>
 #include <QtWidgets/QVBoxLayout>
 #include <QtWidgets/QWidget>
@@ -126,6 +127,10 @@ QWidget#account { border-radius: 10px; background: #0d141d; }
 QWidget#banner { background: #1a1420; border: 1px solid #4a2b45; border-radius: 12px; }
 QWidget#hairline { background: rgba(140,168,205,26); }
 QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; border: none; }
+QTabWidget::pane { border: 1px solid rgba(140,168,205,30); border-radius: 12px; background: #0f1620; top: -1px; }
+QTabBar::tab { background: #0c131c; color: #8b99ac; border: 1px solid rgba(140,168,205,24); padding: 10px 18px; margin-right: 5px; border-top-left-radius: 8px; border-top-right-radius: 8px; }
+QTabBar::tab:selected { background: #14243a; color: #f3f7ff; border-color: rgba(53,184,255,90); }
+QTabBar::tab:hover:!selected { color: #d5e0ee; background: #131c29; }
 QLabel { background: transparent; }
 QLabel[role="eyebrow"] { color: #6f7f96; font-size: 11px; font-weight: 700; }
 QLabel[role="title"] { color: #f3f7ff; font-size: 24px; font-weight: 700; }
@@ -416,7 +421,7 @@ class FlowGrid final : public QGridLayout {
 // re-laying anything out by hand.
 class NavButton final : public QPushButton {
  public:
-  enum class Glyph { Home, Versions, Servers, Skins, Settings };
+  enum class Glyph { Home, News, Versions, Servers, Skins, Settings, About };
 
   NavButton(Glyph glyph, const QString& name) : QPushButton(name), glyph_(glyph) {
     setCheckable(true);
@@ -506,6 +511,19 @@ class NavButton final : public QPushButton {
       case Glyph::Skins: {
         painter.drawEllipse(QPointF(x, y - 5.5), 3.4, 3.4);
         painter.drawRoundedRect(QRectF(x - 5, y - 1, 10, 9), 2.5, 2.5);
+        break;
+      }
+      case Glyph::News: {
+        painter.drawRoundedRect(QRectF(x - 7, y - 9, 14, 18), 2, 2);
+        painter.drawLine(QPointF(x - 4, y - 4), QPointF(x + 4, y - 4));
+        painter.drawLine(QPointF(x - 4, y), QPointF(x + 4, y));
+        painter.drawLine(QPointF(x - 4, y + 4), QPointF(x + 2, y + 4));
+        break;
+      }
+      case Glyph::About: {
+        painter.drawEllipse(QPointF(x, y), 8.5, 8.5);
+        painter.drawPoint(QPointF(x, y - 4));
+        painter.drawLine(QPointF(x, y - 1), QPointF(x, y + 5));
         break;
       }
       case Glyph::Settings: {
@@ -602,10 +620,12 @@ class LauncherWindow final : public QMainWindow {
     layout->addWidget(build_sidebar(), 0);
     pages_ = new QStackedWidget();
     pages_->addWidget(build_home());
+    pages_->addWidget(build_news());
     pages_->addWidget(build_versions());
     pages_->addWidget(build_servers());
     pages_->addWidget(build_skins());
     pages_->addWidget(build_settings());
+    pages_->addWidget(build_about());
     layout->addWidget(pages_, 1);
     setCentralWidget(central);
     statusBar()->showMessage("Ready");
@@ -991,6 +1011,21 @@ class LauncherWindow final : public QMainWindow {
     launcher_hint_->setText(field(launcher_info, "message"));
     launcher_latest_->setText(field(launcher_info, "latest"));
     update_launcher_->setVisible(flag(launcher_info, "available", false));
+    const JsonValue& client_release = node("update").get("client") != nullptr
+                                          ? *node("update").get("client")
+                                          : empty_object();
+    news_launcher_->setText(
+        field(launcher_info, "latest").isEmpty()
+            ? field(launcher_info, "message")
+            : QString("Version ") + field(launcher_info, "latest") + " · " +
+                  field(launcher_info, "message"));
+    news_client_->setText(
+        field(client_release, "latest").isEmpty()
+            ? field(client_release, "message")
+            : QString("Version ") + field(client_release, "latest") + " · " +
+                  field(client_release, "message"));
+    news_launcher_notes_->setText(field(launcher_info, "notes"));
+    news_client_notes_->setText(field(client_release, "notes"));
 
     // The switcher lists every account remembered in launcher.json. Rebuilding
     // it only when the list changed keeps an open drop-down from closing under
@@ -1277,11 +1312,13 @@ class LauncherWindow final : public QMainWindow {
       NavButton::Glyph glyph;
       const char* name;
     } pages[] = {{NavButton::Glyph::Home, "Home"},
+                 {NavButton::Glyph::News, "News"},
                  {NavButton::Glyph::Versions, "Versions"},
                  {NavButton::Glyph::Servers, "Servers"},
                  {NavButton::Glyph::Skins, "Skins"},
-                 {NavButton::Glyph::Settings, "Settings"}};
-    for (int index = 0; index < 5; ++index) {
+                 {NavButton::Glyph::Settings, "Settings"},
+                 {NavButton::Glyph::About, "About"}};
+    for (int index = 0; index < 7; ++index) {
       auto* item = new NavButton(pages[index].glyph, qt(pages[index].name));
       QObject::connect(item, &QPushButton::clicked, this, [this, index] { set_page(index); });
       nav_.push_back(item);
@@ -2075,12 +2112,124 @@ class LauncherWindow final : public QMainWindow {
     return page_of(content);
   }
 
-  QWidget* build_settings() {
+  QWidget* build_news() {
     auto* content = new QWidget();
     auto* layout = new QVBoxLayout(content);
     layout->setSpacing(14);
-    layout->addWidget(page_header("LAUNCHER", "Settings",
-                                 "Every change is applied at once and survives a restart"));
+    layout->addWidget(page_header("NEBULA", "News & updates",
+                                 "Release notes and version status from the signed release manifests"));
+
+    auto* actions = new QHBoxLayout();
+    auto* check_launcher = button("Check launcher updates");
+    QObject::connect(check_launcher, &QPushButton::clicked, this,
+                     [this] { act("update.check", "{\\"component\\":\\"launcher\\"}"); });
+    auto* check_client = button("Check client updates", true);
+    QObject::connect(check_client, &QPushButton::clicked, this,
+                     [this] { act("update.check", "{\\"component\\":\\"client\\"}"); });
+    actions->addWidget(check_launcher);
+    actions->addWidget(check_client);
+    actions->addStretch(1);
+    layout->addLayout(actions);
+
+    auto* launcher_card = card();
+    auto* launcher_layout = new QVBoxLayout(launcher_card);
+    launcher_layout->setContentsMargins(20, 18, 20, 18);
+    launcher_layout->setSpacing(8);
+    launcher_layout->addWidget(text_label("LAUNCHER RELEASE", "eyebrow"));
+    news_launcher_ = text_label("No release check has been run yet", "big", true);
+    news_launcher_notes_ = text_label("", "hint", true);
+    launcher_layout->addWidget(news_launcher_);
+    launcher_layout->addWidget(news_launcher_notes_);
+    layout->addWidget(launcher_card);
+
+    auto* client_card = card();
+    auto* client_layout = new QVBoxLayout(client_card);
+    client_layout->setContentsMargins(20, 18, 20, 18);
+    client_layout->setSpacing(8);
+    client_layout->addWidget(text_label("NEBULA CLIENT RELEASE", "eyebrow"));
+    news_client_ = text_label("No release check has been run yet", "big", true);
+    news_client_notes_ = text_label("", "hint", true);
+    client_layout->addWidget(news_client_);
+    client_layout->addWidget(news_client_notes_);
+    layout->addWidget(client_card);
+    layout->addStretch(1);
+    return page_of(content);
+  }
+
+  QWidget* build_about() {
+    auto* content = new QWidget();
+    auto* layout = new QVBoxLayout(content);
+    layout->setSpacing(14);
+    layout->addWidget(page_header("NEBULA", "About Nebula",
+                                 "A Minecraft 1.8.9 client and launcher"));
+
+    auto* hero = new QWidget();
+    hero->setObjectName("hero");
+    auto* hero_layout = new QHBoxLayout(hero);
+    hero_layout->setContentsMargins(26, 24, 26, 24);
+    hero_layout->setSpacing(18);
+    auto* mark = new QLabel();
+    mark->setFixedSize(64, 64);
+    mark->setAlignment(Qt::AlignCenter);
+    const QIcon icon = brand_icon();
+    if (!icon.isNull()) mark->setPixmap(icon.pixmap(56, 56));
+    else mark->setText("N");
+    auto* copy = new QVBoxLayout();
+    copy->setSpacing(5);
+    copy->addWidget(text_label("NEBULA", "big"));
+    copy->addWidget(text_label("Independent Minecraft 1.8.9 client", "sub"));
+    copy->addWidget(text_label("Launcher, installer and client maintained as one product", "hint", true));
+    hero_layout->addWidget(mark);
+    hero_layout->addLayout(copy, 1);
+    layout->addWidget(hero);
+
+    auto* details = card();
+    auto* details_layout = new QVBoxLayout(details);
+    details_layout->setContentsMargins(20, 18, 20, 18);
+    details_layout->setSpacing(8);
+    details_layout->addWidget(text_label("INSTALLED COMPONENTS", "eyebrow"));
+    about_launcher_ = text_label("Launcher 1.0.0", "value");
+    about_client_ = text_label("Client not installed", "hint");
+    about_game_ = text_label("Minecraft 1.8.9 · Forge 11.15.1.2318", "hint");
+    details_layout->addWidget(about_launcher_);
+    details_layout->addWidget(about_client_);
+    details_layout->addWidget(about_game_);
+    layout->addWidget(details);
+
+    auto* links = card();
+    auto* links_layout = new QVBoxLayout(links);
+    links_layout->setContentsMargins(20, 18, 20, 18);
+    links_layout->setSpacing(8);
+    links_layout->addWidget(text_label("PROJECT", "eyebrow"));
+    auto* website = button("Nebula website");
+    QObject::connect(website, &QPushButton::clicked, this, [this] {
+      act("shell.open", "{\\"which\\":\\"url\\",\\"url\\":\\"https://nebula.xyz.ci\\"}");
+    });
+    links_layout->addWidget(website, 0, Qt::AlignLeft);
+    layout->addWidget(links);
+    layout->addStretch(1);
+    return page_of(content);
+  }
+
+  QWidget* build_settings() {
+    auto* content = new QWidget();
+    auto* root_layout = new QVBoxLayout(content);
+    root_layout->setSpacing(14);
+    root_layout->addWidget(page_header("LAUNCHER", "Settings",
+                                      "Game, launcher and diagnostic controls"));
+    auto* tabs = new QTabWidget();
+    auto* game_page = new QWidget();
+    auto* game_page_layout = new QVBoxLayout(game_page);
+    game_page_layout->setContentsMargins(14, 14, 14, 14);
+    game_page_layout->setSpacing(12);
+    auto* launcher_page = new QWidget();
+    auto* launcher_page_layout = new QVBoxLayout(launcher_page);
+    launcher_page_layout->setContentsMargins(14, 14, 14, 14);
+    launcher_page_layout->setSpacing(12);
+    auto* advanced_page = new QWidget();
+    auto* advanced_page_layout = new QVBoxLayout(advanced_page);
+    advanced_page_layout->setContentsMargins(14, 14, 14, 14);
+    advanced_page_layout->setSpacing(12);
 
     // --- Minecraft --------------------------------------------------------
     auto* game = card();
@@ -2144,7 +2293,7 @@ class LauncherWindow final : public QMainWindow {
     QObject::connect(check_client, &QPushButton::clicked, this, [this] { act("refresh", "{}"); });
     game_layout->addWidget(
         card_row("Minecraft", "The version and the Forge this launcher prepares", check_client));
-    layout->addWidget(game);
+    game_page_layout->addWidget(game);
 
     // --- performance ------------------------------------------------------
     auto* performance = card();
@@ -2165,7 +2314,7 @@ class LauncherWindow final : public QMainWindow {
     });
     performance_layout->addWidget(
         card_row("Memory", "How much heap the game receives at launch", memory_combo_));
-    layout->addWidget(performance);
+    game_page_layout->addWidget(performance);
 
     // --- launch -----------------------------------------------------------
     auto* launch = card();
@@ -2219,7 +2368,7 @@ class LauncherWindow final : public QMainWindow {
         text_label("Passed to the JVM after the launcher's own; quotes are not interpreted", "hint",
                    true));
     launch_layout->addWidget(card_row("JVM arguments", "", jvm_control));
-    layout->addWidget(launch);
+    game_page_layout->addWidget(launch);
 
     // --- interface --------------------------------------------------------
     auto* interface_card = card();
@@ -2241,7 +2390,7 @@ class LauncherWindow final : public QMainWindow {
         "use the same record");
     interface_layout->addWidget(
         card_row("Language", "Russian is not part of this build", language_combo_));
-    layout->addWidget(interface_card);
+    launcher_page_layout->addWidget(interface_card);
 
     // --- the launcher -----------------------------------------------------
     auto* launcher = card();
@@ -2286,7 +2435,7 @@ class LauncherWindow final : public QMainWindow {
     launcher_control_layout->addLayout(launcher_actions);
     launcher_layout->addWidget(
         card_row("Version", "Launcher releases ship apart from the client", launcher_control));
-    layout->addWidget(launcher);
+    launcher_page_layout->addWidget(launcher);
 
     // --- diagnostics ------------------------------------------------------
     auto* advanced = card();
@@ -2322,28 +2471,15 @@ class LauncherWindow final : public QMainWindow {
     install_control_layout->addWidget(open_install, 0, Qt::AlignLeft);
     advanced_layout->addWidget(
         card_row("This installation", "For a problem report", install_control));
-    layout->addWidget(advanced);
+    advanced_page_layout->addWidget(advanced);
 
-    // --- about ------------------------------------------------------------
-    auto* about = card();
-    auto* about_layout = new QVBoxLayout(about);
-    about_layout->setContentsMargins(16, 14, 16, 14);
-    about_layout->setSpacing(0);
-    about_layout->addWidget(text_label("ABOUT", "eyebrow"));
-    auto* about_control = new QWidget();
-    auto* about_control_layout = new QVBoxLayout(about_control);
-    about_control_layout->setContentsMargins(0, 0, 0, 0);
-    about_control_layout->setSpacing(3);
-    about_launcher_ = text_label("Launcher 1.0.0", "value");
-    about_client_ = text_label("", "hint");
-    about_game_ = text_label("", "path", true);
-    about_control_layout->addWidget(about_launcher_);
-    about_control_layout->addWidget(about_client_);
-    about_control_layout->addWidget(about_game_);
-    about_layout->addWidget(
-        card_row("About", "One mark, one window, one product", about_control));
-    layout->addWidget(about);
-    layout->addStretch(1);
+    advanced_page_layout->addStretch(1);
+    game_page_layout->addStretch(1);
+    launcher_page_layout->addStretch(1);
+    tabs->addTab(game_page, "Game");
+    tabs->addTab(launcher_page, "Launcher");
+    tabs->addTab(advanced_page, "Advanced");
+    root_layout->addWidget(tabs, 1);
     return page_of(content);
   }
 
@@ -2420,6 +2556,12 @@ class LauncherWindow final : public QMainWindow {
   QLabel* last_client_ = nullptr;
   QLabel* last_exit_ = nullptr;
   QLabel* last_uptime_ = nullptr;
+
+  // news
+  QLabel* news_launcher_ = nullptr;
+  QLabel* news_client_ = nullptr;
+  QLabel* news_launcher_notes_ = nullptr;
+  QLabel* news_client_notes_ = nullptr;
 
   // versions
   QLabel* profile_name_ = nullptr;
