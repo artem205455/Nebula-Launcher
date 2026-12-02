@@ -630,6 +630,20 @@ class LauncherWindow final : public QMainWindow {
       named_button_->setVisible(!signed_in);
       named_error_->setVisible(!signed_in);
     }
+    // The form follows Core's own state: a request that is in flight keeps the
+    // button disabled, and the sentence a refusal carried is shown under the
+    // form until the next attempt. Nothing here waits for the request itself.
+    const JsonValue& named_sign_in = node("namedSignIn");
+    if (named_button_ != nullptr) {
+      const bool waiting = field(named_sign_in, "state") == "waiting";
+      const QString detail = field(named_sign_in, "detail");
+      named_button_->setEnabled(!waiting);
+      named_button_->setText(waiting ? QStringLiteral("Signing in…")
+                                    : QStringLiteral("Sign in with a Nebula Account"));
+      named_nick_->setEnabled(!waiting);
+      named_password_->setEnabled(!waiting);
+      if (!waiting) named_error_->setText(signed_in ? QString() : detail);
+    }
     menu_sign_in_->setVisible(!signed_in);
     menu_refresh_->setVisible(signed_in);
     menu_sign_out_->setVisible(signed_in);
@@ -1050,10 +1064,15 @@ class LauncherWindow final : public QMainWindow {
     }
     named_error_->setText(QString());
     named_button_->setText(QStringLiteral("Signing in…"));
+    named_button_->setEnabled(false);
+    named_nick_->setEnabled(false);
+    named_password_->setEnabled(false);
+    // The command starts the request on Core's worker and answers at once, so
+    // the window keeps drawing while the service answers: the state Core
+    // publishes says when the attempt ended and what it refused.
     act("account.login", "{\"nick\":" + nebula::json_quote(nick) +
                              ",\"password\":" + nebula::json_quote(password) + "}");
     named_password_->clear();
-    named_button_->setText(QStringLiteral("Sign in with a Nebula Account"));
   }
 
   bool act(std::string_view command, const std::string& args) {
@@ -1066,6 +1085,8 @@ class LauncherWindow final : public QMainWindow {
       if (message.empty()) message = "the launcher refused the command";
       if (command == "account.login" && named_error_ != nullptr) {
         named_error_->setText(qt(message));
+        named_button_->setEnabled(true);
+        named_button_->setText(QStringLiteral("Sign in with a Nebula Account"));
       }
       statusBar()->showMessage(qt(message), 8000);
       poll();

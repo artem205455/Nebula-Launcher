@@ -31,6 +31,8 @@
 //   client.remove{gameDir}
 //   account.login {baseUrl,nick,password}
 //                                     POST /v1/account/login
+//   official.set  {baseUrl,accessToken,skin,cape}
+//                                     POST /v1/me/official
 //
 // A Nebula Account signs in with its nickname and its password, and the answer
 // carries the account and the token pair the launcher keeps in its vault. The
@@ -319,6 +321,7 @@ class Skins final : public nebula::Module {
       return NEBULA_E_ARGUMENT;
     }
     if (command == "account.login") return account_login(*document, out, error);
+    if (command == "official.set") return official_set(*document, out, error);
     if (command == "link.start") return link_start(*document, out, error);
     if (command == "link.poll") return link_poll(*document, out, error);
     if (command == "me") return me(*document, out, error);
@@ -427,6 +430,31 @@ class Skins final : public nebula::Module {
     return "{\"access\":" + quote(tokens.string_or("access")) +
            ",\"refresh\":" + quote(tokens.string_or("refresh")) +
            ",\"expiresIn\":" + std::to_string(tokens.integer_or("expiresIn", 0)) + "}";
+  }
+
+  // One Microsoft account's official skin and cape are recorded on the service,
+  // so a player in a Nebula session is drawn with them: POST /v1/me/official.
+  //
+  // It is sent with the account's own token, which the caller holds and this
+  // module never stores and never logs. An empty address is sent as it is: the
+  // profile shows no skin or no cape, and the service keeps that too.
+  int32_t official_set(const JsonValue& args, std::string& out, std::string& error) const {
+    const std::string base = trim_base(args.string_or("baseUrl"));
+    const std::string access = nebula::trim(args.string_or("accessToken"));
+    const std::string skin = nebula::trim(args.string_or("skin"));
+    const std::string cape = nebula::trim(args.string_or("cape"));
+    if (!check_base(base, error)) return NEBULA_E_ARGUMENT;
+    if (access.empty()) {
+      error = "official.set needs the access token the service issued";
+      return NEBULA_E_ARGUMENT;
+    }
+    const std::string body = "{\"skin\":" + quote(skin) + ",\"cape\":" + quote(cape) + "}";
+    std::string answer;
+    const int32_t status = request("POST", base + "/v1/me/official", access, body,
+                                    "application/json", answer, error);
+    if (status != NEBULA_OK) return status;
+    out = "{\"recorded\":true}";
+    return NEBULA_OK;
   }
 
   // One Nebula Account signs in: its nickname and its password are sent to

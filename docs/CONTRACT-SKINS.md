@@ -101,6 +101,11 @@ The launcher's part is a **linking code**, not a token:
    account — that profile's UUID and its official skin and cape; the mod reads
    public data only, so it needs no token.
 
+The launcher sends those two official addresses to `POST /v1/me/official` with
+the account's own token after every Skins read of a Microsoft account, so a
+player in a Nebula session is drawn with them: empty addresses are sent when the
+profile shows none, and a Nebula Account never sends any.
+
 A Nebula Account is the second identity of §2.1: it signs in with its nickname
 and its password (`POST /v1/account/login`), and the game it starts is Minecraft's
 own offline mode. Its Minecraft UUID is version 3 of `OfflinePlayer:<nick>`, which
