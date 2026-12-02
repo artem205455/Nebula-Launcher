@@ -737,57 +737,83 @@ class Network final : public nebula::Module {
     const int64_t max_files = args.integer_or("maxFiles", 0);
     const int64_t max_bytes = args.integer_or("maxBytes", 0);
     std::vector<std::string> accepted;
+    std::vector<std::string> seen;
     int64_t total = 0;
+    int64_t files = 0;
     std::string problem;
-    int64_t count = 0;
     for (const JsonValue& entry : entries->array) {
       if (!entry.is_object()) {
         problem = "an entry of the archive is not an object";
         break;
       }
-      const std::string name = entry.string_or("name");
+      const std::string raw_name = entry.string_or("name");
       const int64_t bytes = entry.integer_or("bytes", 0);
-      ++count;
-      if (name.empty()) {
+      const bool directory = entry.bool_or("dir", false);
+      if (raw_name.empty()) {
         problem = "an entry of the archive has no name";
         break;
       }
-      if (name.find('\\') != std::string::npos) {
-        problem = "an entry names a Windows separator: " + name;
+      if (raw_name.find('\\\\') != std::string::npos) {
+        problem = "an entry names a Windows separator: " + raw_name;
         break;
       }
-      if (name.front() == '/' || (name.size() > 1 && name[1] == ':')) {
-        problem = "an entry is an absolute path: " + name;
+      if (raw_name.front() == '/' || (raw_name.size() > 1 && raw_name[1] == ':')) {
+        problem = "an entry is an absolute path: " + raw_name;
         break;
       }
-      if (entry.bool_or("dir", false)) {
-        problem = "the archive carries a folder, and a release carries files: " + name;
+
+      std::string name = raw_name;
+      if (directory) {
+        while (!name.empty() && name.back() == '/') name.pop_back();
+        if (name.empty() || bytes != 0) {
+          problem = "a folder entry is malformed: " + raw_name;
+          break;
+        }
+      } else if (name.back() == '/') {
+        problem = "a file entry ends with a folder separator: " + raw_name;
         break;
       }
+
       bool escape = false;
-      size_t start = 0;
-      while (start <= name.size()) {
-        const size_t end = name.find('/', start);
+      size_t part_start = 0;
+      while (part_start <= name.size()) {
+        const size_t part_end = name.find('/', part_start);
         const std::string part =
-            name.substr(start, end == std::string::npos ? std::string::npos : end - start);
-        if (part == ".." || part == ".") {
+            name.substr(part_start, part_end == std::string::npos ? std::string::npos
+                                                                  : part_end - part_start);
+        if (part.empty() || part == ".." || part == ".") {
           escape = true;
           break;
         }
-        if (end == std::string::npos) break;
-        start = end + 1;
+        if (part_end == std::string::npos) break;
+        part_start = part_end + 1;
       }
       if (escape) {
-        problem = "an entry names something outside the folder it unpacks into: " + name;
+        problem = "an entry names something outside the folder it unpacks into: " + raw_name;
         break;
       }
-      if (!allowed.empty() && std::find(allowed.begin(), allowed.end(), name) == allowed.end()) {
+
+      if (directory) {
+        // ZIP tools commonly emit explicit parent-directory records. They
+        // carry no bytes and are safe only when they are ancestors of an
+        // allow-listed file; arbitrary folders remain outside the contract.
+        const std::string prefix = name + "/";
+        const bool required_parent = std::any_of(
+            allowed.begin(), allowed.end(),
+            [&prefix](const std::string& file) { return nebula::starts_with(file, prefix); });
+        if (!required_parent) {
+          problem = "a folder is outside the release contract: " + raw_name;
+          break;
+        }
+      } else if (!allowed.empty() &&
+                 std::find(allowed.begin(), allowed.end(), name) == allowed.end()) {
         problem = "an entry is outside the release contract: " + name;
         break;
       }
+
       const std::string folded = nebula::lower(name);
       bool duplicate = false;
-      for (const std::string& kept : accepted) {
+      for (const std::string& kept : seen) {
         if (nebula::lower(kept) != folded) continue;
         duplicate = true;
         problem = kept == name ? "an entry is named twice: " + name
@@ -795,15 +821,19 @@ class Network final : public nebula::Module {
         break;
       }
       if (duplicate) break;
+      seen.push_back(name);
+
+      if (directory) continue;
       if (bytes < 0) {
         problem = "an entry names a size below zero: " + name;
         break;
       }
       accepted.push_back(name);
+      ++files;
       total += bytes;
     }
-    if (problem.empty() && max_files > 0 && count > max_files) {
-      problem = "the archive names " + std::to_string(count) + " files, the contract allows " +
+    if (problem.empty() && max_files > 0 && files > max_files) {
+      problem = "the archive names " + std::to_string(files) + " files, the contract allows " +
                 std::to_string(max_files);
     }
     if (problem.empty() && max_bytes > 0 && total > max_bytes) {
@@ -814,8 +844,8 @@ class Network final : public nebula::Module {
       error = problem;
       return NEBULA_E_INTEGRITY;
     }
-    out = "{\"ok\":true,\"files\":" + std::to_string(accepted.size()) +
-          ",\"bytes\":" + std::to_string(total) + "}";
+    out = "{\\"ok\\":true,\\"files\\":" + std::to_string(accepted.size()) +
+          ",\\"bytes\\":" + std::to_string(total) + "}";
     return NEBULA_OK;
   }
 
