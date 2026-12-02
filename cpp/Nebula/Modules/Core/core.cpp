@@ -3742,6 +3742,34 @@ class Core final : public nebula::Module {
          "jvm");
     note(plan_json().find("\"shares\":[20,22,6,46,6]") != std::string::npos, "plan-json");
 
+    // The licence without a valid ticket, and the mapping every refusal goes
+    // through. A valid ticket needs the service's private key, which this
+    // repository never holds; the cases that need one (another device, another
+    // account, an expiry, a revocation) are covered where a test key exists —
+    // LicenceCheck in the mod signs with RFC 8032's test seed and runs the same
+    // verification against the same pinned key.
+    std::string licence_why;
+    std::string licence_hex_value;
+    note(licence_key_pinned(), "licence-key");
+    note(!licence_verify("not a ticket", "7c9e6679-7425-40de-944b-e07b7a56f9d2",
+                         "9f2c1d3e", licence_hex_value, licence_why),
+         "licence-malformed");
+    note(!licence_verify("cGF5bG9hZA.Zm9v", "7c9e6679-7425-40de-944b-e07b7a56f9d2",
+                         "9f2c1d3e", licence_hex_value, licence_why),
+         "licence-short-signature");
+    // Two segments whose signature is 64 bytes and whose payload decodes, but
+    // which no key signed: it is refused, and it is not a ticket this build
+    // reads merely because its shape is right.
+    note(!licence_verify(std::string(86, 'B') + "." + std::string(86, 'A'),
+                         "7c9e6679-7425-40de-944b-e07b7a56f9d2", "9f2c1d3e",
+                         licence_hex_value, licence_why),
+         "licence-bad-signature");
+    note(licence_state_for("licence_revoked") == "revoked" &&
+             licence_state_for("seat_limit") == "seat_limit" &&
+             licence_state_for("licence_not_found") == "not_activated" &&
+             !licence_sentence_for("licence_revoked").empty(),
+         "licence-refusals");
+
     if (!failed.empty()) {
       error = "failed: " + failed;
       return NEBULA_E_INTEGRITY;
