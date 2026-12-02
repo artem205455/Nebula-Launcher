@@ -90,7 +90,8 @@ const char kSkinsBaseURL[] = "https://nebula.xyz.ci/api/skins";
 // itself. An empty value is a build whose operator has not generated the
 // service's key yet: the licence then reports `no_key`, and the launcher says so
 // rather than pretending a licence is active.
-const char kLicencePublicKey[] = "";
+const char kLicencePublicKey[] =
+    "840364d57eb3a21113611eef461c91aca4aee8dc0a741eaacd1294a36e800668";
 // The two release manifests, on the same gateway address the Skins API answers
 // on: the client's and the launcher's own. The installer's release documents
 // publish them under these names, so a build that names no address still reads
