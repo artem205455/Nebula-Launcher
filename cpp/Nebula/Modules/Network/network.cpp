@@ -753,7 +753,7 @@ class Network final : public nebula::Module {
         problem = "an entry of the archive has no name";
         break;
       }
-      if (raw_name.find('\\\\') != std::string::npos) {
+      if (raw_name.find('\\') != std::string::npos) {
         problem = "an entry names a Windows separator: " + raw_name;
         break;
       }
@@ -844,8 +844,8 @@ class Network final : public nebula::Module {
       error = problem;
       return NEBULA_E_INTEGRITY;
     }
-    out = "{\\"ok\\":true,\\"files\\":" + std::to_string(accepted.size()) +
-          ",\\"bytes\\":" + std::to_string(total) + "}";
+    out = "{\"ok\":true,\"files\":" + std::to_string(accepted.size()) +
+          ",\"bytes\":" + std::to_string(total) + "}";
     return NEBULA_OK;
   }
 
