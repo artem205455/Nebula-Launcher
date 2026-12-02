@@ -1775,26 +1775,18 @@ class LauncherWindow final : public QMainWindow {
     optifine_layout->addLayout(optifine_head);
     optifine_layout->addWidget(hairline());
     optifine_layout->addWidget(
-        text_label("OptiFine is never downloaded for the player: save the file from its own page and "
-                   "choose it here",
+        text_label("Nebula downloads and verifies the official OptiFine build when you install "
+                   "the profile or press Play",
                    "hint", true));
     auto* optifine_actions = new QHBoxLayout();
     optifine_actions->setSpacing(6);
-    auto* page = button("Official page");
-    QObject::connect(page, &QPushButton::clicked, this,
-                     [this] { act("shell.open", "{\"which\":\"page\"}"); });
-    auto* choose = button("Choose the file", true);
-    QObject::connect(choose, &QPushButton::clicked, this, [this] {
-      const QString file = QFileDialog::getOpenFileName(this, "Choose the OptiFine file", QString(),
-                                                       "OptiFine jar (*.jar)");
-      if (file.isEmpty()) return;
-      act("optifine.install", "{\"source\":" + nebula::json_quote(file.toStdString()) + "}");
-    });
+    auto* install_optifine = button("Install automatically", true);
+    QObject::connect(install_optifine, &QPushButton::clicked, this,
+                     [this] { act("optifine.install", "{}"); });
     auto* remove_optifine = button("Remove OptiFine");
     QObject::connect(remove_optifine, &QPushButton::clicked, this,
                      [this] { act("optifine.remove", "{}"); });
-    optifine_actions->addWidget(page);
-    optifine_actions->addWidget(choose);
+    optifine_actions->addWidget(install_optifine);
     optifine_actions->addWidget(remove_optifine);
     optifine_actions->addStretch(1);
     optifine_layout->addLayout(optifine_actions);
