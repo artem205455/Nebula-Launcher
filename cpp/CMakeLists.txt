@@ -51,6 +51,7 @@ endif()
 # Linked statically into the executable and into every module.
 # ---------------------------------------------------------------------------
 add_library(nebula_shared STATIC
+  Nebula/shared/licence.cpp
   Nebula/shared/text.cpp
   Nebula/shared/hash.cpp
   Nebula/third_party/puff.c
@@ -60,6 +61,12 @@ target_include_directories(nebula_shared
   PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Nebula/third_party
 )
 target_compile_definitions(nebula_shared PUBLIC NEBULA_CORE_VERSION="1.0.0")
+if(NEBULA_BUILD_TESTS)
+  # Signing a ticket exists only in a test build: a shipping launcher can
+  # verify one and has no code with which to mint one, and the suite signs
+  # with a test key through the same verification the product uses.
+  target_compile_definitions(nebula_shared PUBLIC NEBULA_TESTS)
+endif()
 
 # ---------------------------------------------------------------------------
 # Engine: the host. Linked into Nebula.exe, because the manifest and digest

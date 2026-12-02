@@ -28,6 +28,7 @@
 // and then starts the game is a launcher that lies about what is installed.
 #include "abi.hpp"
 #include "hash.hpp"
+#include "licence.hpp"
 #include "text.hpp"
 
 #include <atomic>
@@ -87,11 +88,9 @@ const char kSkinsBaseURL[] = "https://nebula.xyz.ci/api/skins";
 // The Ed25519 public key of the licence service, in hexadecimal: the key this
 // build pins. A ticket is verified against it, and never against the key an
 // answer names — a key that arrives with a ticket lets the ticket verify
-// itself. An empty value is a build whose operator has not generated the
-// service's key yet: the licence then reports `no_key`, and the launcher says so
-// rather than pretending a licence is active.
-const char kLicencePublicKey[] =
-    "840364d57eb3a21113611eef461c91aca4aee8dc0a741eaacd1294a36e800668";
+// itself. The value itself lives with the verification, in the shared licence
+// code, so a test reads the same key this build pins.
+constexpr std::string_view kLicencePublicKey = nebula::kLicencePublicKey;
 // The two release manifests, on the same gateway address the Skins API answers
 // on: the client's and the launcher's own. The installer's release documents
 // publish them under these names, so a build that names no address still reads
@@ -1349,56 +1348,7 @@ class Core final : public nebula::Module {
 
   // True when this build carries the licence key at all. An empty value is a
   // deployment that has not generated one, and it grants nothing.
-  static bool licence_key_pinned() {
-    const std::string key = nebula::trim(kLicencePublicKey);
-    if (key.size() != 64) return false;
-    for (char c : key) {
-      const bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
-      if (!hex) return false;
-    }
-    return true;
-  }
-
-  static int licence_base64_value(char c) {
-    if (c >= 'A' && c <= 'Z') return c - 'A';
-    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
-    if (c >= '0' && c <= '9') return c - '0' + 52;
-    if (c == '-') return 62;
-    if (c == '_') return 63;
-    return -1;
-  }
-
-  // The ticket's two segments are base64url without padding, which is what the
-  // service signs and what the game's own decoder reads.
-  static bool licence_base64_decode(std::string_view text, std::string& out) {
-    out.clear();
-    uint32_t buffer = 0;
-    int bits = 0;
-    for (char c : text) {
-      if (c == '=') continue;
-      const int value = licence_base64_value(c);
-      if (value < 0) return false;
-      buffer = (buffer << 6) | static_cast<uint32_t>(value);
-      bits += 6;
-      if (bits >= 8) {
-        bits -= 8;
-        out += static_cast<char>((buffer >> bits) & 0xFF);
-      }
-    }
-    return true;
-  }
-
-  static std::string licence_hex(std::string_view bytes) {
-    static const char* digits = "0123456789abcdef";
-    std::string out;
-    out.reserve(bytes.size() * 2);
-    for (char c : bytes) {
-      const auto value = static_cast<unsigned char>(c);
-      out += digits[value >> 4];
-      out += digits[value & 0x0F];
-    }
-    return out;
-  }
+  static bool licence_key_pinned() { return nebula::licence_key_shape(kLicencePublicKey); }
 
   // The device this installation is: the identifier the licence's seats are
   // keyed by. On Windows it is Windows' own machine GUID — stable for one
@@ -1464,93 +1414,26 @@ class Core final : public nebula::Module {
     }
   }
 
-  // The service's own code, said as one state of the licence.
+  // The service's own code, said as one state of the licence, and the sentence
+  // the window shows for it: both live with the ticket in the shared licence
+  // code, so a test reads the same table a window does.
   static std::string licence_state_for(const std::string& code) {
-    const std::string value = nebula::lower(nebula::trim(code));
-    if (value == "licence_not_found" || value == "device_not_found") return "not_activated";
-    if (value == "licence_revoked") return "revoked";
-    if (value == "seat_limit") return "seat_limit";
-    if (value == "licence_unavailable") return "no_key";
-    if (value == "unauthorized" || value == "unauthorized_request") return "not_signed_in";
-    return "offline";
+    return nebula::licence_state_for(code);
   }
 
   static std::string licence_sentence_for(const std::string& code) {
-    const std::string state = licence_state_for(code);
-    if (state == "not_activated") return "this account holds no Nebula licence";
-    if (state == "revoked") return "this licence is revoked";
-    if (state == "seat_limit") {
-      return "every seat of this licence is taken; revoke a device first";
-    }
-    if (state == "no_key") return "the licence service does not issue tickets";
-    if (state == "not_signed_in") return "the Nebula session is not valid any more";
-    if (state == "offline") return "the licence service could not be reached";
-    return "the licence could not be read";
+    return nebula::licence_sentence_for(code);
   }
 
   // One ticket, verified here: the signature with the pinned key, the schema,
-  // the account, the device and the expiry. `device_hex` is the SHA-256 the
-  // ticket names — the value licence.json carries — and `why` says which check
-  // refused it.
-  bool licence_verify(std::string_view ticket, const std::string& account,
-                      const std::string& device, std::string& device_hex,
-                      std::string& why) const {
-    const std::string raw = nebula::trim(ticket);
-    const size_t dot = raw.find('.');
-    if (dot == std::string::npos || dot == 0 || dot + 1 >= raw.size()) {
-      why = "the ticket is not two segments";
-      return false;
-    }
-    const std::string encoded = raw.substr(0, dot);
-    std::string signature;
-    if (!licence_base64_decode(std::string_view(raw).substr(dot + 1), signature) ||
-        signature.size() != 64) {
-      why = "the ticket's signature is not 64 bytes";
-      return false;
-    }
-    std::string payload;
-    if (!licence_base64_decode(encoded, payload)) {
-      why = "the ticket's payload is not base64url";
-      return false;
-    }
-    if (!licence_key_pinned()) {
-      why = "this build carries no licence key";
-      return false;
-    }
-    if (!nebula::ed25519_verify_hex(licence_hex(signature), kLicencePublicKey, encoded)) {
-      why = "the ticket is not signed by this product's licence key";
-      return false;
-    }
-    const auto parsed = nebula::parse_json(payload, nullptr);
-    if (!parsed || !parsed->is_object()) {
-      why = "the ticket's payload is not an object";
-      return false;
-    }
-    if (parsed->integer_or("schema", 0) != 1) {
-      why = "the ticket's schema is not one this build reads";
-      return false;
-    }
-    if (nebula::lower(nebula::trim(parsed->string_or("subject"))) !=
-        nebula::lower(nebula::trim(account))) {
-      why = "the ticket is for another Nebula account";
-      return false;
-    }
-    const std::string named = nebula::lower(nebula::trim(parsed->string_or("device")));
-    if (named.size() != 64) {
-      why = "the ticket names no device";
-      return false;
-    }
-    if (named != nebula::Sha256::hex(device)) {
-      why = "the ticket was issued for another device";
-      return false;
-    }
-    const int64_t expires = parsed->integer_or("expiresAt", 0);
-    if (expires <= static_cast<int64_t>(std::time(nullptr))) {
-      why = "the ticket has expired";
-      return false;
-    }
-    device_hex = named;
-    return true;
+  // the account, the device and the expiry. The checks themselves are the
+  // shared licence code's, so the suite verifies a test ticket through the same
+  // function a launch uses.
+  static bool licence_verify(std::string_view ticket, const std::string& account,
+                             const std::string& device, std::string& device_hex,
+                             std::string& why) {
+    return nebula::licence_ticket_verify(ticket, kLicencePublicKey, account, device, device_hex,
+                                         why);
   }
 
   // The game's copy of the licence, through the module that owns that folder.
@@ -3744,10 +3627,10 @@ class Core final : public nebula::Module {
 
     // The licence without a valid ticket, and the mapping every refusal goes
     // through. A valid ticket needs the service's private key, which this
-    // repository never holds; the cases that need one (another device, another
-    // account, an expiry, a revocation) are covered where a test key exists —
-    // LicenceCheck in the mod signs with RFC 8032's test seed and runs the same
-    // verification against the same pinned key.
+    // repository never holds: the cases that need one (another device, another
+    // account, an expiry, a revoked licence) are signed with a test key by the
+    // CTest suite, through the same verification and the same pinned key. What
+    // is checked here is that this build's own vectors are refused.
     std::string licence_why;
     std::string licence_hex_value;
     note(licence_key_pinned(), "licence-key");

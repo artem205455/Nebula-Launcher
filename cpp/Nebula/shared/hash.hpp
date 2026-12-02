@@ -84,6 +84,22 @@ bool ed25519_verify_hex(std::string_view signature_hex, std::string_view public_
 // 64 hex characters. A keyring that carries nothing refuses every release.
 bool keyring_configured(std::string_view public_key_hex);
 
+#if defined(NEBULA_TESTS)
+// Ed25519 signing (RFC 8032), in test builds only: CMake defines
+// NEBULA_TESTS when NEBULA_BUILD_TESTS is on, so a shipping launcher can
+// verify a ticket and has no code that could mint one. It is here so that the
+// suite can sign a ticket with a test key and push it through the same
+// verification the product uses, instead of a stand-in for that verification.
+bool ed25519_sign(const uint8_t seed[32], const uint8_t* message, size_t message_size,
+                  uint8_t signature[64]);
+bool ed25519_public_key(const uint8_t seed[32], uint8_t public_key[32]);
+// The seed is 32 bytes in hex; the public key and the signature come back in
+// hex.
+std::string ed25519_public_key_hex(std::string_view seed_hex);
+bool ed25519_sign_hex(std::string_view seed_hex, std::string_view message,
+                      std::string& signature_hex);
+#endif  // NEBULA_TESTS
+
 }  // namespace nebula
 
 #endif  // NEBULA_HASH_HPP
