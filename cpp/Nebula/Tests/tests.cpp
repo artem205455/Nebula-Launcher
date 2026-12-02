@@ -169,7 +169,7 @@ void test_offline_uuid() {
   // "OfflinePlayer:<nick>": every launcher writes the same value for the same
   // nickname, and it is never a Mojang UUID.
   const std::string notch = offline_uuid("Notch");
-  check_equal(notch, "b50ad385-829d-3141-a216-7b60f5c4b5c1",
+  check_equal(notch, "b50ad385-829d-3141-a216-7e7d7539ba7f",
               "the offline UUID of a nickname");
   check(notch.size() == 36, "the offline UUID is a dashed UUID");
   check(notch[8] == '-' && notch[13] == '-' && notch[18] == '-' && notch[23] == '-',

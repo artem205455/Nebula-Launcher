@@ -75,6 +75,13 @@ explainable, so keep it with any report.
 | Rename `Nebula.Skins.dll`, then **Play** | The launch is refused and the missing module is named |
 | **Sign out** | The account is gone; the game's own cosmetics are drawn, and nothing else changes |
 | Use the switcher to another account | The account changes and the next launch is that account's |
+| A Nebula Account: its nickname and its password | The account line names that nickname, and `%LOCALAPPDATA%\Nebula\vault\account-<offline uuid>` exists |
+| A wrong password, and a nickname no account holds | One refusal under the form: the service's own sentence, and no session |
+| A Nebula Account and a Microsoft account with one nickname | Two entries in the switcher and two sessions, and the type of the active one decides the cosmetics |
+| Switch from the Nebula Account to the Microsoft one, and back | Each launch starts as its own identity, and `<gamedir>\.nebula\nebula.json` names that account's type |
+| **Play** as a Nebula Account | The game starts in Minecraft's own offline mode, as the nickname's UUID, and no Microsoft sign-in is asked |
+| Restart the launcher with a Nebula Account signed in | The account is still there, and **Play** starts without asking for the password again |
+| **Sign out** with a Nebula Account, then start the game | `<gamedir>\.nebula\nebula.json` is gone, and the game draws its own skin |
 
 ## 3. Java, Minecraft 1.8.9 and Forge
 

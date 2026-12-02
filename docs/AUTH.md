@@ -121,8 +121,8 @@ the chain may stop at step 4, and this document cannot say otherwise.
   `%LOCALAPPDATA%\Nebula\accounts.dat`;
 - the file is ciphertext: a token is never a readable field of a JSON file, and
   it is never written to the log or to `localStorage`;
-- the window receives the name, the UUID, the face, the licence and the expiry —
-  **never a token**;
+- the window receives the name, the UUID, the face and the expiry of the
+  session — **never a token**;
 - on Windows' own start, an expired Minecraft token is renewed from the refresh
   token without the browser; a revoked refresh token reports "the session
   expired, sign in again";
