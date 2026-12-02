@@ -156,6 +156,45 @@ update with a sentence instead of trusting nothing.
 | `zip.check` vectors | `Nebula.Network` selftest (CTest) | every archive outside the contract is refused before writing |
 | `nebula-verify` | Client `test` | the jar and its manifest describe each other |
 | `nebula-icon-check` | Launcher `build` | both EXE carry the installer's own icon |
+| `licence-ticket` | `nebula-tests` (CTest) | a ticket signed with a test key is accepted by the launch's own verification, and a changed signature, another account, another device, an expiry, another schema and a key this build does not pin are each refused |
+| `licence-key-pair` | same | the base64 key the client pins and the hex key the launcher pins are the same 32 bytes |
 
-Real OAuth, the licence, a real Minecraft launch, the HUD and ClickGUI, skins,
-servers and the updater need a Windows machine; no check above claims them.
+## 9. The licence and its ticket
+
+| Path | Written by | Read by |
+| --- | --- | --- |
+| `<gamedir>/.nebula/licence.json` | Launcher (`Nebula.Skins` `licence.write`) | Client (`Licence`) |
+
+`licence.json` is one document and nothing else:
+
+```json
+{"schema":1,"device":"<sha256 hex>","ticket":"<payload>.<signature>"}
+```
+
+The two segments are base64url without padding, and the payload is the licence
+service's own, signed with a key only the deployment holds (`Nebula-Installer`
+`skins/internal/licence`):
+
+```json
+{"schema":1,"subject":"<nebula uuid>","device":"<sha256 hex>","licence":<id>,
+ "issuedAt":<unix>,"expiresAt":<unix>}
+```
+
+`device` is the SHA-256 of this machine's identifier, hashed a second time: the
+launcher sends the first hash as `deviceId`, the service hashes what it is sent,
+and a ticket that names another device is refused by the launcher and by the
+client. The two pinned forms are one key — hex `840364d5…0668` in the launcher,
+base64 `hANk1X6z…Bmg=` in the client — and `licence-key-pair` proves it.
+
+A launch asks the service for the licence, then for the ticket, and verifies it
+before the run slot is taken (`licence_gate`): no key, no account, a revoked
+licence, a seat limit, an unreachable service and a ticket for another device
+each refuse the launch with their own sentence, and none of them leaves a file.
+A sign-out and an account switch drop the ticket and remove the file; a ticket
+that runs out while the game is open is the client's own state.
+
+Real OAuth, a real Minecraft launch, the HUD and ClickGUI, skins, servers and
+the updater need a Windows machine; no check above claims them. The licence's
+key belongs to a deployment and is not in any repository: `licence-ticket` signs
+with a test key, and a real launch with a real key is a machine that runs the
+service.
