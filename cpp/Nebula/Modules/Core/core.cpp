@@ -1252,6 +1252,12 @@ class Core final : public nebula::Module {
     }
     if (!uuid.empty()) {
       vault_remove("account-" + uuid);
+      // A sign-out ends the licence of the account that is leaving and nothing
+      // else: licence_forget() drops that state and removes the game's
+      // licence.json, so the next launch cannot read a ticket of an account
+      // that is no longer signed in. It is called only here, after the
+      // account's own vault entry is gone, and never for another account.
+      licence_forget();
       JsonValue patch = object_value();
       set_field(patch, "accountUUID", text_value(""));
       std::string settings_error;
