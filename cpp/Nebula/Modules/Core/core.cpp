@@ -238,6 +238,11 @@ class Core final : public nebula::Module {
     if (command == "skins.refresh") return skins_refresh(out, error);
     if (command == "skins.upload") return skins_upload(*document, out, error);
     if (command == "skins.delete") return skins_delete(out, error);
+    // The friends list of a Nebula Account, on the same Skins API this
+    // launcher already signs in to: one list, and the two calls that edit it.
+    if (command == "friends.list" || command == "friends.refresh") return friends_list(out, error);
+    if (command == "friends.add") return friends_add(*document, out, error);
+    if (command == "friends.remove") return friends_remove(*document, out, error);
     if (command == "servers.add") return servers_add(*document, out, error);
     if (command == "servers.remove") return servers_remove(*document, out, error);
     if (command == "servers.refresh") return servers_refresh(out, error);
@@ -771,8 +776,18 @@ class Core final : public nebula::Module {
     set_field(document, "account", account_view_locked());
     set_field(document, "accounts", accounts_);
     set_field(document, "signIn", sign_in_document_locked());
+    // The friends list as the window reads it: the state of the last read, the
+    // sentence it gave, and the rows the service answered. Nothing here is a
+    // name this launcher invented: the rows are the service's own answer.
+    JsonValue friends;
+    if (friends_view_.is_object()) friends = friends_view_;
+    set_field(document, "friends", std::move(friends));
     set_field(document, "namedSignIn", named_sign_in_document_locked());
     set_field(document, "skins", skins_view_);
+    // The address an avatar is drawn from: the Skins API's own, on the
+    // product's main domain. The window never guesses it, and a player's face
+    // is the file that route answers rather than a letter that stands in.
+    set_field(document, "skinsApi", text_value(kSkinsBaseURL));
     JsonValue nebula_account = object_value();
     set_field(nebula_account, "configured", bool_value(false));
     set_field(nebula_account, "status", text_value("not_configured"));
@@ -1480,6 +1495,138 @@ class Core final : public nebula::Module {
       host().emit("core:error",
                   "{\"code\":\"account\",\"message\":" + nebula::json_quote(failure) + "}");
     }
+  }
+
+  // -------------------------------------------------------------------------
+  // The friends list
+  // -------------------------------------------------------------------------
+
+  // Every friends command is one request on the Skins API, with the session the
+  // Nebula Account signed in with. The answer is kept in the state, so a window
+  // that opens the list shows what the service said rather than asking again,
+  // and a refusal is shown with the sentence the service gave.
+  int32_t friends_list(std::string& out, std::string& error) {
+    return friends_transport("GET", "/v1/friends", std::string(), out, error);
+  }
+
+  int32_t friends_add(const JsonValue& args, std::string& out, std::string& error) {
+    const std::string nick = nebula::trim(args.string_or("nick"));
+    if (nick.empty()) {
+      error = "friends.add needs the nickname to add";
+      return NEBULA_E_ARGUMENT;
+    }
+    return friends_transport("POST", "/v1/friends",
+                             "{\"nick\":" + nebula::json_quote(nick) + "}", out, error);
+  }
+
+  int32_t friends_remove(const JsonValue& args, std::string& out, std::string& error) {
+    const std::string nick = nebula::trim(args.string_or("nick"));
+    if (nick.empty()) {
+      error = "friends.remove needs the nickname to remove";
+      return NEBULA_E_ARGUMENT;
+    }
+    // A Minecraft nickname is letters, digits and underscores, which need no
+    // escaping in a path; anything else is refused rather than joined blindly.
+    for (const char character : nick) {
+      const bool allowed = (character >= 'a' && character <= 'z') ||
+                           (character >= 'A' && character <= 'Z') ||
+                           (character >= '0' && character <= '9') || character == '_';
+      if (!allowed) {
+        error = "friends.remove takes a Minecraft nickname";
+        return NEBULA_E_ARGUMENT;
+      }
+    }
+    return friends_transport("DELETE", "/v1/friends/" + nick, std::string(), out, error);
+  }
+
+  int32_t friends_transport(const std::string& method, const std::string& path,
+                            const std::string& body, std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    std::string token;
+    std::string type;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      token = nebula::trim(account_.string_or("access"));
+      type = nebula::lower(nebula::trim(account_.string_or("accountType")));
+    }
+    // The list belongs to a Nebula Account: a Microsoft session has no token on
+    // this service, so it is told to sign in with one or to link its account
+    // rather than being handed an empty list.
+    if (token.empty() || (type != "nebula" && type != "guest")) {
+      std::string detail =
+          "Friends are a Nebula Account's list: sign in with one, or link the Microsoft "
+          "account to one";
+      {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        JsonValue view = object_value();
+        set_field(view, "state", text_value("unavailable"));
+        set_field(view, "detail", text_value(detail));
+        friends_view_ = std::move(view);
+      }
+      error = detail;
+      return NEBULA_E_STATE;
+    }
+    const std::string headers = "{\"Authorization\":" +
+                                nebula::json_quote("Bearer " + token) +
+                                ",\"Content-Type\":\"application/json\"}";
+    const std::string request = "{\"method\":" + nebula::json_quote(method) +
+                                ",\"url\":" +
+                                nebula::json_quote(nebula::trim(skins_base_url()) + path) +
+                                ",\"headers\":" + headers + ",\"body\":" +
+                                nebula::json_quote(body) + ",\"maxBytes\":65536}";
+    std::string answer;
+    std::string network_error;
+    if (module_call("Nebula.Network", "http.request", request, answer, network_error) !=
+        NEBULA_OK) {
+      const std::string detail = "the friends list cannot be read: " + network_error;
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      JsonValue view = object_value();
+      set_field(view, "state", text_value("failed"));
+      set_field(view, "detail", text_value(detail));
+      friends_view_ = std::move(view);
+      error = detail;
+      return NEBULA_E_NETWORK;
+    }
+    const auto document = nebula::parse_json(answer, nullptr);
+    const int64_t code = document ? document->integer_or("status", 0) : 0;
+    const std::string answer_body =
+        document && document->is_object() ? document->string_or("body") : std::string();
+    if (code < 200 || code >= 300) {
+      std::string detail = "the service answered " + std::to_string(code);
+      if (code == 401) detail = "the Nebula Account's session has expired: sign in again";
+      if (code == 404) detail = "no Nebula Account plays under that name";
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      JsonValue view = object_value();
+      set_field(view, "state", text_value("failed"));
+      set_field(view, "detail", text_value(detail));
+      friends_view_ = std::move(view);
+      error = detail;
+      return NEBULA_E_NETWORK;
+    }
+    const auto list_document = nebula::parse_json(answer_body, nullptr);
+    const JsonValue* entries =
+        list_document && list_document->is_object() ? list_document->get("friends") : nullptr;
+    if (entries == nullptr || !entries->is_array()) {
+      const std::string detail = "the service answered a document this build cannot read";
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      JsonValue view = object_value();
+      set_field(view, "state", text_value("failed"));
+      set_field(view, "detail", text_value(detail));
+      friends_view_ = std::move(view);
+      error = detail;
+      return NEBULA_E_STATE;
+    }
+    JsonValue list = *entries;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      JsonValue view = object_value();
+      set_field(view, "state", text_value("ready"));
+      set_field(view, "detail", text_value(std::string()));
+      set_field(view, "list", std::move(list));
+      friends_view_ = std::move(view);
+    }
+    out = state_json();
+    return NEBULA_OK;
   }
 
   int32_t account_refresh(std::string& out, std::string& error) {
@@ -3545,6 +3692,10 @@ class Core final : public nebula::Module {
   std::string sign_in_state_ = "idle";
   std::string sign_in_detail_;
   void* sign_in_task_ = nullptr;
+  // The friends list as the service last answered it: `state`, `detail` and the
+  // `list` of rows. It is one document under the state's own lock, so a poll
+  // reads the answer that was written rather than half of two.
+  JsonValue friends_view_;
   // The Nebula Account sign-in in flight: the two values are held only until
   // the worker takes them, and they are cleared the moment it does.
   void* named_task_ = nullptr;
