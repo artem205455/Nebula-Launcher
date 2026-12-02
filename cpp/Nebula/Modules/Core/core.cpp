@@ -2272,7 +2272,7 @@ class Core final : public nebula::Module {
       return true;
     }
     if (module_call("Nebula.Minecraft", "optifine.install",
-                    "{\\"gameDir\\":" + nebula::json_quote(game_dir_lockfree()) + "}", answer,
+                    "{\"gameDir\":" + nebula::json_quote(game_dir_lockfree()) + "}", answer,
                     error) != NEBULA_OK) {
       failure = error.empty() ? "OptiFine could not be installed automatically" : error;
       return false;
@@ -2441,8 +2441,8 @@ class Core final : public nebula::Module {
       optifine_source_.clear();
     }
     const std::string request =
-        "{\\"gameDir\\":" + nebula::json_quote(game_dir_lockfree()) +
-        ",\\"source\\":" + nebula::json_quote(source) + "}";
+        "{\"gameDir\":" + nebula::json_quote(game_dir_lockfree()) +
+        ",\"source\":" + nebula::json_quote(source) + "}";
     std::string answer;
     std::string failure;
     if (module_call("Nebula.Minecraft", "optifine.install", request, answer, failure) !=
@@ -2450,7 +2450,7 @@ class Core final : public nebula::Module {
       if (failure.empty()) failure = "OptiFine could not be installed automatically";
       end_job(false, failure);
       host().emit("core:error",
-                  "{\\"code\\":\\"optifine\\",\\"message\\":" +
+                  "{\"code\":\"optifine\",\"message\":" +
                       nebula::json_quote(failure) + "}");
       return;
     }
@@ -2459,7 +2459,7 @@ class Core final : public nebula::Module {
       failure = "OptiFine installation did not return a verified installed file";
       end_job(false, failure);
       host().emit("core:error",
-                  "{\\"code\\":\\"optifine\\",\\"message\\":" +
+                  "{\"code\":\"optifine\",\"message\":" +
                       nebula::json_quote(failure) + "}");
       return;
     }
