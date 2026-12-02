@@ -17,8 +17,8 @@ int base64_value(char c) {
   if (c >= 'A' && c <= 'Z') return c - 'A';
   if (c >= 'a' && c <= 'z') return c - 'a' + 26;
   if (c >= '0' && c <= '9') return c - '0' + 52;
-  if (c == '-') return 62;
-  if (c == '_') return 63;
+  if (c == '-' || c == '+') return 62;
+  if (c == '_' || c == '/') return 63;
   return -1;
 }
 
@@ -59,10 +59,15 @@ std::string licence_hex(std::string_view bytes) {
   return out;
 }
 
+std::string licence_key_hex(std::string_view base64) {
+  std::string bytes;
+  if (!licence_base64_decode(trim(base64), bytes) || bytes.size() != 32) return std::string();
+  return licence_hex(bytes);
+}
+
 bool licence_ticket_verify(std::string_view ticket, std::string_view key_hex,
                            const std::string& account, const std::string& device,
-                           std::string& device_hex, std::string& why) {
-  device_hex.clear();
+                           std::string& device_hex, std::string& why) {  device_hex.clear();
   why.clear();
   const std::string raw = trim(ticket);
   const size_t dot = raw.find('.');

@@ -1453,6 +1453,24 @@ class Core final : public nebula::Module {
     remove_client_licence();
   }
 
+  // The key the service publishes, in the hex this build pins, or an empty
+  // string when it cannot be read: a deployment that issues no ticket, or an
+  // answer that is not a 32-byte key. It never verifies a ticket — the pinned
+  // key does, and a key that arrived would let the ticket verify itself — and
+  // it is read only to say why a ticket this build refused was refused.
+  std::string published_licence_key(const std::string& base) const {
+    std::string answer;
+    std::string failure;
+    if (module_call("Nebula.Skins", "licence.key",
+                    "{\"baseUrl\":" + nebula::json_quote(base) + "}", answer, failure) !=
+        NEBULA_OK) {
+      return std::string();
+    }
+    const auto parsed = nebula::parse_json(answer, nullptr);
+    if (!parsed || !parsed->is_object()) return std::string();
+    return nebula::licence_key_hex(parsed->string_or("key"));
+  }
+
   // The ticket of the signed-in account, verified here and written where the
   // game reads it. A ticket that fails any check leaves no file at all.
   bool refresh_client_licence(const std::string& base, const std::string& access,
@@ -1478,7 +1496,18 @@ class Core final : public nebula::Module {
     std::string device_hex;
     std::string why;
     if (!licence_verify(ticket, account, device, device_hex, why)) {
-      set_licence("refused", why, licence_snapshot());
+      // A deployment that signs with another key than this build pins is the one
+      // refusal a player cannot act on, so it is named when it is the reason:
+      // the service publishes its key, and a different one explains every
+      // ticket this build refuses. The key is asked for only after a refusal,
+      // so a launch that verifies costs no request.
+      const std::string published = published_licence_key(base);
+      if (!published.empty() && !nebula::equal_fold(published, kLicencePublicKey)) {
+        set_licence("refused", "the licence service signs with another key than this build pins",
+                    licence_snapshot());
+      } else {
+        set_licence("refused", why, licence_snapshot());
+      }
       remove_client_licence();
       return false;
     }

@@ -179,6 +179,13 @@ void test_licence() {
   check(licence_key_shape(key), "the test key has the shape a build pins");
   check(key != kLicencePublicKey, "the test key is not the pinned one");
   check(licence_key_shape(kLicencePublicKey), "the pinned key has the shape it is read with");
+  // The two pinned forms are one key: the base64 the mod compiles into its
+  // build, and the hex this build pins, are the same 32 bytes. A pair that
+  // drifted apart is a launcher and a mod that never agree on a ticket.
+  check_equal(licence_key_hex("hANk1X6zohETYR7vRhyRrKSu6NwKdB6qzRKUo26ABmg="),
+              std::string(kLicencePublicKey),
+              "the base64 key and the hex key are one key");
+  check(licence_key_hex("not a key").empty(), "a value that is not a key is refused");
 
   // A ticket is `<payload base64url>.<signature base64url>`, signed over the
   // encoded payload — the bytes the verification hashes.

@@ -30,9 +30,18 @@ inline constexpr std::string_view kLicencePublicKey =
 bool licence_key_shape(std::string_view key_hex);
 
 // A ticket's two segments are base64url, which is what the service signs and
-// what the game's own decoder reads.
+// what the game's own decoder reads. The two base64 alphabets differ in two
+// characters, and both are read here: a ticket is signed over its own text, so
+// what decides a ticket is the signature and never the decoder.
 bool licence_base64_decode(std::string_view text, std::string& out);
 std::string licence_hex(std::string_view bytes);
+
+// The public key a service publishes at GET /v1/licence/key, said in the hex a
+// build pins: 64 characters, or an empty string when the value is not a
+// 32-byte key. A public key is not a secret and it is not signed, so this is
+// what lets a build compare the key it pins with the key a deployment signs
+// tickets with.
+std::string licence_key_hex(std::string_view base64);
 
 // One ticket, verified here: the signature with `key_hex`, the schema, the
 // account, the device and the expiry. `device_hex` is the SHA-256 the ticket
