@@ -1531,16 +1531,9 @@ class LauncherWindow final : public QMainWindow {
     banner_text_ = text_label("", "hint", true);
     banner_texts->addWidget(banner_title_);
     banner_texts->addWidget(banner_text_);
-    auto* start_anyway = button("Start anyway");
-    QObject::connect(start_anyway, &QPushButton::clicked, this, [this] {
-      act("settings.set", "{\"skipIntegrity\":true}");
-      banner_->setVisible(false);
-      act("run.start", "{}");
-    });
     auto* dismiss = button("Dismiss");
     QObject::connect(dismiss, &QPushButton::clicked, this, [this] { banner_->setVisible(false); });
     banner_layout->addLayout(banner_texts, 1);
-    banner_layout->addWidget(start_anyway);
     banner_layout->addWidget(dismiss);
     banner_->setVisible(false);
     layout->addWidget(banner_);
