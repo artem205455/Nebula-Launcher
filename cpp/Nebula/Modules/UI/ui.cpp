@@ -616,7 +616,6 @@ class LauncherWindow final : public QMainWindow {
     const JsonValue& sign_in = node("signIn");
 
     const bool signed_in = flag(account, "signedIn", false);
-    const bool entitled = flag(account, "entitled", false);
     const QString player = signed_in ? field(account, "name") : QStringLiteral("Not signed in");
     hero_account_->setText(player);
     top_account_->setText(player);
@@ -625,10 +624,11 @@ class LauncherWindow final : public QMainWindow {
     menu_sign_in_->setVisible(!signed_in);
     menu_refresh_->setVisible(signed_in);
     menu_sign_out_->setVisible(signed_in);
-    const QString licence = signed_in ? (entitled ? QStringLiteral("Minecraft Java Edition")
-                                                 : field(account, "detail"))
-                                      : field(sign_in, "detail");
-    hero_account_detail_->setText(licence);
+    // The product is free: a signed-in account plays, and nothing of it is
+    // checked before the button works.
+    const QString account_detail = signed_in ? QStringLiteral("Minecraft Java Edition")
+                                             : field(sign_in, "detail");
+    hero_account_detail_->setText(account_detail);
     hero_status_copy_->setText(signed_in ? field(account, "name") + " · Minecraft 1.8.9"
                                         : "Minecraft 1.8.9 · Forge 11.15.1.2318");
 
@@ -694,7 +694,7 @@ class LauncherWindow final : public QMainWindow {
             ? QStringLiteral("The launcher can be closed: the game keeps running")
             : (working
                    ? QStringLiteral("Cancel stops between two files, so nothing is half-written")
-                   : (signed_in && entitled
+                   : (signed_in
                           ? QStringLiteral("Starts Minecraft 1.8.9 as ") + player
                           : QStringLiteral("Play installs what is missing, then starts the game"))));
     if (!failed) banner_->setVisible(false);
