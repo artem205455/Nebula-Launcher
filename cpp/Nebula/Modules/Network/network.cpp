@@ -888,7 +888,14 @@ class Network final : public nebula::Module {
     if (!check("[{\"name\":\"/mods/NebulaClient-1.0.0.jar\",\"bytes\":1}]", allow, 0, 0, false)) {
       return false;
     }
-    if (!check("[{\"name\":\"mods\",\"bytes\":0,\"dir\":true}]", allow, 0, 0, false)) return false;
+    const std::string with_parent =
+        "[{\"name\":\"mods/\",\"bytes\":0,\"dir\":true},"
+        "{\"name\":\"nebula-files.json\",\"bytes\":120},"
+        "{\"name\":\"mods/NebulaClient-1.0.0.jar\",\"bytes\":4096}]";
+    if (!check(with_parent, allow, 2, 8192, true)) return false;
+    if (!check("[{\"name\":\"unrelated/\",\"bytes\":0,\"dir\":true}]", allow, 0, 0, false)) {
+      return false;
+    }
     if (!check("[{\"name\":\"nebula-files.json\",\"bytes\":1},"
                 "{\"name\":\"NEBULA-FILES.JSON\",\"bytes\":1}]",
                 allow, 0, 0, false)) {
