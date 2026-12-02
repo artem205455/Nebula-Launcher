@@ -2663,7 +2663,7 @@ class UI final : public nebula::Module {
                  std::string& error) override {
     if (command == "selftest") {
       out = "{\"module\":\"Nebula.UI\",\"abi\":" + std::to_string(NEBULA_ABI_VERSION) +
-            ",\"qt\":true,\"pages\":5}";
+            ",\"qt\":true,\"pages\":7}";
       return NEBULA_OK;
     }
     if (command == "ui.run") return run_window(out, error);
