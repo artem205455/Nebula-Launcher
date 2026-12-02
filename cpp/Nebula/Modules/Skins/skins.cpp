@@ -29,6 +29,13 @@
 //                 officialSkin,officialCape]}
 //                                     <gamedir>/.nebula/nebula.json
 //   client.remove{gameDir}
+//   account.login {baseUrl,nick,password}
+//                                     POST /v1/account/login
+//
+// A Nebula Account signs in with its nickname and its password, and the answer
+// carries the account and the token pair the launcher keeps in its vault. The
+// password and the tokens are never written to the log: a line about this
+// command names neither.
 //
 // A refused request keeps the service's own sentence: "the skin is not 64x64" is
 // a sentence a player can act on, and "HTTP 400" is not.
@@ -303,6 +310,7 @@ class Skins final : public nebula::Module {
       error = "the arguments are not a JSON object: " + parse_error;
       return NEBULA_E_ARGUMENT;
     }
+    if (command == "account.login") return account_login(*document, out, error);
     if (command == "link.start") return link_start(*document, out, error);
     if (command == "link.poll") return link_poll(*document, out, error);
     if (command == "me") return me(*document, out, error);
@@ -404,6 +412,60 @@ class Skins final : public nebula::Module {
   }
 
   static std::string quote(std::string_view text) { return nebula::json_quote(text); }
+
+  // The token pair of an answer, in the shape the launcher's vault keeps: the
+  // access token, the one that renews it, and its lifetime in seconds.
+  static std::string tokens_json(const JsonValue& tokens) {
+    return "{\"access\":" + quote(tokens.string_or("access")) +
+           ",\"refresh\":" + quote(tokens.string_or("refresh")) +
+           ",\"expiresIn\":" + std::to_string(tokens.integer_or("expiresIn", 0)) + "}";
+  }
+
+  // One Nebula Account signs in: its nickname and its password are sent to
+  // POST /v1/account/login, and the answer is that account and its tokens.
+  //
+  // A wrong nickname and a wrong password are the service's one 401, and this
+  // command keeps it as a refusal rather than guessing which one it was. Nothing
+  // here writes the password or a token anywhere: the request body is built and
+  // sent, and the answer is parsed and returned.
+  int32_t account_login(const JsonValue& args, std::string& out, std::string& error) const {
+    const std::string base = trim_base(args.string_or("baseUrl"));
+    const std::string nick = nebula::trim(args.string_or("nick"));
+    const std::string password = args.string_or("password");
+    if (!check_base(base, error)) return NEBULA_E_ARGUMENT;
+    if (nick.empty() || nick.size() > 16) {
+      error = "account.login needs a Minecraft name of 1 to 16 characters";
+      return NEBULA_E_ARGUMENT;
+    }
+    if (password.empty()) {
+      error = "account.login needs the password";
+      return NEBULA_E_ARGUMENT;
+    }
+    std::string body = "{\"nick\":" + quote(nick) + ",\"password\":" + quote(password) + "}";
+    const std::string url = base + "/v1/account/login";
+    std::string answer;
+    const int32_t status = request("POST", url, "", body, "application/json", answer, error);
+    if (status != NEBULA_OK) return status;
+    JsonValue document;
+    if (!parse_answer(answer, document, error)) return NEBULA_E_INTEGRITY;
+    const JsonValue* user = document.get("user");
+    const JsonValue* tokens = document.get("tokens");
+    if (user == nullptr || !user->is_object() || tokens == nullptr || !tokens->is_object()) {
+      error = "the Nebula Account answer carries no account or no tokens";
+      return NEBULA_E_INTEGRITY;
+    }
+    if (!valid_uuid(nebula::lower(nebula::trim(user->string_or("uuid"))))) {
+      error = "the Nebula Account answer carries no UUID";
+      return NEBULA_E_INTEGRITY;
+    }
+    if (nebula::trim(tokens->string_or("access")).empty() ||
+        nebula::trim(tokens->string_or("refresh")).empty()) {
+      error = "the Nebula Account answer carries no token pair";
+      return NEBULA_E_INTEGRITY;
+    }
+    out = "{\"user\":" + user_json(*user) + ",\"tokens\":" + tokens_json(*tokens) + "}";
+    return NEBULA_OK;
+  }
 
   // The commands that talk to the service are const members: the host belongs
   // to the instance, and a static function cannot name one.

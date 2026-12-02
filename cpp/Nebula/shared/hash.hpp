@@ -71,6 +71,18 @@ std::string file_digest(const std::string& path, DigestKind kind, uint64_t* size
 std::string sha1_hex_file(const std::string& path);
 std::string sha256_hex_file(const std::string& path);
 
+// MD5, RFC 1321. It is used for one thing: the identity Minecraft gives a
+// player in offline mode, which is version 3 of "OfflinePlayer:<nick>". That is a
+// name's identity and not a security hash, and no secret is derived from it.
+void md5(const void* data, size_t size, uint8_t out[16]);
+std::string md5_hex(std::string_view data);
+
+// The UUID Minecraft itself gives a player in offline mode, computed the way the
+// game does: version 3 of "OfflinePlayer:<nick>", lowercase with dashes. Two
+// launchers write the same value for the same nickname, and it is never a Mojang
+// UUID: a real one is random, so the two never meet by construction.
+std::string offline_uuid(std::string_view nick);
+
 // Ed25519 verification, RFC 8032. `signature` is 64 bytes, `public_key` 32.
 // The public key is the one a build embeds; nothing is fetched over the
 // network to decide whether a signature is good.

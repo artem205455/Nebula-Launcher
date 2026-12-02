@@ -149,6 +149,39 @@ void test_ed25519() {
   check(!keyring_configured(""), "an empty keyring is not configured");
 }
 
+void test_offline_uuid() {
+  using namespace nebula;
+
+  // RFC 1321, appendix A.4: the published messages and their digests. Five of
+  // them fit one block and two need the second, so both padding paths are used.
+  check_equal(md5_hex(""), "d41d8cd98f00b204e9800998ecf8427e", "MD5 of the empty message");
+  check_equal(md5_hex("a"), "0cc175b9c0f1b6a831c399e269772661", "MD5 of \"a\"");
+  check_equal(md5_hex("abc"), "900150983cd24fb0d6963f7d28e17f72", "MD5 of \"abc\"");
+  check_equal(md5_hex("message digest"), "f96b697d7cb7938d525a2f31aaf161d0",
+              "MD5 of \"message digest\"");
+  check_equal(md5_hex("abcdefghijklmnopqrstuvwxyz"), "c3fcd3d76192e4007dfb496cca67e13b",
+              "MD5 of the alphabet");
+  check_equal(
+      md5_hex("12345678901234567890123456789012345678901234567890123456789012345678901234567890"),
+      "57edf4a22be3c955ac49da2e2107b67a", "MD5 of RFC 1321's eighth message");
+
+  // The identity Minecraft gives a player in offline mode is version 3 of
+  // "OfflinePlayer:<nick>": every launcher writes the same value for the same
+  // nickname, and it is never a Mojang UUID.
+  const std::string notch = offline_uuid("Notch");
+  check_equal(notch, "b50ad385-829d-3141-a216-7b60f5c4b5c1",
+              "the offline UUID of a nickname");
+  check(notch.size() == 36, "the offline UUID is a dashed UUID");
+  check(notch[8] == '-' && notch[13] == '-' && notch[18] == '-' && notch[23] == '-',
+        "the offline UUID has its four dashes");
+  check(notch[14] == '3', "the offline UUID is version 3");
+  check(notch[19] == '8' || notch[19] == '9' || notch[19] == 'a' || notch[19] == 'b',
+        "the offline UUID has the RFC 4122 variant");
+  check(offline_uuid("Notch") == offline_uuid("Notch"), "one nickname is one identity");
+  check(offline_uuid("Notch") != offline_uuid("herobrine"), "two nicknames are two identities");
+  check(offline_uuid("notch") != offline_uuid("Notch"), "the nickname is case-sensitive");
+}
+
 }  // namespace
 
 int main() {
@@ -158,6 +191,7 @@ int main() {
   test_json();
   test_digests();
   test_ed25519();
+  test_offline_uuid();
   if (failures == 0) {
     std::printf("nebula-tests: every check passed\n");
     return 0;
