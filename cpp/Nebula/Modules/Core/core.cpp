@@ -1286,12 +1286,15 @@ class Core final : public nebula::Module {
     }
     // The ticket of the account that was signed in is not the next account's,
     // so it is dropped before anything reads it again.
-    licence_forget();
     JsonValue session;
     if (!vault_load("account-" + uuid, session)) {
       error = "that account is not stored on this machine";
       return NEBULA_E_NOT_FOUND;
     }
+    // A switch that succeeded is what ends the previous account's licence: a
+    // switch that failed above leaves the signed-in account exactly as it was,
+    // and its ticket with it.
+    licence_forget();
     JsonValue patch = object_value();
     set_field(patch, "accountUUID", text_value(uuid));
     std::string settings_error;
