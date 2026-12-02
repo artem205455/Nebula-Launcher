@@ -1948,7 +1948,7 @@ class Minecraft final : public nebula::Module {
   // another Minecraft version is not.
   int32_t optifine_install(const JsonValue& args, std::string& out, std::string& error) const {
     const std::string game_dir = nebula::trim(args.string_or("gameDir"));
-    const std::string source = nebula::trim(args.string_or("source"));
+    std::string source = nebula::trim(args.string_or("source"));
     if (game_dir.empty()) {
       error = "optifine.install needs the game folder";
       return NEBULA_E_ARGUMENT;
@@ -1965,9 +1965,50 @@ class Minecraft final : public nebula::Module {
       return NEBULA_OK;
     }
     if (source.empty()) {
-      error = "the OptiFine file has to be chosen from the official page first (" +
-              std::string(kOptiFineFile) + ")";
-      return NEBULA_E_ARGUMENT;
+      // Fetch the official OptiFine download page and follow its own generated
+      // downloadx link. The token on that link changes, so hard-coding a stale
+      // URL would make automatic installation randomly stop working.
+      const std::string page_url =
+          "https://optifine.net/adloadx?f=" + std::string(kOptiFineFile);
+      std::string page;
+      if (http_text(page_url, kMaxMetadataBytes, page, error) != NEBULA_OK) {
+        error = "the official OptiFine download page could not be read: " + error;
+        return NEBULA_E_NETWORK;
+      }
+      const size_t link_at = page.find("downloadx?f=");
+      if (link_at == std::string::npos) {
+        error = "the official OptiFine page did not provide its download link";
+        return NEBULA_E_STATE;
+      }
+      size_t link_end = page.find_first_of("\\\"'<>", link_at);
+      if (link_end == std::string::npos) link_end = page.size();
+      std::string download_url = page.substr(link_at, link_end - link_at);
+      size_t escaped = 0;
+      while ((escaped = download_url.find("&amp;", escaped)) != std::string::npos) {
+        download_url.replace(escaped, 5, "&");
+        ++escaped;
+      }
+      if (nebula::starts_with(download_url, "//")) {
+        download_url = "https:" + download_url;
+      } else if (nebula::starts_with(download_url, "/")) {
+        download_url = "https://optifine.net" + download_url;
+      } else if (!nebula::starts_with(download_url, "https://")) {
+        download_url = "https://optifine.net/" + download_url;
+      }
+      const std::string cache = host().path("cache");
+      if (cache.empty() || make_dir(cache, error) != NEBULA_OK) {
+        if (error.empty()) error = "the launcher's cache folder is not known";
+        return NEBULA_E_IO;
+      }
+      source = nebula::path_join(cache, kOptiFineFile);
+      std::string download_answer;
+      if (bridge("Nebula.Network", "download",
+                 "{\\"url\\":" + nebula::json_quote(download_url) +
+                     ",\\"dest\\":" + nebula::json_quote(source) + "}",
+                 download_answer, error) != NEBULA_OK) {
+        error = "the official OptiFine file could not be downloaded: " + error;
+        return NEBULA_E_NETWORK;
+      }
     }
     std::error_code filesystem_error;
     if (!std::filesystem::is_regular_file(nebula::fs_path(source), filesystem_error)) {
