@@ -71,9 +71,12 @@ so the resource cannot silently disappear.
 * QSS is one token set for all five pages with hover, pressed, checked and
   disabled states, and a 160 ms fade on page change when animations are on.
 
-No OAuth, licence, game, OptiFine, skins or updater result is claimed by CI:
-those remain the owner's Windows 11 checks in
-[MANUAL-TESTING-WINDOWS.md](MANUAL-TESTING-WINDOWS.md).
+No sign-in, game, OptiFine, skins or updater result is claimed by CI: those
+remain the owner's Windows 11 checks in
+[MANUAL-TESTING-WINDOWS.md](MANUAL-TESTING-WINDOWS.md). The shared layer is the
+one exception: `ctest` checks RFC 8032's published vectors, the manifest
+fixture and every `--selftest` vector of the modules, and it needs no Windows
+machine.
 
 ## Earlier history
 
@@ -93,8 +96,7 @@ state (Play/Cancel wiped the window); `normalized_settings` silently dropping
 being empty after a restart; a false "install client" claim when no signed
 release had been checked; a Stop button that could not stop the game; and a
 language selector offering Russian strings that do not exist. All remain
-honest: no OAuth, licence, game, OptiFine, skins or update result is claimed by
-CI.
+honest: no sign-in, game, OptiFine, skins or update result is claimed by CI.
 
 Every part is implemented, the parity table has no partial row left, and the
 Windows job builds the whole tree — `Nebula.UI` against Qt 6 included — and
@@ -222,7 +224,7 @@ which is why four cards were squeezed until their text was clipped.
 
 | Page | What it does |
 | --- | --- |
-| Home | the account and the licence; the installation (Forge or Forge + OptiFine); one Play button that says what it will do; the run bar with a Cancel that exists only while a preparation can be cancelled; the client, integrity, Java and game-folder tiles; the last launch; the "the run stopped" banner |
+| Home | the account; the installation (Forge or Forge + OptiFine); one Play button that says what it will do; the run bar with a Cancel that exists only while a preparation can be cancelled; the client, integrity, Java and game-folder tiles; the last launch; the "the run stopped" banner |
 | Versions | the 1.8.9-forge profile with `prepare`, `client.install`, `refresh` and `remove`; OptiFine install from the player's own file, remove, the official page; what is on disk |
 | Servers | add, remove and one Server List Ping for every favourite, with each server's own players, version and latency |
 | Skins | link start and poll, cancel, disconnect, refresh, a PNG chosen from disk, upload classic or slim, delete, the texture history |

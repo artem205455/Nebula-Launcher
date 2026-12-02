@@ -1275,8 +1275,8 @@
   }
 
   // renderAccount paints the account the launcher launches as: the real
-  // Minecraft name, the UUID, the face and the licence, or that nobody is
-  // signed in. It never invents a player.
+  // Minecraft name and the UUID, or that nobody is signed in. It never
+  // invents a player.
   function renderAccount(view) {
     const account = view.account || { signedIn: false, status: "signed-out" };
     const signed = !!account.signedIn;

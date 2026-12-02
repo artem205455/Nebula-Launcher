@@ -314,8 +314,25 @@ bool normalise_uuid(std::string_view raw, std::string& out) {
   return true;
 }
 
+// The address of the one ACTIVE texture of a profile's list: the skin's list is
+// `skins` and the cape's is `capes`, and a list this build cannot read leaves
+// the address empty rather than believed.
+void texture_url(const JsonValue* list, std::string& url) {
+  url.clear();
+  if (list == nullptr || !list->is_array()) return;
+  for (const JsonValue& entry : list->array) {
+    if (!entry.is_object()) continue;
+    if (!nebula::equal_fold(nebula::trim(entry.string_or("state")), "ACTIVE")) continue;
+    const std::string address = nebula::trim(entry.string_or("url"));
+    if (nebula::starts_with(address, "https://")) {
+      url = address;
+      break;
+    }
+  }
+}
+
 bool parse_profile(const std::string& text, std::string& uuid, std::string& name,
-                   std::string& skin, std::string& error) {
+                   std::string& skin, std::string& cape, std::string& error) {
   const auto document = nebula::parse_json(text, nullptr);
   if (!document || !document->is_object()) {
     error = "the profile answer is not a JSON object";
@@ -330,19 +347,8 @@ bool parse_profile(const std::string& text, std::string& uuid, std::string& name
     error = "the profile carries no name";
     return false;
   }
-  skin.clear();
-  const JsonValue* skins = document->get("skins");
-  if (skins != nullptr && skins->is_array()) {
-    for (const JsonValue& entry : skins->array) {
-      if (!entry.is_object()) continue;
-      if (!nebula::equal_fold(nebula::trim(entry.string_or("state")), "ACTIVE")) continue;
-      const std::string url = entry.string_or("url");
-      if (nebula::starts_with(url, "http")) {
-        skin = url;
-        break;
-      }
-    }
-  }
+  texture_url(document->get("skins"), skin);
+  texture_url(document->get("capes"), cape);
   return true;
 }
 
@@ -440,8 +446,23 @@ class Auth final : public nebula::Module {
       error = "Nebula.Network answered without a body";
       return NEBULA_E_STATE;
     }
+    // The body is kept whatever the status: an OAuth refusal is a document with
+    // `error` in it, and the caller reads that document rather than a number.
     answer = document->string_or("body");
+    const int64_t code = document->integer_or("status", 0);
+    if (code < 200 || code >= 300) {
+      error = "the service answered " + std::to_string(code) + ": " + answer;
+      return NEBULA_E_NETWORK;
+    }
     return NEBULA_OK;
+  }
+
+  // The token endpoint's refusal: `invalid_grant` is "sign in again" and
+  // anything else is a failure to retry. Reading the endpoint's own document is
+  // what makes an expired session and a broken network two different answers.
+  static int32_t token_refusal(const std::string& body) {
+    return body.find("invalid_grant") != std::string::npos ? NEBULA_E_NOT_FOUND
+                                                          : NEBULA_E_NETWORK;
   }
 
   // The token endpoint: a form POST, and the only place a code or a refresh
@@ -452,14 +473,12 @@ class Auth final : public nebula::Module {
                                 "\"Accept\":\"application/json\"}";
     std::string answer;
     const int32_t status = call_network("POST", kTokenURL, headers, form, answer, error);
-    if (status != NEBULA_OK) return status;
+    if (status != NEBULA_OK) return token_refusal(answer);
     std::string access_token;
     std::string refresh_token;
     int64_t expires_in = 0;
     if (!parse_token_answer(answer, access_token, refresh_token, expires_in, error)) {
-      // `invalid_grant` is "sign in again", not "retry": the sentence says so.
-      return answer.find("invalid_grant") != std::string::npos ? NEBULA_E_NOT_FOUND
-                                                              : NEBULA_E_NETWORK;
+      return NEBULA_E_NETWORK;
     }
     out = "{\"accessToken\":" + nebula::json_quote(access_token) +
           ",\"refreshToken\":" + nebula::json_quote(refresh_token) +
@@ -650,16 +669,19 @@ class Auth final : public nebula::Module {
       return NEBULA_E_ARGUMENT;
     }
 
-    // The profile: the name, the UUID and the skin the game shows.
+    // The profile: the name, the UUID, the skin and the cape Mojang draws for
+    // this account, which are the ones a Microsoft-account launch passes on.
     status = call_network("GET", kProfileURL, bearer, "", answer, error);
     if (status != NEBULA_OK) return status;
     std::string uuid;
     std::string name;
     std::string skin;
-    if (!parse_profile(answer, uuid, name, skin, error)) return NEBULA_E_INTEGRITY;
+    std::string cape;
+    if (!parse_profile(answer, uuid, name, skin, cape, error)) return NEBULA_E_INTEGRITY;
 
     out = "{\"profile\":{\"id\":" + nebula::json_quote(uuid) + ",\"name\":" +
           nebula::json_quote(name) + ",\"skin\":" + nebula::json_quote(skin) +
+          ",\"cape\":" + nebula::json_quote(cape) +
           "},\"minecraft\":{\"token\":" + nebula::json_quote(minecraft_token) +
           ",\"expiresIn\":" + std::to_string(expires_in) + "},\"xuid\":" +
           nebula::json_quote(user_hash) + ",\"entitled\":true}";
@@ -879,6 +901,11 @@ class Auth final : public nebula::Module {
          "token");
     note(!parse_token_answer("{\"error\":\"invalid_grant\"}", token, refresh, expires, error),
          "token-error");
+    // An expired session and a broken network are two answers: the endpoint's
+    // own `invalid_grant` says "sign in again", and anything else is retried.
+    note(token_refusal("{\"error\":\"invalid_grant\"}") == NEBULA_E_NOT_FOUND &&
+             token_refusal("") == NEBULA_E_NETWORK,
+         "token-refusal");
     std::string user_hash;
     note(parse_xbl("{\"Token\":\"x\",\"DisplayClaims\":{\"xui\":[{\"uhs\":\"u\"}]}}", token,
                    user_hash, error) &&
@@ -903,13 +930,21 @@ class Auth final : public nebula::Module {
     std::string uuid;
     std::string name;
     std::string skin;
+    std::string cape;
     note(parse_profile(
              "{\"id\":\"069a79f444e94726a5befca90e38aaf5\",\"name\":\"Notch\","
-             "\"skins\":[{\"state\":\"ACTIVE\",\"url\":\"http://textures.minecraft.net/x\"}]}",
-             uuid, name, skin, error) &&
+             "\"skins\":[{\"state\":\"ACTIVE\",\"url\":\"https://textures.minecraft.net/skin\"}],"
+             "\"capes\":[{\"state\":\"ACTIVE\",\"url\":\"https://textures.minecraft.net/cape\"},"
+             "{\"state\":\"INACTIVE\",\"url\":\"https://textures.minecraft.net/old\"}]}",
+             uuid, name, skin, cape, error) &&
              uuid == "069a79f4-44e9-4726-a5be-fca90e38aaf5" && name == "Notch" &&
-             nebula::starts_with(skin, "http"),
+             nebula::starts_with(skin, "http") &&
+             cape == "https://textures.minecraft.net/cape",
          "profile");
+    note(parse_profile("{\"id\":\"069a79f444e94726a5befca90e38aaf5\",\"name\":\"Notch\"}",
+                       uuid, name, skin, cape, error) &&
+             skin.empty() && cape.empty(),
+         "profile-no-cosmetics");
     note(!normalise_uuid("not-a-uuid", uuid), "uuid");
     note(uuid_text("ff21113e-815a-4837-bd33-5b32978c4e19"), "uuid-dashed");
 

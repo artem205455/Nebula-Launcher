@@ -25,9 +25,19 @@
 //   cape.set   {baseUrl,accessToken,capeId}
 //                                     POST /v1/me/cape
 //   cape.delete{baseUrl,accessToken}    DELETE /v1/me/cape
-//   client.write {gameDir,nebulaUuid,apiBase}
+//   client.write {gameDir,nebulaUuid,apiBase[,minecraftNick,accountType,
+//                 officialSkin,officialCape]}
 //                                     <gamedir>/.nebula/nebula.json
 //   client.remove{gameDir}
+//   account.login {baseUrl,nick,password}
+//                                     POST /v1/account/login
+//   official.set  {baseUrl,accessToken,skin,cape}
+//                                     POST /v1/me/official
+//
+// A Nebula Account signs in with its nickname and its password, and the answer
+// carries the account and the token pair the launcher keeps in its vault. The
+// password and the tokens are never written to the log: a line about this
+// command names neither.
 //
 // A refused request keeps the service's own sentence: "the skin is not 64x64" is
 // a sentence a player can act on, and "HTTP 400" is not.
@@ -193,6 +203,72 @@ bool valid_state(std::string_view value) {
   return true;
 }
 
+// A Minecraft display name: letters, digits and underscores, at most sixteen of
+// them. It is the name the mod asks the service for, so a value that is not one
+// is refused here rather than written into the game's folder.
+bool valid_nick(std::string_view nick) {
+  if (nick.empty() || nick.size() > 16) return false;
+  for (char c : nick) {
+    const bool letter = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+    const bool digit = c >= '0' && c <= '9';
+    if (!letter && !digit && c != '_') return false;
+  }
+  return true;
+}
+
+// A device identifier: 16 to 128 characters of letters, digits, '-', '_', '.'
+// and ':', which is what a launcher generates for one installation.
+bool valid_device_id(std::string_view value) {
+  if (value.size() < 16 || value.size() > 128) return false;
+  for (char c : value) {
+    const bool safe = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                      (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == ':';
+    if (!safe) return false;
+  }
+  return true;
+}
+
+// A SHA-256 in hexadecimal: a digest is lowercase hex, never upper case.
+bool valid_hex_digest(std::string_view value) {
+  if (value.size() != 64) return false;
+  for (char c : value) {
+    const bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+    if (!hex) return false;
+  }
+  return true;
+}
+
+// The body of POST /v1/account/login: the nickname and the password, and
+// nothing else. It is built here so the suite checks its shape without a
+// service, and it is never written to the log.
+std::string login_body(const std::string& nick, const std::string& password) {
+  return "{\"nick\":" + nebula::json_quote(nick) + ",\"password\":" +
+         nebula::json_quote(password) + "}";
+}
+
+// The document the mod reads, from the values a caller knows: the Nebula UUID
+// and the API base are its own, and the Minecraft profile, the type of the
+// account and the two official addresses are written only when this launch is
+// one. A value that is not known is left out, so the mod never draws a guess.
+std::string client_body(const std::string& uuid, const std::string& base,
+                         const std::string& nick, const std::string& minecraft_uuid,
+                         const std::string& type, const std::string& official_skin,
+                         const std::string& official_cape) {
+  std::string body = "{\"schema\":2,\"nebulaUuid\":" + nebula::json_quote(uuid) +
+                     ",\"apiBase\":" + nebula::json_quote(base);
+  if (!nick.empty()) body += ",\"minecraftNick\":" + nebula::json_quote(nick);
+  if (!minecraft_uuid.empty()) body += ",\"minecraftUuid\":" + nebula::json_quote(minecraft_uuid);
+  if (!type.empty()) body += ",\"accountType\":" + nebula::json_quote(type);
+  if (!official_skin.empty()) {
+    body += ",\"officialSkin\":" + nebula::json_quote(official_skin);
+  }
+  if (!official_cape.empty()) {
+    body += ",\"officialCape\":" + nebula::json_quote(official_cape);
+  }
+  body += "}";
+  return body;
+}
+
 std::string trim_base(std::string_view base) {
   std::string text = nebula::trim(base);
   while (!text.empty() && text.back() == '/') text.pop_back();
@@ -212,8 +288,8 @@ bool check_base(std::string_view base, std::string& error) {
 }
 
 // ---------------------------------------------------------------------------
-// One call to the service. A status that is not 2xx carries the service's own
-// body, which is the sentence the player needs.
+// One call to the service. A status that is not 2xx is the service refusing,
+// and the answer's own `error` field is the sentence the caller reads.
 // ---------------------------------------------------------------------------
 class Skins final : public nebula::Module {
  public:
@@ -244,6 +320,8 @@ class Skins final : public nebula::Module {
       error = "the arguments are not a JSON object: " + parse_error;
       return NEBULA_E_ARGUMENT;
     }
+    if (command == "account.login") return account_login(*document, out, error);
+    if (command == "official.set") return official_set(*document, out, error);
     if (command == "link.start") return link_start(*document, out, error);
     if (command == "link.poll") return link_poll(*document, out, error);
     if (command == "me") return me(*document, out, error);
@@ -263,8 +341,25 @@ class Skins final : public nebula::Module {
   }
 
  private:
+  // The service's own sentence for a refusal: the error code it sends
+  // (`player_not_found`, `ambiguous_nick`, `invalid_request`), or the human
+  // message beside it. The code is what a refusal's state is read from, so it is
+  // kept instead of being replaced by a sentence about the network.
+  static std::string refusal_reason(const std::string& body, int64_t status) {
+    const auto document = nebula::parse_json(body, nullptr);
+    if (document && document->is_object()) {
+      const std::string code = nebula::trim(document->string_or("error"));
+      if (!code.empty()) return code;
+      const std::string message = nebula::trim(document->string_or("message"));
+      if (!message.empty()) return message;
+    }
+    return "the Skins service answered " + std::to_string(status);
+  }
+
   // One request through Nebula.Network. `body` is sent as it is (a PNG is not
-  // text), and every header the service needs is set here.
+  // text), and every header the service needs is set here. A completed
+  // exchange is an answer whatever its status: a 4xx is the service refusing,
+  // and its own sentence is the one the caller shows.
   int32_t request(const std::string& method, const std::string& url, const std::string& bearer,
                   const std::string& body, const std::string& content_type, std::string& answer,
                   std::string& error) const {
@@ -288,8 +383,8 @@ class Skins final : public nebula::Module {
     std::string raw;
     const int32_t status = host().call("Nebula.Network", "http.request", arguments, raw);
     if (status != NEBULA_OK) {
-      // The service's own sentence, not a number: the network module already
-      // put the body of a refusal into its answer.
+      // A transport failure: DNS, TLS, a timeout, an answer too large. The
+      // service answered nothing, and the sentence is the module's own.
       error = raw;
       const auto refusal = nebula::parse_json(raw, nullptr);
       if (refusal && refusal->is_object() && !refusal->string_or("error").empty()) {
@@ -303,6 +398,11 @@ class Skins final : public nebula::Module {
       return NEBULA_E_STATE;
     }
     answer = document->string_or("body");
+    const int64_t code = document->integer_or("status", 0);
+    if (code < 200 || code >= 300) {
+      error = refusal_reason(answer, code);
+      return NEBULA_E_NETWORK;
+    }
     return NEBULA_OK;
   }
 
@@ -323,6 +423,85 @@ class Skins final : public nebula::Module {
   }
 
   static std::string quote(std::string_view text) { return nebula::json_quote(text); }
+
+  // The token pair of an answer, in the shape the launcher's vault keeps: the
+  // access token, the one that renews it, and its lifetime in seconds.
+  static std::string tokens_json(const JsonValue& tokens) {
+    return "{\"access\":" + quote(tokens.string_or("access")) +
+           ",\"refresh\":" + quote(tokens.string_or("refresh")) +
+           ",\"expiresIn\":" + std::to_string(tokens.integer_or("expiresIn", 0)) + "}";
+  }
+
+  // One Microsoft account's official skin and cape are recorded on the service,
+  // so a player in a Nebula session is drawn with them: POST /v1/me/official.
+  //
+  // It is sent with the account's own token, which the caller holds and this
+  // module never stores and never logs. An empty address is sent as it is: the
+  // profile shows no skin or no cape, and the service keeps that too.
+  int32_t official_set(const JsonValue& args, std::string& out, std::string& error) const {
+    const std::string base = trim_base(args.string_or("baseUrl"));
+    const std::string access = nebula::trim(args.string_or("accessToken"));
+    const std::string skin = nebula::trim(args.string_or("skin"));
+    const std::string cape = nebula::trim(args.string_or("cape"));
+    if (!check_base(base, error)) return NEBULA_E_ARGUMENT;
+    if (access.empty()) {
+      error = "official.set needs the access token the service issued";
+      return NEBULA_E_ARGUMENT;
+    }
+    const std::string body = "{\"skin\":" + quote(skin) + ",\"cape\":" + quote(cape) + "}";
+    std::string answer;
+    const int32_t status = request("POST", base + "/v1/me/official", access, body,
+                                    "application/json", answer, error);
+    if (status != NEBULA_OK) return status;
+    out = "{\"recorded\":true}";
+    return NEBULA_OK;
+  }
+
+  // One Nebula Account signs in: its nickname and its password are sent to
+  // POST /v1/account/login, and the answer is that account and its tokens.
+  //
+  // A wrong nickname and a wrong password are the service's one 401, and this
+  // command keeps it as a refusal rather than guessing which one it was. Nothing
+  // here writes the password or a token anywhere: the request body is built and
+  // sent, and the answer is parsed and returned.
+  int32_t account_login(const JsonValue& args, std::string& out, std::string& error) const {
+    const std::string base = trim_base(args.string_or("baseUrl"));
+    const std::string nick = nebula::trim(args.string_or("nick"));
+    const std::string password = args.string_or("password");
+    if (!check_base(base, error)) return NEBULA_E_ARGUMENT;
+    if (nick.empty() || nick.size() > 16) {
+      error = "account.login needs a Minecraft name of 1 to 16 characters";
+      return NEBULA_E_ARGUMENT;
+    }
+    if (password.empty()) {
+      error = "account.login needs the password";
+      return NEBULA_E_ARGUMENT;
+    }
+    std::string body = login_body(nick, password);
+    const std::string url = base + "/v1/account/login";
+    std::string answer;
+    const int32_t status = request("POST", url, "", body, "application/json", answer, error);
+    if (status != NEBULA_OK) return status;
+    JsonValue document;
+    if (!parse_answer(answer, document, error)) return NEBULA_E_INTEGRITY;
+    const JsonValue* user = document.get("user");
+    const JsonValue* tokens = document.get("tokens");
+    if (user == nullptr || !user->is_object() || tokens == nullptr || !tokens->is_object()) {
+      error = "the Nebula Account answer carries no account or no tokens";
+      return NEBULA_E_INTEGRITY;
+    }
+    if (!valid_uuid(nebula::lower(nebula::trim(user->string_or("uuid"))))) {
+      error = "the Nebula Account answer carries no UUID";
+      return NEBULA_E_INTEGRITY;
+    }
+    if (nebula::trim(tokens->string_or("access")).empty() ||
+        nebula::trim(tokens->string_or("refresh")).empty()) {
+      error = "the Nebula Account answer carries no token pair";
+      return NEBULA_E_INTEGRITY;
+    }
+    out = "{\"user\":" + user_json(*user) + ",\"tokens\":" + tokens_json(*tokens) + "}";
+    return NEBULA_OK;
+  }
 
   // The commands that talk to the service are const members: the host belongs
   // to the instance, and a static function cannot name one.
@@ -670,13 +849,24 @@ class Skins final : public nebula::Module {
   }
 
   // The file the mod reads: <gamedir>/.nebula/nebula.json, one small document
-  // naming the player's Nebula UUID and where the API answers. A temporary file
-  // is renamed onto it, so a power cut leaves either the old file or the new
-  // one.
+  // naming the player's Nebula UUID, the Minecraft profile the player chose and
+  // where the API answers. A temporary file is renamed onto it, so a power cut
+  // leaves either the old file or the new one.
+  //
+  // The profile is optional: a caller that does not know it yet writes the
+  // document with the UUID alone, and the mod then asks for the profile the
+  // game is running under — which is the same one. No token and no secret is
+  // ever written here.
   static int32_t client_write(const JsonValue& args, std::string& out, std::string& error) {
     const std::string game_dir = nebula::trim(args.string_or("gameDir"));
     const std::string uuid = nebula::lower(nebula::trim(args.string_or("nebulaUuid")));
     const std::string base = trim_base(args.string_or("apiBase"));
+    const std::string nick = nebula::trim(args.string_or("minecraftNick"));
+    const std::string minecraft_uuid =
+        nebula::lower(nebula::trim(args.string_or("minecraftUuid")));
+    const std::string type = nebula::lower(nebula::trim(args.string_or("accountType")));
+    const std::string official_skin = nebula::trim(args.string_or("officialSkin"));
+    const std::string official_cape = nebula::trim(args.string_or("officialCape"));
     if (game_dir.empty()) {
       error = "client.write needs the game directory";
       return NEBULA_E_ARGUMENT;
@@ -689,6 +879,29 @@ class Skins final : public nebula::Module {
       error = "the API base must be https: " + base;
       return NEBULA_E_ARGUMENT;
     }
+    if (!nick.empty() && !valid_nick(nick)) {
+      error = "the Minecraft profile is not a Minecraft name: " + nick;
+      return NEBULA_E_ARGUMENT;
+    }
+    if (!minecraft_uuid.empty() && !valid_uuid(minecraft_uuid)) {
+      error = "the Minecraft profile UUID is not a UUID: " + minecraft_uuid;
+      return NEBULA_E_ARGUMENT;
+    }
+    // The identity this launch is, and the official addresses it recorded: a
+    // value this build does not read is refused rather than written, because
+    // the mod would then draw the catalog's skin for a Microsoft account.
+    if (!type.empty() && type != "nebula" && type != "microsoft") {
+      error = "the account type is nebula or microsoft: " + type;
+      return NEBULA_E_ARGUMENT;
+    }
+    if (!official_skin.empty() && !nebula::starts_with(official_skin, "https://")) {
+      error = "the official skin must be https: " + official_skin;
+      return NEBULA_E_ARGUMENT;
+    }
+    if (!official_cape.empty() && !nebula::starts_with(official_cape, "https://")) {
+      error = "the official cape must be https: " + official_cape;
+      return NEBULA_E_ARGUMENT;
+    }
     const std::string folder = nebula::path_join(nebula::path_join(game_dir, ".nebula"),
                                                  "nebula.json");
     std::error_code filesystem_error;
@@ -698,8 +911,8 @@ class Skins final : public nebula::Module {
       error = "the game folder cannot be written: " + filesystem_error.message();
       return NEBULA_E_IO;
     }
-    const std::string body = "{\"schema\":1,\"nebulaUuid\":" + quote(uuid) +
-                             ",\"apiBase\":" + quote(base) + "}";
+    std::string body = client_body(uuid, base, nick, minecraft_uuid, type, official_skin,
+                                    official_cape);
     const std::string temporary = folder + ".tmp";
     {
       std::ofstream stream(nebula::fs_path(temporary), std::ios::binary | std::ios::trunc);
@@ -839,12 +1052,28 @@ int32_t Skins::selftest(std::string& out, std::string& error) {
   note(valid_state("state-1_A"), "state");
   note(!valid_state("../start"), "state-refusal");
 
-  // The address the launcher calls, and what it refuses.
+  // The address the launcher calls, and what it refuses. The API is a path on
+  // the product's main domain: the distribution host keeps the releases.
   std::string base_error;
-  note(check_base("https://installer.nebula.xyz.ci:39079/api/skins", base_error), "base");
-  note(!check_base("http://installer.nebula.xyz.ci/api/skins", base_error), "base-http");
+  note(check_base("https://nebula.xyz.ci/api/skins", base_error), "base");
+  note(!check_base("http://nebula.xyz.ci/api/skins", base_error), "base-http");
   note(trim_base("https://example.test/api/skins///") == "https://example.test/api/skins",
        "base-trim");
+
+  // A device identifier and a digest: the shapes this module writes for them.
+  note(valid_device_id("f0e1d2c3b4a5968778695a4b3c2d1e0f"), "device-id");
+  note(!valid_device_id("short"), "device-id-short");
+  note(!valid_device_id("a device with spaces"), "device-id-space");
+  note(valid_hex_digest(std::string(64, 'a')), "digest");
+  note(!valid_hex_digest(std::string(63, 'a')), "digest-short");
+  note(!valid_hex_digest(std::string(64, 'A')), "digest-upper");
+
+  // The Minecraft profile the launcher writes for the game, and what it refuses.
+  note(valid_nick("Notch"), "nick");
+  note(valid_nick("nebula_client_1"), "nick-underscore");
+  note(!valid_nick("not a name"), "nick-space");
+  note(!valid_nick("abcdefghijklmnopq"), "nick-long");
+  note(!valid_nick(""), "nick-empty");
 
   // The shape of a refusal: the service's sentence, not a number.
   JsonValue document;
@@ -854,6 +1083,45 @@ int32_t Skins::selftest(std::string& out, std::string& error) {
        "refusal");
   note(parse_answer("{\"status\":\"pending\"}", document, parse_error) && document.is_object(),
        "answer");
+  // A refusal's code survives the answer as the service wrote it, so it is
+  // never replaced by a sentence about the network.
+  note(refusal_reason("{\"error\":\"player_not_found\",\"message\":\"x\"}", 403) ==
+               "player_not_found" &&
+           refusal_reason("", 500) == "the Skins service answered 500",
+       "refusal-code");
+
+  // The document the mod reads: the type of the account, the Minecraft profile
+  // and the two official addresses of it are written, and a Nebula account
+  // carries none of the official ones.
+  const std::string microsoft_body = client_body(
+      "7c9e6679-7425-40de-944b-e07fc1f90ae7", "https://nebula.xyz.ci/api/skins", "Notch",
+      "069a79f4-44e9-4726-a5be-fca90e38aaf5", "microsoft",
+      "https://textures.minecraft.net/texture/1111", "https://textures.minecraft.net/texture/2222");
+  note(microsoft_body.find("\"accountType\":\"microsoft\"") != std::string::npos, "client-type");
+  note(microsoft_body.find("\"minecraftUuid\":\"069a79f4-44e9-4726-a5be-fca90e38aaf5\"") !=
+           std::string::npos,
+       "client-uuid");
+  note(microsoft_body.find("\"officialSkin\":\"https://textures.minecraft.net/texture/1111\"") !=
+           std::string::npos,
+       "client-skin");
+  note(microsoft_body.find("\"officialCape\":\"https://textures.minecraft.net/texture/2222\"") !=
+           std::string::npos,
+       "client-cape");
+  const std::string nebula_body = client_body(
+      "7c9e6679-7425-40de-944b-e07fc1f90ae7", "https://nebula.xyz.ci/api/skins", "Notch", "",
+      "nebula", "", "");
+  note(nebula_body.find("\"accountType\":\"nebula\"") != std::string::npos &&
+           nebula_body.find("officialSkin") == std::string::npos &&
+           nebula_body.find("officialCape") == std::string::npos &&
+           nebula_body.find("minecraftUuid") == std::string::npos,
+       "client-nebula");
+
+  // The login body: the two values the service reads, and no token of any kind.
+  const std::string login = login_body("Notch", "a password");
+  note(login.find("\"nick\":\"Notch\"") != std::string::npos &&
+           login.find("\"password\":\"a password\"") != std::string::npos &&
+           login.find("token") == std::string::npos,
+       "login-body");
 
   if (!failed.empty()) {
     error = "failed: " + failed;
@@ -861,7 +1129,7 @@ int32_t Skins::selftest(std::string& out, std::string& error) {
   }
   out = "{\"module\":\"Nebula.Skins\",\"abi\":" + std::to_string(NEBULA_ABI_VERSION) +
         ",\"base64\":true,\"png\":true,\"api\":" +
-        quote("https://installer.nebula.xyz.ci:39079/api/skins") + "}";
+        quote("https://nebula.xyz.ci/api/skins") + "}";
   return NEBULA_OK;
 }
 

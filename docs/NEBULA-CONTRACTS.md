@@ -126,18 +126,19 @@ they are never written into a document:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `skinsBaseUrl` | `https://installer.nebula.xyz.ci:39079/api/skins` | the Skins API |
+| `skinsBaseUrl` | `https://nebula.xyz.ci/api/skins` | the Skins API, on the product's main domain |
 | `clientReleaseUrl` | `https://installer.nebula.xyz.ci:39079/client/stable/client-manifest.json` | the client's release |
 | `clientKey` | empty | the public half of `client-release-1` (base64) |
 | `launcherReleaseUrl` | `https://installer.nebula.xyz.ci:39079/launcher/stable/launcher-manifest.json` | the launcher's own release |
 | `launcherKey` | the public half of `launcher-release-1` | its key |
 
-**Open, and only the owner can settle it:** the installer's
-`docs/RELEASE.md` publishes the release servers as
-`http://151.115.98.31:39080` (client) and `:39081` (launcher), while the
-launcher defaults to the gateway host above, where the Skins API already answers.
-The product answers on one of the two. Until the owner says which, the launcher
-keeps the gateway — https, one host, one port — and the address stays a setting.
+**Release addresses.** The installer's `docs/RELEASE.md` still documents the
+release servers as `http://151.115.98.31:39080` (client) and `:39081` (launcher);
+the launcher's defaults are the gateway host above. Either way it is one address
+of the release, and it stays a setting. The Skins API is not one of them: it is a
+path on the product's main domain, and no cosmetics request goes to the
+distribution host — a cosmetic image whose address names that host is refused, and
+the client's own check says so.
 
 `clientKey` is the value of the Client repository's `CLIENT_PUBKEY` **variable**
 (not a secret): paste it, base64 as it is, into `launcher.json`. It is not in any
@@ -156,5 +157,20 @@ update with a sentence instead of trusting nothing.
 | `nebula-verify` | Client `test` | the jar and its manifest describe each other |
 | `nebula-icon-check` | Launcher `build` | both EXE carry the installer's own icon |
 
-Real OAuth, the licence, a real Minecraft launch, the HUD and ClickGUI, skins,
-servers and the updater need a Windows machine; no check above claims them.
+## 9. No licence
+
+The product is free, so there is no licence document and no ticket: the
+launcher writes no `<gamedir>/.nebula/licence.json`, and the client verifies
+nothing on launch. A launch asks nothing of the licence service, so no key, no
+seat, no revocation and no expiry can refuse one; the only gate a launch
+passes is the Microsoft sign-in, and it is the game's own.
+
+`<gamedir>/.nebula/nebula.json` is the one file the launcher writes for the
+mod: the Nebula UUID, the type of the account (a Nebula Account or a
+Microsoft one), the Minecraft profile, the API base and, for a Microsoft
+account, the official skin and cape addresses the launcher recorded. The mod
+draws each player by their own type: the catalog's cosmetics for a Nebula
+Account, Mojang's own for a Microsoft one.
+
+Real OAuth, a real Minecraft launch, the HUD and ClickGUI, skins, servers and
+the updater need a Windows machine; no check above claims them.

@@ -96,8 +96,22 @@ The launcher's part is a **linking code**, not a token:
    confirmed;
 4. the launcher polls `GET /v1/link/{state}`; it receives the Nebula UUID and a
    token pair **once**, and stores the pair with DPAPI as its own `skins` record;
-5. the launcher writes `<gamedir>/.nebula/nebula.json` with `nebulaUuid` and the
-   API base; the mod reads public data only, so it needs no token.
+5. the launcher writes `<gamedir>/.nebula/nebula.json` with `nebulaUuid`, the API
+   base, the Minecraft profile and the type of the account, and — for a Microsoft
+   account — that profile's UUID and its official skin and cape; the mod reads
+   public data only, so it needs no token.
+
+The launcher sends those two official addresses to `POST /v1/me/official` with
+the account's own token after every Skins read of a Microsoft account, so a
+player in a Nebula session is drawn with them: empty addresses are sent when the
+profile shows none, and a Nebula Account never sends any.
+
+A Nebula Account is the second identity of §2.1: it signs in with its nickname
+and its password (`POST /v1/account/login`), and the game it starts is Minecraft's
+own offline mode. Its Minecraft UUID is version 3 of `OfflinePlayer:<nick>`, which
+every launcher computes the same way, and its cosmetics are the catalog's. It
+needs no Microsoft sign-in, no official Minecraft licence and no Nebula licence,
+and the two identities are never linked by the launcher.
 
 **Why this is not "auth moved to the server".** The launcher's login is
 untouched; the site has its own flow, on its own redirect URI, because a web app
@@ -290,7 +304,7 @@ concatenation. `link_codes` and `oauth_states` are pruned by expiry.
 
 | Setting | Default |
 | --- | --- |
-| API base | `https://installer.nebula.xyz.ci:39079/api/skins` |
+| API base | `https://nebula.xyz.ci/api/skins` |
 | linking page | `https://nebula.xyz.ci/link`, the website's own page |
 | listen | `127.0.0.1:39083`, loopback only: the distribution server answers the API under `/api/skins/...` on its own address, and 39082 is that server's website |
 | access token | 1 hour, opaque, `nb_at_…` |
@@ -309,9 +323,9 @@ concatenation. `link_codes` and `oauth_states` are pruned by expiry.
 
 ## 6. REST API
 
-Base: `https://installer.nebula.xyz.ci:39079/api/skins` — the distribution
-server's own address, its gateway port and the prefix it publishes the API
-under. All bodies are `application/json` unless
+Base: `https://nebula.xyz.ci/api/skins` — the product's main domain and the
+prefix it publishes the API under; the distribution host keeps the releases and
+serves no cosmetics. All bodies are `application/json` unless
 stated. All IDs are lowercase UUIDs with dashes. Errors are
 `{"error":"code","message":"text"}`.
 
@@ -384,7 +398,7 @@ GET /v1/users/7c9e6679-7425-40de-944b-e07fc1f90ae7
   "name": "Kirill",
   "accountType": "microsoft",
   "skin": {
-    "url": "https://installer.nebula.xyz.ci:39079/api/skins/v1/users/7c9e6679-…/skin.png",
+    "url": "https://nebula.xyz.ci/api/skins/v1/users/7c9e6679-…/skin.png",
     "sha256": "3f2c…",
     "model": "slim",
     "width": 64, "height": 64,
@@ -426,10 +440,10 @@ POST /v1/cosmetics
 {"nebulaUuids":["7c9e6679-7425-40de-944b-e07fc1f90ae7","…"]}
 200 {"players":[
   {"nebulaUuid":"7c9e6679-7425-40de-944b-e07fc1f90ae7","accountType":"nebula","name":"Night",
-   "skin":{"url":"https://installer.nebula.xyz.ci:39079/api/skins/v1/users/7c9e6679-…/skin.png","sha256":"3f2c…",
+   "skin":{"url":"https://nebula.xyz.ci/api/skins/v1/users/7c9e6679-…/skin.png","sha256":"3f2c…",
            "model":"classic","width":64,"height":64,"updatedAt":"2026-11-24T18:03:11Z"},
    "cape":{"id":3,"slug":"game-cape","name":"Game","kind":"nebula",
-           "url":"https://installer.nebula.xyz.ci:39079/api/skins/v1/capes/3/image.png","sha256":"9d10…",
+           "url":"https://nebula.xyz.ci/api/skins/v1/capes/3/image.png","sha256":"9d10…",
            "width":64,"height":32,"available":true,"updatedAt":"2026-11-24T18:03:11Z"},
    "version":"18f2c3d4e5f60718.14.3"}
 ]}

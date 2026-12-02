@@ -57,7 +57,7 @@ explainable, so keep it with any report.
 | Rename `Nebula.Core.dll`, start again | A dialog names the missing module and offers `Nebula-Setup.exe`; the launcher does **not** open half a window |
 | Put the file back, start again | The window opens normally |
 
-## 2. Microsoft sign-in and the licence
+## 2. Microsoft sign-in and the game folder
 
 | Step | Expected |
 | --- | --- |
@@ -68,6 +68,20 @@ explainable, so keep it with any report.
 | Close the launcher and start it again | The account is still there (the refresh token renews the chain without a browser) |
 | **Sign out** | The account is gone from the window, and `%LOCALAPPDATA%\Nebula\vault\account-<uuid>` is gone |
 | Sign in with two accounts, use the switcher | The game launches as the account that is active; the switcher is still filled after a restart because the names are saved in `launcher.json` and the sessions are in the vault |
+| A licence service that issues tickets: **Play** | The game starts: the product is free, and no ticket and no `<gamedir>\.nebula\licence.json` stand between the button and the game |
+| Revoke anything in a service, then **Play** | The game starts, because no service decides whether a launch happens |
+| Take every seat of an account with other devices, then **Play** | The game starts, because no seat limits a launch |
+| Stop every Nebula service, then **Play** | The game starts: a catalogue that cannot be reached leaves the game's own skins |
+| Rename `Nebula.Skins.dll`, then **Play** | The launch is refused and the missing module is named |
+| **Sign out** | The account is gone; the game's own cosmetics are drawn, and nothing else changes |
+| Use the switcher to another account | The account changes and the next launch is that account's |
+| A Nebula Account: its nickname and its password | The account line names that nickname, and `%LOCALAPPDATA%\Nebula\vault\account-<offline uuid>` exists |
+| A wrong password, and a nickname no account holds | One refusal under the form: the service's own sentence, and no session |
+| A Nebula Account and a Microsoft account with one nickname | Two entries in the switcher and two sessions, and the type of the active one decides the cosmetics |
+| Switch from the Nebula Account to the Microsoft one, and back | Each launch starts as its own identity, and `<gamedir>\.nebula\nebula.json` names that account's type |
+| **Play** as a Nebula Account | The game starts in Minecraft's own offline mode, as the nickname's UUID, and no Microsoft sign-in is asked |
+| Restart the launcher with a Nebula Account signed in | The account is still there, and **Play** starts without asking for the password again |
+| **Sign out** with a Nebula Account, then start the game | `<gamedir>\.nebula\nebula.json` is gone, and the game draws its own skin |
 
 ## 3. Java, Minecraft 1.8.9 and Forge
 

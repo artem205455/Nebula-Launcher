@@ -616,19 +616,42 @@ class LauncherWindow final : public QMainWindow {
     const JsonValue& sign_in = node("signIn");
 
     const bool signed_in = flag(account, "signedIn", false);
-    const bool entitled = flag(account, "entitled", false);
     const QString player = signed_in ? field(account, "name") : QStringLiteral("Not signed in");
     hero_account_->setText(player);
     top_account_->setText(player);
     hero_sign_in_->setVisible(!signed_in);
     hero_sign_out_->setVisible(signed_in);
+    // The Nebula Account form is the way in for a player who has no Microsoft
+    // account: it is hidden once either identity is signed in, so one window
+    // shows one way in at a time.
+    if (named_nick_ != nullptr) {
+      named_nick_->setVisible(!signed_in);
+      named_password_->setVisible(!signed_in);
+      named_button_->setVisible(!signed_in);
+      named_error_->setVisible(!signed_in);
+    }
+    // The form follows Core's own state: a request that is in flight keeps the
+    // button disabled, and the sentence a refusal carried is shown under the
+    // form until the next attempt. Nothing here waits for the request itself.
+    const JsonValue& named_sign_in = node("namedSignIn");
+    if (named_button_ != nullptr) {
+      const bool waiting = field(named_sign_in, "state") == "waiting";
+      const QString detail = field(named_sign_in, "detail");
+      named_button_->setEnabled(!waiting);
+      named_button_->setText(waiting ? QStringLiteral("Signing in…")
+                                    : QStringLiteral("Sign in with a Nebula Account"));
+      named_nick_->setEnabled(!waiting);
+      named_password_->setEnabled(!waiting);
+      if (!waiting) named_error_->setText(signed_in ? QString() : detail);
+    }
     menu_sign_in_->setVisible(!signed_in);
     menu_refresh_->setVisible(signed_in);
     menu_sign_out_->setVisible(signed_in);
-    const QString licence = signed_in ? (entitled ? QStringLiteral("Minecraft Java Edition")
-                                                 : field(account, "detail"))
-                                      : field(sign_in, "detail");
-    hero_account_detail_->setText(licence);
+    // The product is free: a signed-in account plays, and nothing of it is
+    // checked before the button works.
+    const QString account_detail = signed_in ? QStringLiteral("Minecraft Java Edition")
+                                             : field(sign_in, "detail");
+    hero_account_detail_->setText(account_detail);
     hero_status_copy_->setText(signed_in ? field(account, "name") + " · Minecraft 1.8.9"
                                         : "Minecraft 1.8.9 · Forge 11.15.1.2318");
 
@@ -694,7 +717,7 @@ class LauncherWindow final : public QMainWindow {
             ? QStringLiteral("The launcher can be closed: the game keeps running")
             : (working
                    ? QStringLiteral("Cancel stops between two files, so nothing is half-written")
-                   : (signed_in && entitled
+                   : (signed_in
                           ? QStringLiteral("Starts Minecraft 1.8.9 as ") + player
                           : QStringLiteral("Play installs what is missing, then starts the game"))));
     if (!failed) banner_->setVisible(false);
@@ -1026,6 +1049,32 @@ class LauncherWindow final : public QMainWindow {
   // answer with their own document; applying those as state used to wipe the
   // account, the pages and the progress out of the window. The authoritative
   // state always comes from `state`.
+  // A Nebula Account signs in with its nickname and its password. The command
+  // is Core's, and its refusal is shown under the form: a wrong password is
+  // answered by the service there, and the status bar alone hides it.
+  void sign_in_named() {
+    if (named_button_ == nullptr || named_nick_ == nullptr || named_password_ == nullptr) {
+      return;
+    }
+    const std::string nick = named_nick_->text().trimmed().toStdString();
+    const std::string password = named_password_->text().toStdString();
+    if (nick.empty() || password.empty()) {
+      named_error_->setText(QStringLiteral("The nickname and the password are needed"));
+      return;
+    }
+    named_error_->setText(QString());
+    named_button_->setText(QStringLiteral("Signing in…"));
+    named_button_->setEnabled(false);
+    named_nick_->setEnabled(false);
+    named_password_->setEnabled(false);
+    // The command starts the request on Core's worker and answers at once, so
+    // the window keeps drawing while the service answers: the state Core
+    // publishes says when the attempt ended and what it refused.
+    act("account.login", "{\"nick\":" + nebula::json_quote(nick) +
+                             ",\"password\":" + nebula::json_quote(password) + "}");
+    named_password_->clear();
+  }
+
   bool act(std::string_view command, const std::string& args) {
     std::string answer;
     const int32_t status = run(command, args, answer);
@@ -1034,6 +1083,11 @@ class LauncherWindow final : public QMainWindow {
       const auto document = nebula::parse_json(answer, nullptr);
       if (document && document->is_object()) message = document->string_or("error", answer);
       if (message.empty()) message = "the launcher refused the command";
+      if (command == "account.login" && named_error_ != nullptr) {
+        named_error_->setText(qt(message));
+        named_button_->setEnabled(true);
+        named_button_->setText(QStringLiteral("Sign in with a Nebula Account"));
+      }
       statusBar()->showMessage(qt(message), 8000);
       poll();
       return false;
@@ -1327,6 +1381,24 @@ class LauncherWindow final : public QMainWindow {
     hero_sign_in_ = button("Sign in with Microsoft", true);
     hero_sign_out_ = button("Sign out");
     hero_sign_out_->setVisible(false);
+    // The Nebula Account form: a nickname, a password and one button. It is the
+    // second way to sign in, not a second interface: the one command of Core,
+    // with the two values that account proves.
+    named_nick_ = new QLineEdit(this);
+    named_nick_->setPlaceholderText(QStringLiteral("Nebula Account nickname"));
+    named_password_ = new QLineEdit(this);
+    named_password_->setEchoMode(QLineEdit::Password);
+    named_password_->setPlaceholderText(QStringLiteral("password"));
+    named_button_ = button("Sign in with a Nebula Account");
+    named_error_ = new QLabel(this);
+    named_error_->setWordWrap(true);
+    QObject::connect(named_button_, &QPushButton::clicked, this, [this] { sign_in_named(); });
+    QObject::connect(named_password_, &QLineEdit::returnPressed, this,
+                     [this] { sign_in_named(); });
+    identity->addWidget(named_nick_);
+    identity->addWidget(named_password_);
+    identity->addWidget(named_button_);
+    identity->addWidget(named_error_);
     QObject::connect(hero_sign_in_, &QPushButton::clicked, this, [this] {
       act(field(node("signIn"), "state") == "waiting" ? "account.cancel" : "account.signin", "{}");
     });
@@ -2312,6 +2384,10 @@ class LauncherWindow final : public QMainWindow {
   QLabel* hero_account_detail_ = nullptr;
   QPushButton* hero_sign_in_ = nullptr;
   QPushButton* hero_sign_out_ = nullptr;
+  QLineEdit* named_nick_ = nullptr;
+  QLineEdit* named_password_ = nullptr;
+  QPushButton* named_button_ = nullptr;
+  QLabel* named_error_ = nullptr;
   QPushButton* play_ = nullptr;
   QLabel* play_hint_ = nullptr;
   QPushButton* mode_forge_ = nullptr;
