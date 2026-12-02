@@ -123,7 +123,7 @@ QWidget#card, QWidget#tile, QWidget#hero, QWidget#account {
 QWidget#tile { background: #101722; }
 QWidget#hero { border-radius: 16px; background: #101722; }
 QWidget#account { border-radius: 10px; background: #0d141d; }
-QWidget#banner { background: #1a1420; border: 1px solid #4a2b45; border-radius: 12px; }
+QWidget#banner { background: #171b23; border: 1px solid #67502c; border-radius: 12px; }
 QWidget#hairline { background: rgba(173,198,228,30); }
 QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; border: none; }
 QLabel { background: transparent; }
