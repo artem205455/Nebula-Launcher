@@ -1055,6 +1055,10 @@ class Network final : public nebula::Module {
         return NEBULA_E_IO;
       }
       HttpResult result;
+      // Each attempt starts with a clean sentence: http_request decides
+      // success by whether it wrote one, so a message left by the previous
+      // attempt would mark a successful retry as a failure.
+      error.clear();
       const bool transported = http_request(
           "GET", url, headers, "", static_cast<uint64_t>(size > 0 ? size : (2ll << 30)), already,
           &sink, result, error);
