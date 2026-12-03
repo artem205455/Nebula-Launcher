@@ -262,11 +262,24 @@ class Security final : public nebula::Module {
     return NEBULA_OK;
   }
 
+  // A vault entry is a plain name inside <data>/vault: a name with a separator
+  // or ".." would be a path, and a path has no business being one. Every
+  // command that takes a name checks it, not only the one that writes.
+  static bool valid_entry_name(std::string_view name) {
+    if (name.empty() || name.size() > 128) return false;
+    if (name.find("..") != std::string_view::npos) return false;
+    for (char c : name) {
+      const bool allowed = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                           (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.';
+      if (!allowed) return false;
+    }
+    return name != "." && name != "..";
+  }
+
   int32_t vault_save(const JsonValue& args, std::string& out, std::string& error) const {
     const std::string name = args.string_or("name");
     const std::string data = args.string_or("data");
-    if (name.empty() || name.find("..") != std::string::npos ||
-        name.find('/') != std::string::npos || name.find('\\') != std::string::npos) {
+    if (!valid_entry_name(name)) {
       error = "the vault entry needs a plain name";
       return NEBULA_E_ARGUMENT;
     }
@@ -314,8 +327,8 @@ class Security final : public nebula::Module {
 
   int32_t vault_load(const JsonValue& args, std::string& out, std::string& error) const {
     const std::string name = args.string_or("name");
-    if (name.empty()) {
-      error = "the vault entry needs a name";
+    if (!valid_entry_name(name)) {
+      error = "the vault entry needs a plain name";
       return NEBULA_E_ARGUMENT;
     }
 #ifdef _WIN32
@@ -341,8 +354,8 @@ class Security final : public nebula::Module {
 
   int32_t vault_remove(const JsonValue& args, std::string& out, std::string& error) const {
     const std::string name = args.string_or("name");
-    if (name.empty()) {
-      error = "the vault entry needs a name";
+    if (!valid_entry_name(name)) {
+      error = "the vault entry needs a plain name";
       return NEBULA_E_ARGUMENT;
     }
 #ifdef _WIN32
