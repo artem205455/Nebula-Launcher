@@ -628,6 +628,13 @@ std::string json_escape(std::string_view text) {
       case '\n': out += "\\n"; break;
       case '\r': out += "\\r"; break;
       case '\t': out += "\\t"; break;
+      // Go's encoding/json escapes these three by default, and a release
+      // manifest is signed over Go's bytes. A signature check compares the
+      // canonical document byte for byte, so the launcher escapes exactly what
+      // the signer does: a note containing "&" is signed as \u0026.
+      case '<': out += "\\u003c"; break;
+      case '>': out += "\\u003e"; break;
+      case '&': out += "\\u0026"; break;
       default:
         if (c < 0x20) {
           static const char* kHex = "0123456789abcdef";
