@@ -1827,18 +1827,27 @@ class Minecraft final : public nebula::Module {
     }
     // The package ships its own checksum manifest. It is kept beside the record,
     // where an integrity pass reads it, and the copy in the game folder's root
-    // is not left behind: the game folder belongs to the player.
+    // is not left behind: the game folder belongs to the player. An install that
+    // could not keep it would report success and then refuse the next launch, so
+    // a package without one is not an installation this command accepts.
     const std::string shipped = nebula::path_join(game_dir, "nebula-files.json");
     std::string manifest_text;
-    if (read_text(shipped, manifest_text)) {
-      const auto document = nebula::parse_json(manifest_text, nullptr);
-      if (document && document->is_object()) {
-        std::string manifest_error;
-        write_text(files_manifest_path(game_dir), manifest_text, manifest_error);
-        std::error_code ignored_error;
-        std::filesystem::remove(nebula::fs_path(shipped), ignored_error);
-      }
+    if (!read_text(shipped, manifest_text)) {
+      error = "the client package carries no nebula-files.json";
+      return NEBULA_E_INTEGRITY;
     }
+    const auto manifest = nebula::parse_json(manifest_text, nullptr);
+    if (!manifest || !manifest->is_object() || manifest->get("files") == nullptr) {
+      error = "the client package's nebula-files.json is not a checksum manifest";
+      return NEBULA_E_INTEGRITY;
+    }
+    std::string manifest_error;
+    if (write_text(files_manifest_path(game_dir), manifest_text, manifest_error) != NEBULA_OK) {
+      error = "the client package's checksum manifest cannot be stored: " + manifest_error;
+      return NEBULA_E_IO;
+    }
+    std::error_code ignored_error;
+    std::filesystem::remove(nebula::fs_path(shipped), ignored_error);
     std::string jar_digest;
     if (digest_file(jar, "sha256", jar_digest, error) != NEBULA_OK) return NEBULA_E_INTEGRITY;
     // The record the client reads (integrity/InstallRecord.java): `sha256` is the

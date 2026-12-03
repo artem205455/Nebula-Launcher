@@ -1155,7 +1155,7 @@ class Core final : public nebula::Module {
       // The state is its own unguessable value, generated with the verifier and
       // never shown beside the code challenge: a callback is trusted only when
       // the state this attempt holds is the one Microsoft echoed back.
-      const std::string state = pkce_document->string_or("state");
+      const std::string state = pkce_document ? pkce_document->string_or("state") : std::string();
       if (state.empty()) {
         failure = "the sign-in state cannot be generated";
         break;
