@@ -218,6 +218,14 @@ bool parse_java_version(std::string_view text, std::string& version, int& major)
   return major > 0;
 }
 
+// A 64-bit runtime is the only one that can take the launcher's two-gigabyte
+// heap: a 32-bit Java 8 starts and then dies allocating it, which reads as a
+// broken game. The Go launcher required the same thing; the rewrite lost it.
+// It is outside the Windows block because the selftest checks it everywhere.
+bool java_is_64bit(std::string_view output) {
+  return nebula::lower(output).find("64-bit") != std::string::npos;
+}
+
 #ifdef _WIN32
 std::wstring to_wide(std::string_view utf8) {
   if (utf8.empty()) return {};
@@ -259,15 +267,9 @@ std::string quote_argument(std::string_view argument) {
   return out;
 }
 
-// A 64-bit runtime is the only one that can take the launcher's two-gigabyte
-// heap: a 32-bit Java 8 starts and then dies allocating it, which reads as a
-// broken game. The Go launcher required the same thing; the rewrite lost it.
-bool java_is_64bit(std::string_view output) {
-  return nebula::lower(output).find("64-bit") != std::string::npos;
-}
-
 bool run_capture(const std::string& program, const std::vector<std::string>& arguments,
-                 std::string& output, uint32_t& exit_code, std::string& error) {
+                 std::string& output,
+                 uint32_t& exit_code, std::string& error) {
   SECURITY_ATTRIBUTES attributes{};
   attributes.nLength = sizeof(attributes);
   attributes.bInheritHandle = TRUE;
