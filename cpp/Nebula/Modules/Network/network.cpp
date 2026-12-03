@@ -19,7 +19,9 @@
 //   http.request{method,url,headers,body,maxBytes}  one request with a body,
 //                                 which is what an OAuth token endpoint needs;
 //                                 the answer's status is the caller's to read
-//   download    {url,dest,sha256,size,resume}  resumed, digest-checked
+//   download    {url,dest,sha256,size,resume}  resumed, digest-checked, with
+//                                a progress event and a cancel command
+//   net.cancel                    stop the download in progress
 //   ping        {address,timeoutMs}            Minecraft Server List Ping
 #include "abi.hpp"
 #include "hash.hpp"
@@ -27,11 +29,13 @@
 #include "text.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <string>
 #include <vector>
@@ -351,15 +355,19 @@ struct HttpResult {
   int status = 0;
   std::string body;
   uint64_t total = 0;
+  // True when the progress callback asked the transfer to stop (a cancel).
+  bool cancelled = false;
 };
 
 // One HTTP request, GET or POST. The OAuth token endpoints are POSTs with a
 // form body, and a second function would duplicate the WinHTTP sequence that
-// is already here; `body` is empty for a GET.
+// is already here; `body` is empty for a GET. `progress` is called while the
+// bytes arrive and returns false to stop the transfer.
 bool http_request(const std::string& method, const std::string& url,
                   const std::vector<std::wstring>& headers, const std::string& body,
                   uint64_t max_bytes, uint64_t skip, std::ofstream* sink, HttpResult& result,
-                  std::string& error) {
+                  std::string& error,
+                  const std::function<bool(uint64_t, uint64_t)>& progress = {}) {
   Url parts;
   if (!split_url(url, parts)) {
     error = "the address cannot be parsed";
@@ -415,8 +423,13 @@ bool http_request(const std::string& method, const std::string& url,
   if (WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX,
                           total_text, &total_size, WINHTTP_NO_HEADER_INDEX)) {
     result.total = _wcstoui64(total_text, nullptr, 10);
+    // A resumed transfer is sent the remaining bytes, while `done` below counts
+    // from the start of the file: the length is the whole file's, or the bar
+    // would reach 100% with the last 10% still to come.
+    if (result.total > 0) result.total += skip;
   }
   uint64_t done = skip;
+  ULONGLONG last_report = 0;
   std::string buffer(64 * 1024, '\0');
   for (;;) {
     DWORD read = 0;
@@ -432,7 +445,19 @@ bool http_request(const std::string& method, const std::string& url,
     }
     if (sink != nullptr) sink->write(buffer.data(), static_cast<std::streamsize>(read));
     else result.body.append(buffer.data(), read);
+    if (progress) {
+      const ULONGLONG now = GetTickCount64();
+      if (now - last_report >= 150 || (result.total > 0 && done >= result.total)) {
+        last_report = now;
+        if (!progress(done, result.total)) {
+          result.cancelled = true;
+          error = "the download was cancelled";
+          break;
+        }
+      }
+    }
   }
+  if (progress && !result.cancelled && error.empty()) progress(done, result.total);
   WinHttpCloseHandle(request);
   WinHttpCloseHandle(connection);
   WinHttpCloseHandle(session);
@@ -603,6 +628,7 @@ class Network final : public nebula::Module {
   int32_t handle(const std::string& command, const std::string& args, std::string& out,
                  std::string& error) override {
     if (command == "selftest") return selftest(out, error);
+    if (command == "net.cancel") return net_cancel(out);
     std::string parse_error;
     const auto document = nebula::parse_json(args, &parse_error);
     if (!document || !document->is_object()) {
@@ -1022,7 +1048,17 @@ class Network final : public nebula::Module {
 #endif
   }
 
-  static int32_t download(const JsonValue& args, std::string& out, std::string& error) {
+  // Not static: the flag is this instance's, and Core runs one download at a
+  // time, so one flag per instance is enough.
+  int32_t net_cancel(std::string& out) {
+    // The flag is read by the transfer loop; the partial file is left where it
+    // is, so starting the same download again resumes instead of starting over.
+    cancel_requested_ = true;
+    out = "{\"cancelled\":true}";
+    return NEBULA_OK;
+  }
+
+  int32_t download(const JsonValue& args, std::string& out, std::string& error) {
     const std::string url = args.string_or("url");
     const std::string destination = args.string_or("dest");
     const std::string expected = nebula::lower(args.string_or("sha256"));
@@ -1030,9 +1066,29 @@ class Network final : public nebula::Module {
       error = "download needs a URL and a destination";
       return NEBULA_E_ARGUMENT;
     }
+    cancel_requested_ = false;
 #ifdef _WIN32
     const int64_t size = args.integer_or("size", 0);
     const std::string partial = destination + ".part";
+    // The progress the window draws: the bytes that have actually arrived, not
+    // a stage label. http_request throttles the callback, and the flag makes a
+    // cancel stop the transfer instead of waiting for the file to finish.
+    auto progress = [this, &destination, size](uint64_t done, uint64_t total) -> bool {
+      if (cancel_requested_) return false;
+      const uint64_t denominator =
+          total > 0 ? total : (size > 0 ? static_cast<uint64_t>(size) : 0);
+      int percent = 0;
+      if (denominator > 0) {
+        percent = static_cast<int>((done * 100) / denominator);
+        if (percent > 100) percent = 100;
+      }
+      host().emit("net:progress",
+                  "{\"destination\":" + nebula::json_quote(destination) +
+                      ",\"done\":" + std::to_string(done) +
+                      ",\"total\":" + std::to_string(denominator) +
+                      ",\"percent\":" + std::to_string(percent) + "}");
+      return true;
+    };
     // A transfer that stops (a reset socket, a server that closes early, a
     // timeout) is resumed from the bytes already on disk. The server may also
     // ignore the Range header and send the whole file: that answer is detected
@@ -1061,10 +1117,11 @@ class Network final : public nebula::Module {
       error.clear();
       const bool transported = http_request(
           "GET", url, headers, "", static_cast<uint64_t>(size > 0 ? size : (2ll << 30)), already,
-          &sink, result, error);
+          &sink, result, error, progress);
       sink.flush();
       sink.close();
       if (!transported) {
+        if (result.cancelled) return NEBULA_E_CANCELLED;
         // The partial file is what the next attempt resumes from; a proxy that
         // answered and closed is the same case as a dropped connection.
         if (attempt + 1 < attempts) continue;
@@ -1142,6 +1199,10 @@ class Network final : public nebula::Module {
     return NEBULA_E_UNSUPPORTED;
 #endif
   }
+
+  // Set by net.cancel and read by the transfer loop. Core runs one download at
+  // a time, so one flag is enough; it is cleared when a new download starts.
+  std::atomic<bool> cancel_requested_{false};
 };
 
 }  // namespace
