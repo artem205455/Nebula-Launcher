@@ -30,6 +30,7 @@
 #include "hash.hpp"
 #include "text.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -37,6 +38,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <string>
@@ -211,6 +213,22 @@ class Core final : public nebula::Module {
     return value;
   }
 
+  void start() override {
+    // The two progress streams the window draws: the bytes of a download and
+    // Minecraft's own preparation. The window polls the state, so these events
+    // only update it; they never draw anything themselves.
+    host().subscribe("net:progress", &Core::net_progress_event, this);
+    host().subscribe("mc:progress", &Core::mc_progress_event, this);
+  }
+
+  static void NEBULA_CALL net_progress_event(void* user, NebulaStr, NebulaStr json) {
+    if (user != nullptr) static_cast<Core*>(user)->on_net_progress(nebula::view(json));
+  }
+
+  static void NEBULA_CALL mc_progress_event(void* user, NebulaStr, NebulaStr json) {
+    if (user != nullptr) static_cast<Core*>(user)->on_mc_progress(nebula::view(json));
+  }
+
   int32_t handle(const std::string& command, const std::string& args, std::string& out,
                  std::string& error) override {
     if (command == "selftest") return selftest(out, error);
@@ -220,10 +238,11 @@ class Core final : public nebula::Module {
     }
     if (command == "run.cancel") {
       cancel_requested_ = true;
-      // The step that is running is Nebula.Minecraft's preparation: it stops
-      // between two files rather than finishing an installation nobody wants.
+      // Two things can be running: Nebula.Minecraft's preparation, which stops
+      // between two files, and a download, which now stops inside the transfer.
       std::string answer;
       host().call("Nebula.Minecraft", "mc.cancel", "{}", answer);
+      host().call("Nebula.Network", "net.cancel", "{}", answer);
       out = status_json();
       return NEBULA_OK;
     }
@@ -455,22 +474,38 @@ class Core final : public nebula::Module {
     return refresh_locked(error);
   }
 
-  // The Java this machine has: the one the player pinned, the runtime the
-  // launcher installed, then JAVA_HOME. Every candidate is started, so a Java
-  // 17 on the machine is refused with its own version rather than used.
+  // The Java this machine has: the one the player pinned, the runtimes the
+  // launcher installed itself, then JAVA_HOME. Every candidate is started, so a
+  // Java 17 on the machine is refused with its own version rather than used.
   JsonValue discover_java() const {
     JsonValue java = object_value();
     std::string candidate = nebula::trim(settings_.string_or("javaPath"));
-    const std::string install = host().path("install");
-    if (candidate.empty() && !install.empty()) {
-      candidate = nebula::path_join(nebula::path_join(install, "runtime"), "jre-8");
-    }
+    const std::string data = host().path("data");
     std::string problem;
     std::string path;
     std::string version;
     bool found = false;
     std::vector<std::string> candidates;
     if (!candidate.empty()) candidates.push_back(candidate);
+    // Every managed runtime, newest folder name first: an install is its own
+    // versioned folder, so a recorded javaPath that no longer exists is not the
+    // end of discovery.
+    if (!data.empty()) {
+      const std::string runtime = nebula::path_join(data, "runtime");
+      std::vector<std::string> managed;
+      std::error_code listing;
+      for (const auto& entry :
+           std::filesystem::directory_iterator(nebula::fs_path(runtime), listing)) {
+        if (listing) break;
+        std::error_code kind_error;
+        if (!entry.is_directory(kind_error)) continue;
+        managed.push_back(nebula::utf8_path(entry.path()));
+      }
+      // Reversed lexical order: jdk8u412 sorts after jdk8u402, and `jre-8` from
+      // an older build is still a candidate when nothing else is there.
+      std::sort(managed.begin(), managed.end());
+      for (auto it = managed.rbegin(); it != managed.rend(); ++it) candidates.push_back(*it);
+    }
     if (const char* home = std::getenv("JAVA_HOME")) {
       const std::string text = nebula::trim(home);
       if (!text.empty()) candidates.push_back(text);
@@ -885,21 +920,23 @@ class Core final : public nebula::Module {
   }
 
   // One Java 8 install, shared by the Java 8 button and by the run's java step.
-  // The runtime lands in this launcher's own folder — never in the game folder —
-  // and the path Adoptium's archive answered with is saved as the player's Java,
-  // so a restart of the launcher finds it without asking the network again.
+  // The runtime lands in the launcher's own data folder — the place the Go
+  // launcher used, and never the install folder the installer owns — and the
+  // path Adoptium's archive answered with is saved as the player's Java, so a
+  // restart finds it without asking the network again. Every install is its own
+  // versioned folder, and an older managed runtime is removed once the new one
+  // is in use.
   std::string install_java(std::string& failure) {
-    const std::string install = host().path("install");
-    if (install.empty()) {
-      failure = "the launcher's own folder is not known: Java 8 cannot be installed";
+    const std::string data = host().path("data");
+    if (data.empty()) {
+      failure = "the launcher's data folder is not known: Java 8 cannot be installed";
       return {};
     }
-    const std::string target =
-        nebula::path_join(nebula::path_join(install, "runtime"), "jre-8");
+    const std::string runtime = nebula::path_join(data, "runtime");
     std::string answer;
     std::string error;
     if (module_call("Nebula.Minecraft", "java.install",
-                    "{\"dir\":" + nebula::json_quote(target) + "}", answer, error) !=
+                    "{\"dir\":" + nebula::json_quote(runtime) + "}", answer, error) !=
         NEBULA_OK) {
       failure = error;
       return {};
@@ -924,7 +961,50 @@ class Core final : public nebula::Module {
                 settings_error;
       return {};
     }
+    prune_runtimes(runtime, path);
     return path;
+  }
+
+  // Removes the managed runtimes the new one replaced. Only a folder under the
+  // launcher's own runtime root that holds a java.exe is a target, the runtime
+  // just installed is never one, and a folder a running game has open is left
+  // with a warning rather than failing the install.
+  void prune_runtimes(const std::string& root, const std::string& keep) const {
+    const std::string home = nebula::parent_path(nebula::parent_path(keep));
+    if (home.empty() || home == root || !nebula::path_is_inside(root, home)) return;
+    auto looks_like_runtime = [](const std::string& dir) {
+      std::error_code stat_error;
+      const std::string exe = nebula::path_join(nebula::path_join(dir, "bin"), "java.exe");
+      if (std::filesystem::is_regular_file(nebula::fs_path(exe), stat_error)) return true;
+      std::error_code listing;
+      for (const auto& child :
+           std::filesystem::directory_iterator(nebula::fs_path(dir), listing)) {
+        if (listing) break;
+        std::error_code kind_error;
+        if (!child.is_directory(kind_error)) continue;
+        const std::string nested = nebula::path_join(
+            nebula::path_join(nebula::utf8_path(child.path()), "bin"), "java.exe");
+        std::error_code nested_error;
+        if (std::filesystem::is_regular_file(nebula::fs_path(nested), nested_error)) return true;
+      }
+      return false;
+    };
+    std::error_code error;
+    for (const auto& entry : std::filesystem::directory_iterator(nebula::fs_path(root), error)) {
+      if (error) break;
+      std::error_code kind_error;
+      if (!entry.is_directory(kind_error)) continue;
+      const std::string candidate = nebula::utf8_path(entry.path());
+      if (nebula::equal_fold(candidate, home)) continue;
+      if (nebula::path_is_inside(candidate, home)) continue;
+      if (!looks_like_runtime(candidate)) continue;
+      std::error_code remove_error;
+      std::filesystem::remove_all(nebula::fs_path(candidate), remove_error);
+      if (remove_error) {
+        host().warn("java: an older runtime could not be removed: " + candidate + " (" +
+                    remove_error.message() + ")");
+      }
+    }
   }
 
   int32_t java_install(std::string& out, std::string& error) {
@@ -3217,6 +3297,62 @@ class Core final : public nebula::Module {
     host().emit("core:progress", status_json());
   }
 
+  // Maps one job's own percentage onto the bar. A run's step owns a share of
+  // the five-step bar; a job started from a button owns the whole bar. A step
+  // that has no progress of its own (the client check) never calls this.
+  void apply_progress(int percent, std::string detail, bool preparation) {
+    if (percent < 0) percent = 0;
+    if (percent > 100) percent = 100;
+    double target = -1.0;
+    {
+      std::lock_guard<std::mutex> lock(run_mutex_);
+      if (running_) {
+        const std::string expected = preparation ? "prepare" : "java";
+        if (step_name_ == expected) {
+          target = step_base_ + (step_share_ * percent / 100.0);
+        }
+      } else if (job_busy_) {
+        const bool stage_matches =
+            preparation ? stage_ == "prepare"
+                        : (stage_ == "java" || stage_ == "client" || stage_ == "launcher");
+        if (stage_matches) target = 1.0 + (97.0 * percent / 100.0);
+      }
+      if (target < 0.0) return;
+      if (target > 100.0) target = 100.0;
+      if (target < percent_) target = percent_;
+      percent_ = target;
+      detail_ = std::move(detail);
+    }
+    host().emit("core:progress", status_json());
+  }
+
+  // The bytes of a download, from Nebula.Network.
+  void on_net_progress(std::string_view json) {
+    const auto document = nebula::parse_json(json, nullptr);
+    if (!document || !document->is_object()) return;
+    const int percent = static_cast<int>(document->integer_or("percent", -1));
+    if (percent < 0) return;
+    const std::string destination = document->string_or("destination");
+    std::string detail = "downloading";
+    if (!destination.empty()) detail += " " + nebula::base_name(destination);
+    detail += " — " + std::to_string(percent) + "%";
+    apply_progress(percent, std::move(detail), false);
+  }
+
+  // The stages of Minecraft's own preparation, from Nebula.Minecraft.
+  void on_mc_progress(std::string_view json) {
+    const auto document = nebula::parse_json(json, nullptr);
+    if (!document || !document->is_object()) return;
+    const double value = document->number_or("percent", -1.0);
+    if (value < 0.0) return;
+    const std::string stage = document->string_or("stage");
+    const std::string what = document->string_or("detail");
+    std::string detail = "preparing ";
+    detail += stage.empty() ? "Minecraft" : stage;
+    if (!what.empty()) detail += " — " + what;
+    apply_progress(static_cast<int>(value), std::move(detail), true);
+  }
+
   // The arguments the five steps work from: the window may name them, and
   // anything it does not is the launcher's own — the settings, the account and
   // the installed client. The Minecraft token is read from the vault here, kept
@@ -3376,10 +3512,20 @@ class Core final : public nebula::Module {
         ok = false;
         break;
       }
+      {
+        std::lock_guard<std::mutex> lock(run_mutex_);
+        step_name_ = step.name;
+        step_base_ = percent;
+        step_share_ = step.share;
+      }
       publish(step.name, percent, "starting");
       const std::string result = run_step(step.name, failure);
       if (!result.empty()) {
-        failure = result;
+        // A step that stopped because Cancel was pressed is a cancellation, not
+        // a failed step: the player is told what happened, and Play is offered
+        // again with the work that was already done.
+        const bool cancelled = cancel_requested_.load();
+        failure = cancelled ? std::string("the run was cancelled") : result;
         ok = false;
         break;
       }
@@ -3827,6 +3973,11 @@ class Core final : public nebula::Module {
 
   mutable std::mutex run_mutex_;
   std::atomic<bool> cancel_requested_{false};
+  // The step whose progress events are mapped onto the bar, and the share of
+  // the bar it owns. Guarded by run_mutex_.
+  std::string step_name_;
+  double step_base_ = 0;
+  double step_share_ = 0;
   // What the window asked the run for, and the arguments built from it on the
   // worker once a renewal, if any, has finished.
   JsonValue run_args_;

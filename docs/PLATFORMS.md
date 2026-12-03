@@ -52,8 +52,9 @@ WOW64; the installer detects both `ProgramFiles` and `ProgramFiles(x86)`.
 Those paths do not make an unsupported 32-bit build runnable.
 
 The launcher keeps its settings in `%LOCALAPPDATA%\Nebula` and its managed Java
-runtime under its own data folder, so per-user installs do not need
-`Program Files` write access.
+runtime under that same data folder (`%LOCALAPPDATA%\Nebula\runtime\<package>`),
+never in the install folder, so per-user installs do not need `Program Files`
+write access and a launcher update never touches a runtime.
 
 ## Guardrails
 

@@ -88,8 +88,11 @@ explainable, so keep it with any report.
 | Step | Expected |
 | --- | --- |
 | A machine with no Java at all: Home | The Java 8 tile says "Java 8 is not installed" with the sentence Core gave, and both **Install Java 8** and **Choose…** are offered |
-| Home → **Install Java 8** | The bar names the java step while Adoptium's Windows x64 JRE is downloaded, its SHA-256 is checked and the archive is unpacked into `<install>\runtime\jre-8`; the tile then names the runtime and its path |
+| Home → **Install Java 8** | The bar names the java step and moves with the bytes actually transferred while Adoptium's Windows x64 JRE is downloaded; its SHA-256 is checked and the archive is unpacked into its own versioned folder under `%LOCALAPPDATA%\Nebula\runtime` (for example `jdk8u412-b08-jre`, named after the package); the tile then names the runtime and its path |
 | Look at `launcher.json` after that | `javaPath` names the `java.exe` of that runtime, and starting the launcher again finds Java without a download |
+| Press **Cancel** while Adoptium's JRE is being downloaded | The transfer stops within a moment rather than when the archive finishes; the partial `%LOCALAPPDATA%\Nebula\cache\<package>` stays on disk and the state says the run was cancelled |
+| Press **Install Java 8** again after that cancel | The download resumes from the bytes already on disk, and the bar does not start again from 0 |
+| Install Java 8 again once a newer Adoptium package exists | The new runtime lands in its own versioned folder, and the older `runtime\<package>` folder is removed unless a game is still using it |
 | Home → Java 8 → **Choose…**, pick a Java 8 `java.exe` | The path is checked by starting it, saved, and the tile shows its version; picking a Java 17 says "Minecraft 1.8.9 needs Java 8, this is Java 17 (…)" and saves nothing |
 | Settings → Java 8 → **Find again** | The state is recomputed without a download |
 | Watch the bar during a run | Stage names and a per-cent that never moves backwards; **Cancel** stops it between two files |

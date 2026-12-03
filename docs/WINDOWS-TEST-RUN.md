@@ -68,7 +68,7 @@ answer, not a failed check.
 | Step | What you should see | What to write down if it differs |
 | --- | --- | --- |
 | Home, no Java | The Java 8 tile says "Java 8 is not installed", with **Install Java 8** | the sentence, and whether the button was there |
-| **Install Java 8** | The bar names `java`; Adoptium's JRE is downloaded, its SHA-256 checked, unpacked into `<install>\runtime\jre-8`; the tile then names the version and path | the stage it stopped at, `launcher.log` |
+| **Install Java 8** | The bar names `java` and moves with the bytes actually downloaded; Adoptium's JRE is checked against its published SHA-256 and unpacked into `%LOCALAPPDATA%\Nebula\runtime\<package name>` (for example `jdk8u412-b08-jre`); the tile then names the version and path | the stage it stopped at, `launcher.log` |
 | Start the launcher again | Java 8 is found without a download; `launcher.json` has `javaPath` | the path in the file |
 | **Sign in with Microsoft** | The system browser opens Microsoft's page, then the player's name and "Minecraft Java Edition" | the sentence Core gave |
 | **Check for an update** (client) | The window keeps drawing while the manifest is fetched; then either "up to date" or a version | the message, and the URL it used |

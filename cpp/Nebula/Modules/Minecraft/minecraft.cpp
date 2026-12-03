@@ -1606,17 +1606,22 @@ class Minecraft final : public nebula::Module {
   }
 
   // java.install: the current Windows x64 Java 8 JRE from Adoptium, checked
-  // against the SHA-256 Adoptium publishes, unpacked and then started once to
-  // prove it really is Java 8.
+  // against the SHA-256 Adoptium publishes, unpacked into its own versioned
+  // folder and then started once to prove it really is Java 8.
+  //
+  // `dir` is the launcher's runtime root, not one fixed runtime: a new release
+  // becomes `runtime/jdk8u412-b08-jre` (the name Adoptium gives the archive), so
+  // an update never overwrites the runtime a running game is using, and the
+  // folder that was there before is left for the caller to retire.
   int32_t java_install(const JsonValue& args, std::string& out, std::string& error) {
-    std::string target = nebula::trim(args.string_or("dir"));
-    if (target.empty()) {
-      const std::string install = host().path("install");
-      if (install.empty()) {
-        error = "the host named no installation folder";
+    std::string root = nebula::trim(args.string_or("dir"));
+    if (root.empty()) {
+      const std::string data = host().path("data");
+      if (data.empty()) {
+        error = "the host named no data folder";
         return NEBULA_E_STATE;
       }
-      target = nebula::path_join(nebula::path_join(install, "runtime"), "jre-8");
+      root = nebula::path_join(data, "runtime");
     }
     const std::string cache = host().path("cache");
     if (cache.empty()) {
@@ -1645,19 +1650,60 @@ class Minecraft final : public nebula::Module {
       error = "the Adoptium package has no address";
       return NEBULA_E_STATE;
     }
+    if (!nebula::is_hex_digest(checksum)) {
+      // Adoptium publishes a SHA-256 for every package, and a download without
+      // one is a download this launcher cannot verify: it is refused rather than
+      // unpacked on trust.
+      error = "Adoptium published no SHA-256 for " + name;
+      return NEBULA_E_INTEGRITY;
+    }
+    if (!nebula::starts_with(link, "https://")) {
+      error = "the Adoptium package is not an https address: " + link;
+      return NEBULA_E_INTEGRITY;
+    }
     const std::string archive = nebula::path_join(cache, name);
     if (make_dir(cache, error) != NEBULA_OK) return NEBULA_E_IO;
-    std::string answer;
-    std::string download_args = "{\"url\":" + nebula::json_quote(link) +
-                                ",\"dest\":" + nebula::json_quote(archive) +
-                                ",\"sha256\":" + nebula::json_quote(checksum);
-    const int64_t size = package->integer_or("size", 0);
-    if (size > 0) download_args += ",\"size\":" + std::to_string(size);
-    download_args += "}";
-    if (bridge("Nebula.Network", "download", download_args, answer, error) != NEBULA_OK) {
-      error = "the Java 8 runtime cannot be downloaded: " + error;
-      return NEBULA_E_NETWORK;
+    // A copy from an earlier attempt that still matches the published digest is
+    // not downloaded again: the archive is 40 MB, and the check is one hash.
+    bool cached = false;
+    uint64_t archive_bytes = 0;
+    bool archive_is_dir = false;
+    if (stat_file(archive, archive_bytes, archive_is_dir) && !archive_is_dir && archive_bytes > 0) {
+      std::string present;
+      std::string digest_error;
+      if (digest_file(archive, "sha256", present, digest_error) == NEBULA_OK) {
+        cached = nebula::constant_time_equal(present, checksum);
+      }
     }
+    if (!cached) {
+      std::string answer;
+      std::string download_args = "{\"url\":" + nebula::json_quote(link) +
+                                  ",\"dest\":" + nebula::json_quote(archive) +
+                                  ",\"sha256\":" + nebula::json_quote(checksum);
+      const int64_t size = package->integer_or("size", 0);
+      if (size > 0) download_args += ",\"size\":" + std::to_string(size);
+      download_args += "}";
+      const int32_t status =
+          bridge("Nebula.Network", "download", download_args, answer, error);
+      if (status == NEBULA_E_CANCELLED) {
+        // Cancel was pressed while the bytes were arriving: the partial archive
+        // stays in the cache, and the next install resumes from it.
+        error = "the Java 8 download was cancelled";
+        return NEBULA_E_CANCELLED;
+      }
+      if (status != NEBULA_OK) {
+        error = "the Java 8 runtime cannot be downloaded: " + error;
+        return NEBULA_E_NETWORK;
+      }
+    }
+    // The archive's own name is the version: `jdk8u412-b08-jre.zip` becomes the
+    // folder `jdk8u412-b08-jre`, which is what the next `java.find` reads.
+    const std::string folder = nebula::file_name_stem(name);
+    if (folder.empty() || !nebula::path_is_inside(root, nebula::path_join(root, folder))) {
+      error = "the Adoptium package is not one this launcher can unpack: " + name;
+      return NEBULA_E_INTEGRITY;
+    }
+    const std::string target = nebula::path_join(root, folder);
     if (make_dir(target, error) != NEBULA_OK) return NEBULA_E_IO;
     std::string answer_extract;
     std::string extract_error;
@@ -1701,6 +1747,10 @@ class Minecraft final : public nebula::Module {
       }
     }
     if (home.empty()) {
+      // A folder that is not a runtime is not left behind: the next attempt
+      // would otherwise unpack into it again and fail the same way.
+      std::error_code ignored;
+      std::filesystem::remove_all(nebula::fs_path(target), ignored);
       error = "the Java 8 archive holds no java.exe";
       return NEBULA_E_INTEGRITY;
     }
@@ -1712,7 +1762,9 @@ class Minecraft final : public nebula::Module {
       error = "the downloaded Java 8 runtime cannot be used: " + error;
       return status;
     }
-    out = "{\"installed\":true,\"archive\":" + nebula::json_quote(name) + ",\"java\":" + found + "}";
+    out = "{\"installed\":true,\"archive\":" + nebula::json_quote(name) +
+          ",\"dir\":" + nebula::json_quote(target) + ",\"home\":" + nebula::json_quote(home) +
+          ",\"java\":" + found + "}";
     return NEBULA_OK;
   }
 
@@ -2619,6 +2671,12 @@ class Minecraft final : public nebula::Module {
     note(stale_ok, "client-stale");
     note(optifine_verified, "optifine-record");
     note(optifine_rejected, "optifine-record-mismatch");
+    // The Adoptium archive's own name is the runtime folder: an install must
+    // never reuse one fixed name, or an update would overwrite the runtime a
+    // running game is using.
+    note(nebula::file_name_stem("jdk8u412-b08-jre.zip") == "jdk8u412-b08-jre" &&
+             nebula::file_name_stem("jdk8u412-b08-jre.tar.gz") == "jdk8u412-b08-jre.tar",
+         "java-folder");
     if (!failed.empty()) {
       error = "failed: " + failed;
       return NEBULA_E_INTEGRITY;

@@ -236,10 +236,17 @@ publishes and starts it once to prove it is Java 8; nothing ever called it, so
 a machine that never had a runtime stopped at the run's java step with "no Java
 8 runtime is configured", which the window showed on every page. Core now owns
 one install path — used by a new `java.install` command and by the run's java
-step — the runtime lands under the launcher's own folder, and the path it
-answers with is saved as `javaPath`, so a restart and the next launch find it.
-`java.find` searches one level down in a runtime folder, because the Adoptium
-archive unpacks into a folder of its own.
+step — the runtime lands in the launcher's own **data** folder, which is
+`%LOCALAPPDATA%\Nebula\runtime` on Windows, and never in the install folder the
+installer owns and later removes. Each install is its own versioned folder,
+`runtime\jdk8u412-b08-jre`, named after the Adoptium archive, so an update never
+overwrites the runtime a running game is using; once the new one is in use Core
+removes the older managed folders that hold a `bin\java.exe` and leaves a locked
+one behind with a warning. The path it answers with is saved as `javaPath`, so a
+restart and the next launch find it. `java.find` searches every versioned folder
+under `runtime`, newest name first, so a recorded `javaPath` that no longer exists
+is not the end of discovery; it looks one level down inside a runtime folder too,
+because the Adoptium archive unpacks into a folder of its own.
 
 The four jobs of the run for `dd35122`
 ([run 46658671118](https://github.com/artem205455/Nebula-Launcher/actions/runs/46658671118)):
