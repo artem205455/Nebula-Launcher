@@ -40,6 +40,7 @@
 #endif
 
 #include <QtCore/QAbstractAnimation>
+#include <QtCore/QCoreApplication>
 #include <QtCore/QEasingCurve>
 #include <QtCore/QEvent>
 #include <QtCore/QFile>
@@ -609,6 +610,13 @@ class LauncherWindow final : public QMainWindow {
 
   void apply_state(const JsonValue& state) {
     state_ = state;
+    if (flag(state_, "quit", false)) {
+      // The launcher update is downloaded and its updater waits for this
+      // process to exit: closing the window releases the files it has loaded.
+      // Core published this in the state because the window polls the state and
+      // had no listener for the event the update used to rely on.
+      QCoreApplication::quit();
+    }
     const JsonValue& account = node("account");
     const JsonValue& client = node("client");
     const JsonValue& java = node("java");

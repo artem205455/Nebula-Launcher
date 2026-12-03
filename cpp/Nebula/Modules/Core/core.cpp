@@ -156,18 +156,32 @@ JsonValue text_value(std::string text) {
 // compiled where a process is started, so a Linux build has no dead helper.
 #ifdef _WIN32
 std::string quote_argument(std::string_view argument) {
-  if (!argument.empty() && argument.find_first_of(" \t\"") == std::string_view::npos) {
+  if (!argument.empty() && argument.find_first_of(" \t\"") == std::string_view::npos &&
+      argument.back() != '\\') {
     return std::string(argument);
   }
   std::string out = "\"";
+  size_t backslashes = 0;
   for (char c : argument) {
-    if (c == '"') {
-      out += "\\\"";
-    } else {
-      out += c;
+    if (c == '\\') {
+      ++backslashes;
+      continue;
     }
+    if (c == '"') {
+      // The backslashes before a quote are doubled, and the quote is escaped:
+      // this is the rule CreateProcess parses a command line with.
+      out.append(backslashes * 2 + 1, '\\');
+      out += '"';
+      backslashes = 0;
+      continue;
+    }
+    out.append(backslashes, '\\');
+    backslashes = 0;
+    out += c;
   }
-  out += "\"";
+  // A trailing backslash would escape the closing quote, so it is doubled.
+  out.append(backslashes * 2, '\\');
+  out += '"';
   return out;
 }
 #endif
@@ -773,6 +787,11 @@ class Core final : public nebula::Module {
     set_field(document, "lastLaunch", last_launch_);
     set_field(document, "servers", servers_view());
     set_field(document, "update", update_);
+    // The updater waits for this process: once it has been started, the window
+    // closes so the files it has loaded are free to be replaced. It was emitted
+    // as an event and nothing in the window path listened, so an update never
+    // took effect while the launcher stayed open.
+    set_field(document, "quit", bool_value(quit_requested_));
     set_field(document, "account", account_view_locked());
     set_field(document, "accounts", accounts_);
     set_field(document, "signIn", sign_in_document_locked());
@@ -1093,7 +1112,6 @@ class Core final : public nebula::Module {
       }
       sign_in_state_ = "waiting";
       sign_in_detail_ = "the browser is open: finish the sign-in there";
-      sign_in_cancel_ = false;
     }
     void* task = host().post("core:signin", &Core::sign_in_task, this);
     {
@@ -1134,9 +1152,14 @@ class Core final : public nebula::Module {
         failure = "the verifier cannot be generated";
         break;
       }
-      // The state is drawn from the verifier's own random bytes: it is
-      // unguessable, one per attempt, and never reused.
-      const std::string state = challenge.substr(0, challenge.size() < 24 ? challenge.size() : 24);
+      // The state is its own unguessable value, generated with the verifier and
+      // never shown beside the code challenge: a callback is trusted only when
+      // the state this attempt holds is the one Microsoft echoed back.
+      const std::string state = pkce_document->string_or("state");
+      if (state.empty()) {
+        failure = "the sign-in state cannot be generated";
+        break;
+      }
       std::string listener;
       if (call_auth("loopback.start", "{\"port\":0}", listener, failure) != NEBULA_OK) break;
       const auto listener_document = nebula::parse_json(listener, nullptr);
@@ -1250,17 +1273,17 @@ class Core final : public nebula::Module {
     {
       std::lock_guard<std::mutex> lock(state_mutex_);
       waiting = sign_in_state_ == "waiting";
-      sign_in_cancel_ = true;
+      if (waiting) {
+        sign_in_detail_ = "cancelling the sign-in";
+      }
     }
     if (waiting) {
       // The listener is closed, so a code that arrives afterwards has nowhere
-      // to come back to, and the attempt ends on its own sentence.
+      // to come back to. The state stays "waiting" until the worker's wait
+      // returns, so a second sign-in cannot start on top of the first one.
       std::string answer;
       std::string stop_error;
       call_auth("loopback.stop", "{}", answer, stop_error);
-      std::lock_guard<std::mutex> lock(state_mutex_);
-      sign_in_state_ = "idle";
-      sign_in_detail_ = "the sign-in was cancelled";
     }
     out = state_json();
     host().emit("core:state", out);
@@ -2947,16 +2970,31 @@ class Core final : public nebula::Module {
     return NEBULA_OK;
   }
 
-  // Apply downloads the package, checks the SHA-256 the signed manifest states,
-  // and hands the replacement to NebulaUpdater.exe: the files that are running
-  // cannot be replaced from inside the launcher itself, and the updater waits
-  // for this process to exit before it swaps them.
+  // A version becomes part of a file name in the cache, so it is restricted to
+  // the characters a release number has: a value carrying a separator or ".."
+  // would be a path, and a path from a window has no business being one.
+  static bool safe_version(std::string_view version) {
+    if (version.empty() || version.size() > 64) return false;
+    for (char c : version) {
+      const bool allowed = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
+                           (c >= 'A' && c <= 'Z') || c == '.' || c == '-' || c == '_';
+      if (!allowed) return false;
+    }
+    return version != "." && version != "..";
+  }
+
+  // Apply downloads the package on a worker, checks the SHA-256 the signed
+  // manifest states, and hands the replacement to NebulaUpdater.exe: the files
+  // that are running cannot be replaced from inside the launcher itself, and
+  // the updater waits for this process to exit before it swaps them. The
+  // download used to run on the thread that asked for it, which froze the
+  // window for its whole duration; the progress card shows it now.
   int32_t update_apply(const JsonValue& args, std::string& out, std::string& error) {
     if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
     const std::string url = nebula::trim(args.string_or("url"));
     const std::string digest = nebula::lower(nebula::trim(args.string_or("sha256")));
     const std::string version = nebula::trim(args.string_or("version"));
-    if (url.empty() || version.empty() || !nebula::is_hex_digest(digest)) {
+    if (url.empty() || !nebula::is_hex_digest(digest) || !safe_version(version)) {
       error = "update.apply needs the package's address, its SHA-256 and its version";
       return NEBULA_E_ARGUMENT;
     }
@@ -2967,8 +3005,58 @@ class Core final : public nebula::Module {
       error = "NebulaUpdater.exe is not in the installation folder";
       return NEBULA_E_STATE;
     }
-    std::string package = nebula::path_join(host().path("cache"), "nebula-launcher-" + version + ".zip");
+    {
+      std::lock_guard<std::mutex> lock(run_mutex_);
+      if (job_busy_ || running_) {
+        error = "the launcher is busy";
+        return NEBULA_E_STATE;
+      }
+    }
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      job_args_ = args;
+    }
     begin_job("launcher", "downloading launcher " + version);
+    if (host().post("core:launcher-update", &Core::launcher_update_task, this) == nullptr) {
+      end_job(false, "the launcher update cannot be started");
+      error = "the launcher update cannot be started";
+      return NEBULA_E_STATE;
+    }
+    out = state_json();
+    return NEBULA_OK;
+  }
+
+  static void NEBULA_CALL launcher_update_task(void* user) {
+    if (user == nullptr) return;
+    static_cast<Core*>(user)->run_launcher_update();
+  }
+
+  void run_launcher_update() {
+    JsonValue args;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      args = job_args_;
+    }
+    const std::string url = nebula::trim(args.string_or("url"));
+    const std::string digest = nebula::lower(nebula::trim(args.string_or("sha256")));
+    const std::string version = nebula::trim(args.string_or("version"));
+    if (url.empty() || !nebula::is_hex_digest(digest) || !safe_version(version)) {
+      const std::string message = "the launcher package's address, digest or version is not usable";
+      end_job(false, message);
+      host().emit("core:error",
+                  "{\"code\":\"update\",\"message\":" + nebula::json_quote(message) + "}");
+      return;
+    }
+    const std::string install = host().path("install");
+    const std::string cache = host().path("cache");
+    if (install.empty() || cache.empty()) {
+      const std::string message = "the launcher's folders are not known";
+      end_job(false, message);
+      host().emit("core:error",
+                  "{\"code\":\"update\",\"message\":" + nebula::json_quote(message) + "}");
+      return;
+    }
+    const std::string package = nebula::path_join(cache, "nebula-launcher-" + version + ".zip");
     std::string download_args = "{\"url\":" + nebula::json_quote(url) +
                                 ",\"dest\":" + nebula::json_quote(package) +
                                 ",\"sha256\":" + nebula::json_quote(digest);
@@ -2982,31 +3070,42 @@ class Core final : public nebula::Module {
     if (module_call("Nebula.Network", "download", download_args, answer, download_error) !=
         NEBULA_OK) {
       end_job(false, download_error);
-      error = "the launcher package cannot be downloaded: " + download_error;
-      return NEBULA_E_NETWORK;
+      host().emit("core:error",
+                  "{\"code\":\"update\",\"message\":" + nebula::json_quote(download_error) + "}");
+      return;
     }
     end_job(true, "the launcher package is downloaded");
 #ifdef _WIN32
-    const std::string command_line = "\"" + updater + "\" --package \"" + package +
-                                     "\" --install \"" + install + "\" --version \"" + version +
-                                     "\" --wait-pid " + std::to_string(GetCurrentProcessId());
-    STARTUPINFOA startup{};
+    const std::string command_line =
+        "\"" + nebula::path_join(install, "NebulaUpdater.exe") + "\" --package \"" + package +
+        "\" --install \"" + install + "\" --version \"" + version + "\" --sha256 \"" + digest +
+        "\" --backup --wait-pid " + std::to_string(GetCurrentProcessId());
+    const std::wstring wide_command = to_wide(command_line);
+    STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
-    if (!CreateProcessA(nullptr, const_cast<char*>(command_line.c_str()), nullptr, nullptr, FALSE, 0,
-                        nullptr, nullptr, &startup, &process)) {
-      error = "NebulaUpdater.exe cannot be started (error " +
-              std::to_string(GetLastError()) + ")";
-      return NEBULA_E_STATE;
+    if (wide_command.empty() ||
+        !CreateProcessW(nullptr, wide_command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr,
+                        &startup, &process)) {
+      const std::string message =
+          "NebulaUpdater.exe cannot be started (error " + std::to_string(GetLastError()) + ")";
+      end_job(false, message);
+      host().emit("core:error",
+                  "{\"code\":\"update\",\"message\":" + nebula::json_quote(message) + "}");
+      return;
     }
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
-    out = "{\"started\":true,\"version\":" + nebula::json_quote(version) + "}";
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      quit_requested_ = true;
+    }
     host().emit("core:quit", "{\"restart\":true}");
-    return NEBULA_OK;
 #else
-    error = "the update replaces files with CreateProcessW; this build is not Windows";
-    return NEBULA_E_UNSUPPORTED;
+    const std::string message = "the update replaces files with CreateProcessW; this build is not Windows";
+    end_job(false, message);
+    host().emit("core:error",
+                "{\"code\":\"update\",\"message\":" + nebula::json_quote(message) + "}");
 #endif
   }
 
@@ -3212,13 +3311,12 @@ class Core final : public nebula::Module {
 
   int32_t run_start(const JsonValue& args, std::string& out, std::string& error) {
     if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
-    if (needs_renewal()) run_refresh();
     // A launch asks nothing of any service beyond the account: the product is
     // free, a Nebula Account and a Microsoft account both start here, and no
-    // ticket stands between the button and the game.
-    // The arguments are built before the slot is taken: the account and the
-    // settings are read under their own lock, and the run slot is a short one.
-    const JsonValue launch = launch_arguments(args);
+    // ticket stands between the button and the game. The account and the
+    // settings are read on the worker, after a renewal if one is needed: a
+    // token refresh on this thread would freeze the window for as long as
+    // Microsoft takes to answer.
     {
       std::lock_guard<std::mutex> lock(run_mutex_);
       if (running_) {
@@ -3229,7 +3327,7 @@ class Core final : public nebula::Module {
         error = "the launcher is busy with another job";
         return NEBULA_E_STATE;
       }
-      launch_args_ = launch;
+      run_args_ = args;
       running_ = true;
       failed_ = false;
       job_busy_ = false;
@@ -3262,6 +3360,16 @@ class Core final : public nebula::Module {
     double percent = 0;
     std::string failure;
     bool ok = true;
+    // The session is renewed before the command line is built, on this worker:
+    // a dead Microsoft token would be a game that cannot join a server, and the
+    // refresh is a network round trip the window must not wait for.
+    if (needs_renewal()) run_refresh();
+    JsonValue given;
+    {
+      std::lock_guard<std::mutex> lock(run_mutex_);
+      given = run_args_;
+    }
+    launch_args_ = launch_arguments(given);
     for (const Step& step : kSteps) {
       if (cancel_requested_) {
         failure = "the run was cancelled";
@@ -3356,9 +3464,26 @@ class Core final : public nebula::Module {
         return failure;
       }
       const auto document = nebula::parse_json(answer, nullptr);
-      if (!document || !document->bool_or("healthy", false)) {
-        failure = "the installed client does not match its digest";
+      const bool installed = document && document->bool_or("installed", false);
+      const bool healthy = document && document->bool_or("healthy", false);
+      if (!installed) {
+        failure = "the client is not installed: install it from Versions first";
         return failure;
+      }
+      if (!healthy) {
+        // "Start anyway" is a setting the window offers after a mismatch: it
+        // means the jar is there and the player chose to run it, not that a
+        // missing installation may start.
+        bool skip = false;
+        {
+          std::lock_guard<std::mutex> lock(state_mutex_);
+          skip = settings_.bool_or("skipIntegrity", false);
+        }
+        if (!skip) {
+          failure = "the installed client does not match its digest";
+          return failure;
+        }
+        host().warn("client: the integrity mismatch is ignored because Start anyway is on");
       }
       return {};
     }
@@ -3447,10 +3572,18 @@ class Core final : public nebula::Module {
       return failure;
     }
     std::string command = line;
-    STARTUPINFOA startup{};
+    // The command line is UTF-8 until this call and UTF-16 inside it: the
+    // narrow entry point would read it in the machine's ANSI code page, and a
+    // game folder whose name is not in that page would start nothing.
+    const std::wstring wide_command = to_wide(command);
+    if (wide_command.empty()) {
+      failure = "the command line cannot be represented on this machine";
+      return failure;
+    }
+    STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
-    if (!CreateProcessA(nullptr, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr,
+    if (!CreateProcessW(nullptr, wide_command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr,
                         &startup, &process)) {
       failure = "the game cannot be started (error " + std::to_string(GetLastError()) + ")";
       return failure;
@@ -3465,6 +3598,10 @@ class Core final : public nebula::Module {
     if (host().post("core:watch", &Core::watch_task, this) == nullptr) {
       CloseHandle(process.hProcess);
       game_process_ = 0;
+      // There is no task to wait on, so the run must not keep the slot for a
+      // game nobody is watching: the launcher would stay busy forever.
+      std::lock_guard<std::mutex> lock(run_mutex_);
+      game_started_ = false;
     }
     return {};
 #else
@@ -3515,6 +3652,21 @@ class Core final : public nebula::Module {
     out += ",\"skipIntegrity\":";
     out += settings.bool_or("skipIntegrity", false) ? "true" : "false";
     out += ",\"accountUUID\":" + nebula::json_quote(settings.string_or("accountUUID"));
+    // The Microsoft application a build signs in with, when one is configured:
+    // it was dropped by this document, so a build that named its own
+    // registration silently signed in with the embedded one.
+    out += ",\"microsoftClientId\":" +
+           nebula::json_quote(settings.string_or("microsoftClientId"));
+    // The launch history the home page states. It was dropped by this document
+    // too, so "last launch" was always empty however many times a game started.
+    out += ",\"lastLaunchAt\":" + nebula::json_quote(settings.string_or("lastLaunchAt"));
+    out += ",\"lastLaunchMode\":" + nebula::json_quote(settings.string_or("lastLaunchMode"));
+    out += ",\"lastLaunchVersion\":" +
+           nebula::json_quote(settings.string_or("lastLaunchVersion"));
+    out += ",\"lastExitCode\":" + std::to_string(settings.integer_or("lastExitCode", 0));
+    out += ",\"lastUptimeMs\":" + std::to_string(settings.integer_or("lastUptimeMs", 0));
+    out += ",\"lastExited\":";
+    out += settings.bool_or("lastExited", false) ? "true" : "false";
     out += ",\"clientReleaseUrl\":" + nebula::json_quote(settings.string_or("clientReleaseUrl"));
     out += ",\"clientKey\":" + nebula::json_quote(settings.string_or("clientKey"));
     out += ",\"launcherReleaseUrl\":" + nebula::json_quote(settings.string_or("launcherReleaseUrl"));
@@ -3599,6 +3751,18 @@ class Core final : public nebula::Module {
                  "\"size\":123,\"sha256\":\"ab\",\"format\":\"zip\","
                  "\"key_id\":\"client-release-1\"}}",
          "release-payload");
+    // The signed bytes are Go's, and Go escapes <, > and & in a string. A note
+    // carrying one of them must produce the same document here, or a genuine
+    // signature over that release would never verify.
+    const auto escaped = nebula::parse_json(
+        "{\"schema\":2,\"component\":\"client\",\"channel\":\"stable\","
+        "\"version\":\"1.0.0\",\"released_at\":\"2026-01-02T03:04:05Z\","
+        "\"notes\":\"a&b<c>\",\"package\":{\"url\":\"https://example.invalid/x.zip\","
+        "\"size\":1,\"sha256\":\"AB\",\"format\":\"zip\"}}",
+        nullptr);
+    note(escaped && release_payload(*escaped).find("\"notes\":\"a\\u0026b\\u003cc\\u003e\"") !=
+                       std::string::npos,
+         "release-escaping");
     // A key and a signature are written in base64 and verified in hex: the same
     // bytes are meant, so the conversion is part of reading them. A value that is
     // already hex is left exactly as it was written.
@@ -3663,6 +3827,9 @@ class Core final : public nebula::Module {
 
   mutable std::mutex run_mutex_;
   std::atomic<bool> cancel_requested_{false};
+  // What the window asked the run for, and the arguments built from it on the
+  // worker once a renewal, if any, has finished.
+  JsonValue run_args_;
   JsonValue launch_args_;
   // What the preparation answered: the class path, the folders and the main
   // class the launch command line is built from.
@@ -3703,7 +3870,6 @@ class Core final : public nebula::Module {
   std::string named_password_;
   std::string named_state_ = "idle";
   std::string named_detail_;
-  std::atomic<bool> sign_in_cancel_{false};
   bool skins_linking_ = false;
   void* skins_task_ = nullptr;
   std::atomic<bool> skins_cancel_{false};
@@ -3720,6 +3886,9 @@ class Core final : public nebula::Module {
   std::string detail_;
   bool running_ = false;
   bool failed_ = false;
+  // Set when the updater has been started and this process has to exit for it
+  // to replace the files it has loaded. The window reads it from the state.
+  bool quit_requested_ = false;
 };
 
 }  // namespace
