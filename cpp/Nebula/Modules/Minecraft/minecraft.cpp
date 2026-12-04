@@ -2977,10 +2977,10 @@ class Minecraft final : public nebula::Module {
         "{\"minecraftVersion\":\"1.8.9\",\"version\":\"M5\","
         "\"file\":\"OptiFine_1.8.9_HD_U_M5.jar\",\"sha256\":" +
         nebula::json_quote(optifine_mod_digest) + ",\"size\":12}";
-    JsonValue optifine_record;
-    note(optifine_record_verified(optifine_root, optifine_record_text, optifine_record) &&
-             optifine_reusable(optifine_record) &&
-             optifine_record.string_or("version") == "M5",
+    JsonValue optifine_state;
+    note(optifine_record_verified(optifine_root, optifine_record_text, optifine_state) &&
+             optifine_reusable(optifine_state) &&
+             optifine_state.string_or("version") == "M5",
          "optifine-installed");
     // A record whose digest is not the file's is not an installation: the launch
     // installs the file again rather than running a jar nobody verified.
