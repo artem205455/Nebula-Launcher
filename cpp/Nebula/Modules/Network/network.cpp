@@ -750,11 +750,12 @@ class Network final : public nebula::Module {
   }
 
   // One release's own file list, checked before a single byte is written to the
-  // game folder. A client package is two entries and nothing else, so a name that
-  // is absolute, carries a `..`, uses a backslash, is a folder, differs from
-  // another only in case, or is outside the contract is refused with its own
-  // sentence. Reading the list first is what makes an installation safe: after
-  // extraction the file is already on disk, and that is too late.
+  // game folder. A client package is two files and nothing else, so a name that
+  // is absolute, carries a `..`, uses a backslash, differs from another only in
+  // case, or is outside the contract is refused with its own sentence. A record
+  // for a folder is not a file and is skipped: `zip -r` writes one per folder.
+  // Reading the list first is what makes an installation safe: after extraction
+  // the file is already on disk, and that is too late.
   static int32_t zip_check(const JsonValue& args, std::string& out, std::string& error) {
     const JsonValue* entries = args.get("entries");
     if (entries == nullptr || !entries->is_array()) {
@@ -781,7 +782,7 @@ class Network final : public nebula::Module {
       }
       const std::string name = entry.string_or("name");
       const int64_t bytes = entry.integer_or("bytes", 0);
-      ++count;
+      const bool directory = entry.bool_or("dir", false);
       if (name.empty()) {
         problem = "an entry of the archive has no name";
         break;
@@ -792,10 +793,6 @@ class Network final : public nebula::Module {
       }
       if (name.front() == '/' || (name.size() > 1 && name[1] == ':')) {
         problem = "an entry is an absolute path: " + name;
-        break;
-      }
-      if (entry.bool_or("dir", false)) {
-        problem = "the archive carries a folder, and a release carries files: " + name;
         break;
       }
       bool escape = false;
@@ -815,6 +812,14 @@ class Network final : public nebula::Module {
         problem = "an entry names something outside the folder it unpacks into: " + name;
         break;
       }
+      // A folder record is not a file. `zip -r`, which the client's own release
+      // workflow runs, writes one record per folder, and an extraction recreates
+      // the folders a file needs anyway — so a release that carries them is still
+      // a release of its files, and refusing them made a package that was built
+      // exactly as the workflow builds it impossible to install. It has already
+      // been checked for the escapes above, and it is not counted as one of the
+      // files the contract allows.
+      if (directory) continue;
       if (!allowed.empty() && std::find(allowed.begin(), allowed.end(), name) == allowed.end()) {
         problem = "an entry is outside the release contract: " + name;
         break;
@@ -835,6 +840,7 @@ class Network final : public nebula::Module {
       }
       accepted.push_back(name);
       total += bytes;
+      ++count;
     }
     if (problem.empty() && max_files > 0 && count > max_files) {
       problem = "the archive names " + std::to_string(count) + " files, the contract allows " +
@@ -892,7 +898,19 @@ class Network final : public nebula::Module {
     if (!check("[{\"name\":\"/mods/NebulaClient-1.0.0.jar\",\"bytes\":1}]", allow, 0, 0, false)) {
       return false;
     }
-    if (!check("[{\"name\":\"mods\",\"bytes\":0,\"dir\":true}]", allow, 0, 0, false)) return false;
+    // A package built by `zip -r`, which the client's release workflow runs,
+    // carries a record for every folder beside its files. It is not a file: it
+    // passes beside the two entries the contract allows, and it is still refused
+    // when it names a path outside the folder it unpacks into.
+    if (!check("[{\"name\":\"mods/\",\"bytes\":0,\"dir\":true},"
+               "{\"name\":\"nebula-files.json\",\"bytes\":120},"
+               "{\"name\":\"mods/NebulaClient-1.0.0.jar\",\"bytes\":4096}]",
+               allow, 2, 8192, true)) {
+      return false;
+    }
+    if (!check("[{\"name\":\"../escape\",\"bytes\":0,\"dir\":true}]", allow, 0, 0, false)) {
+      return false;
+    }
     if (!check("[{\"name\":\"nebula-files.json\",\"bytes\":1},"
                 "{\"name\":\"NEBULA-FILES.JSON\",\"bytes\":1}]",
                 allow, 0, 0, false)) {
