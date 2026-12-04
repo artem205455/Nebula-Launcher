@@ -102,7 +102,13 @@ const char kLauncherReleaseKey[] = "QRLwl4JbczGKMglqb0FinCIuM6VvGzaxt+k0jiac1zI=
 // It is embedded for the same reason and is the default of `clientKey`: a build
 // that names no key still verifies a client release, and a build that names
 // another key in its settings still trusts that one instead.
-const char kClientReleaseKey[] = "QRLwl4JbczGKMglqb0FinCIuM6VvGzaxt+k0jiac1zI=";
+//
+// The client has its own pair: `docs/RELEASE.md` generates `launcher-release-1`
+// and `client-release-1` separately, and `.gitleaks.toml` publishes both public
+// halves. A launcher that carried the launcher's key here could not verify a
+// client release signed with the client's, so the two constants are different
+// values and must stay different.
+const char kClientReleaseKey[] = "vsrlW7yitFY3hf9pEyWdN56CBgJJl0FS/27V1KF1Ns0=";
 // The manifest schema the installer writes and understands (`manifest.SupportedSchema`),
 // so a release of a newer format is refused here as well rather than verified
 // against a document whose fields may mean something else now.

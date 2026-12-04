@@ -128,7 +128,7 @@ they are never written into a document:
 | --- | --- | --- |
 | `skinsBaseUrl` | `https://nebula.xyz.ci/api/skins` | the Skins API, on the product's main domain |
 | `clientReleaseUrl` | `https://installer.nebula.xyz.ci:39079/client/stable/client-manifest.json` | the client's release |
-| `clientKey` | empty | the public half of `client-release-1` (base64) |
+| `clientKey` | the public half of `client-release-1` | the key a client release is verified with |
 | `launcherReleaseUrl` | `https://installer.nebula.xyz.ci:39079/launcher/stable/launcher-manifest.json` | the launcher's own release |
 | `launcherKey` | the public half of `launcher-release-1` | its key |
 
@@ -141,9 +141,13 @@ distribution host — a cosmetic image whose address names that host is refused,
 the client's own check says so.
 
 `clientKey` is the value of the Client repository's `CLIENT_PUBKEY` **variable**
-(not a secret): paste it, base64 as it is, into `launcher.json`. It is not in any
-source file, and nothing here invents one; a build without it refuses a client
-update with a sentence instead of trusting nothing.
+(not a secret). The launcher embeds that public key — it is the constant a
+published release is signed against, and `.gitleaks.toml` records it beside the
+launcher's own — so a build with no setting verifies a client release already.
+The setting exists to trust a different pair without a new build: paste the
+variable, base64 as it is, into `launcher.json`, and it wins over the embedded
+one. A launcher holding the launcher's key here instead would refuse every client
+release, which is why the two constants are different values.
 
 ## 8. What proves the agreement
 
