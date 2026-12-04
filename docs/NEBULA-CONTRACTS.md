@@ -67,9 +67,14 @@ belongs to the client's release and is a setting in the launcher
 
 | Path | Written by | Read by |
 | --- | --- | --- |
-| `nebula-client-<v>.zip` → `mods/NebulaClient-<v>.jar`, `nebula-files.json` | Client (`nebulaClientPackage`) | Launcher (`Nebula.Minecraft` `client.install`), Client (`IntegrityChecker`) |
+| `1.8.9.jar` (`format: jar`) or `nebula-client-<v>.zip` → `.nebula/client/1.8.9.jar`, `nebula-files.json` (`format: zip`) | Client (`nebulaClientJar`, `nebulaClientPackage`) | Launcher (`Nebula.Minecraft` `client.install`), Client (`IntegrityChecker`) |
+| `<gamedir>/.nebula/client/1.8.9.jar` | Launcher | Forge 1.8.9, from the class path the launcher builds |
 | `<gamedir>/.nebula/client.json` | Launcher | Client (`InstallRecord`) |
-| `<gamedir>/.nebula/client-files.json` | Launcher (a copy of the package's manifest) | Client (`IntegrityChecker`) |
+| `<gamedir>/.nebula/client-files.json` | Launcher (from the release, or from the installed jar) | Client (`IntegrityChecker`) |
+
+`1.8.9.jar` is the Nebula Client for Minecraft 1.8.9 and not a vanilla
+Minecraft jar: the game's own jar is `versions/1.8.9/1.8.9.jar`, which the
+preparation puts in the class path for launchwrapper.
 
 `client.json` fields, as the client reads them (`InstallRecord`):
 
@@ -92,10 +97,10 @@ and names exactly what the archive carries.
 
 ## 5. What an archive may carry
 
-A client package is two entries and nothing else:
+A client release is two entries and nothing else:
 
 ```
-mods/NebulaClient-<version>.jar
+.nebula/client/1.8.9.jar
 nebula-files.json
 ```
 
@@ -110,7 +115,7 @@ files, too many bytes). The client's preflight refuses the same things.
 | --- | --- | --- |
 | `<install>/Nebula.exe`, `NebulaUpdater.exe`, the modules | Installer | the installer's update (through `NebulaUpdater.exe`) |
 | `<install>/.nebula/install.json` | Installer | the installer's update |
-| `<gamedir>/mods/NebulaClient-*.jar`, `.nebula/client*.json` | Launcher | a client update |
+| `<gamedir>/.nebula/client/1.8.9.jar`, `.nebula/client*.json` | Launcher | a client update |
 | `<gamedir>/libraries`, `assets`, `versions` | Launcher | never (not in a package) |
 | `<gamedir>/config/nebula/**` | Client | never |
 | `<gamedir>/saves`, `screenshots`, `options.txt` | the game | never |

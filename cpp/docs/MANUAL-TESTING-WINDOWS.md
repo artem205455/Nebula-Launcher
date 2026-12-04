@@ -108,7 +108,7 @@ explainable, so keep it with any report.
 
 | Step | Expected |
 | --- | --- |
-| The game starts | Minecraft 1.8.9 with Forge 11.15.1.2318, the Nebula main menu and the mod's own entry in `mods/NebulaClient-<version>.jar` |
+| The game starts | Minecraft 1.8.9 with Forge 11.15.1.2318, the Nebula main menu, and the mod's own file at `.nebula/client/1.8.9.jar` — with nothing of it in `mods/` |
 | Close the launcher while the game runs | Minecraft keeps running |
 | Quit the game, look at Home | "Last launch" shows the time, the mode, the client version, the exit code and the duration |
 | Set the game window to 1280 × 720 in Settings and launch | The game's window is that size |
