@@ -3655,9 +3655,13 @@ class Core final : public nebula::Module {
       return false;
     }
     // The record, the jar on disk and the profile now describe the installation
-    // this run works from, not the one that was there before it.
+    // this run works from, not the one that was there before it. The window is
+    // told: the client tile, the integrity row and the game folder all read this
+    // state, and a tile that still says "Missing" after a launch installed the
+    // client would be a screen disagreeing with the disk.
     std::string ignored;
     refresh_locked(ignored);
+    host().emit("core:state", state_json());
     return true;
   }
 
