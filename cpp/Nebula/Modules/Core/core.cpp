@@ -214,17 +214,19 @@ bool installed_client_of(const JsonValue& client, std::string& version, std::str
 }
 
 // The values a run needs from a checked release: the version the manifest names
-// and its package's address, digest and size. The state keeps the manifest's own
-// `package` object, so this is the one place that reads it, and an entry without
-// one means "no package" rather than a guess.
+// and its package's address, digest, size and format. The state keeps the
+// manifest's own `package` object, so this is the one place that reads it, and an
+// entry without one means "no package" rather than a guess. The format is the
+// signed statement of the shape: `jar` is the mod itself, `zip` the older package.
 bool release_package_of(const JsonValue& info, std::string& version, std::string& url,
-                        std::string& digest, int64_t& size) {
+                        std::string& digest, int64_t& size, std::string& format) {
   version = nebula::trim(info.string_or("latest"));
   const JsonValue* package = info.get("package");
   if (package == nullptr || !package->is_object()) return false;
   url = nebula::trim(package->string_or("url"));
   digest = nebula::lower(nebula::trim(package->string_or("sha256")));
   size = package->integer_or("size", 0);
+  format = nebula::lower(nebula::trim(package->string_or("format", "zip")));
   return !version.empty() && !url.empty() && nebula::is_hex_digest(digest);
 }
 
@@ -3666,12 +3668,12 @@ class Core final : public nebula::Module {
   // invents a version, a digest or an address, and it never downloads a package
   // whose signature was not verified.
   bool client_release(std::string& version, std::string& url, std::string& digest, int64_t& size,
-                      std::string& failure) {
+                      std::string& format, std::string& failure) {
     auto read = [&]() -> bool {
       std::lock_guard<std::mutex> lock(state_mutex_);
       const JsonValue* info = update_.get("client");
       return info != nullptr && info->is_object() &&
-             release_package_of(*info, version, url, digest, size);
+             release_package_of(*info, version, url, digest, size, format);
     };
     if (read()) return true;
     JsonValue args = object_value();
@@ -3705,13 +3707,17 @@ class Core final : public nebula::Module {
     std::string version;
     std::string url;
     std::string digest;
+    std::string format;
     int64_t size = 0;
-    if (!client_release(version, url, digest, size, failure)) return false;
+    if (!client_release(version, url, digest, size, format, failure)) return false;
     JsonValue request = object_value();
     set_field(request, "gameDir", text_value(game_dir_lockfree()));
     set_field(request, "url", text_value(url));
     set_field(request, "sha256", text_value(digest));
     set_field(request, "version", text_value(version));
+    // The signed format decides how it is installed, and a shape it does not name
+    // is refused there rather than guessed here.
+    if (!format.empty()) set_field(request, "format", text_value(format));
     if (size > 0) set_field(request, "size", integer_value(size));
     std::string answer;
     std::string error;

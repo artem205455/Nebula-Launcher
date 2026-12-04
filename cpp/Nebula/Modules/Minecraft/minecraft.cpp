@@ -16,7 +16,8 @@
 //   arguments.expand {template,values} the game's own argument list
 //   profile.merge {version,install,id} 1.8.9 Forge profile, tweak class added
 //   client.check {gameDir,version,sha256} the installed jar, hashed by Security
-//   client.install {gameDir,url,sha256,version} the published client package
+//   client.install {gameDir,url,sha256,version,format} the published client —
+//                                     a jar (the mod itself) or the older packed tree
 //   mc.prepare  {gameDir}             the whole 1.8.9 Forge installation
 //   mc.cancel                         stop a preparation between two files
 //   launch.command {...}              the command line the game is started with
@@ -888,6 +889,16 @@ class Minecraft final : public nebula::Module {
     return NEBULA_OK;
   }
 
+  // The length a digest of that algorithm has. A SHA-1 is 20 bytes and a SHA-256
+  // 32, and asking for a SHA-1 with the SHA-256 length is what reported "answered
+  // without a digest" for every Mojang file the preparation hashes.
+  static bool digest_is_valid_for(const std::string& algorithm, const std::string& hex) {
+    size_t bytes = 32;
+    if (algorithm == "sha1") bytes = 20;
+    else if (algorithm == "sha512") bytes = 64;
+    return nebula::is_hex_digest(hex, bytes);
+  }
+
   int32_t digest_file(const std::string& path, const char* algorithm, std::string& hex,
                       std::string& error) const {
     std::string answer;
@@ -900,8 +911,8 @@ class Minecraft final : public nebula::Module {
     const auto document = nebula::parse_json(answer, nullptr);
     hex = nebula::lower(document && document->is_object() ? document->string_or("hex")
                                                          : std::string());
-    if (!nebula::is_hex_digest(hex)) {
-      error = "Nebula.Security answered without a digest for " + path;
+    if (!digest_is_valid_for(algorithm, hex)) {
+      error = "Nebula.Security answered without a " + std::string(algorithm) + " digest for " + path;
       return NEBULA_E_INTEGRITY;
     }
     return NEBULA_OK;
@@ -1807,12 +1818,168 @@ class Minecraft final : public nebula::Module {
     return stale;
   }
 
-  // client.install: the published Nebula Client package, whose SHA-256 comes
-  // from a signed manifest Core has already verified. The package is unpacked
-  // into the game folder — it carries mods/NebulaClient-<version>.jar and its
-  // own nebula-files.json — and the record the launcher and the mod share is
-  // written from the jar that is now on disk, never from the package's name.
+  // The shape of a jar package, checked as a list before a byte is copied: the
+  // mod entry point, its metadata, no Minecraft classes — and nothing that
+  // belongs to the older package format. A zip that carries `nebula-files.json`
+  // or a `mods/` entry is a package, not a jar, whatever the manifest calls it.
+  static bool client_jar_shape(const JsonValue& entries, std::string& reason) {
+    bool entry_point = false;
+    bool mod_info = false;
+    bool packaged = false;
+    bool game = false;
+    for (const JsonValue& entry : entries.array) {
+      if (!entry.is_object()) continue;
+      const std::string name = entry.string_or("name");
+      if (name == "com/nebula/client/Nebula.class") entry_point = true;
+      if (name == "mcmod.info") mod_info = true;
+      if (name == "nebula-files.json" || nebula::starts_with(name, "mods/")) packaged = true;
+      if (nebula::starts_with(name, "net/minecraft/")) game = true;
+    }
+    if (packaged) {
+      reason = "the signed manifest names a jar and the download is a client package";
+      return false;
+    }
+    if (!entry_point || !mod_info) {
+      reason = "the download carries no mod entry point or no mcmod.info";
+      return false;
+    }
+    if (game) {
+      reason = "the download carries Minecraft's own classes, so it is not a mod jar";
+      return false;
+    }
+    return true;
+  }
+
+  // client.install, for the format the client publishes now: the mod jar itself.
+  // It is downloaded with the digest and the size the signed manifest states,
+  // checked as a jar, copied into mods/ and hashed again after the copy, so the
+  // record and the checksum manifest describe the file that is on disk.
+  int32_t client_install_jar(const JsonValue& args, std::string& out,
+                             std::string& error) const {
+    const std::string game_dir = nebula::trim(args.string_or("gameDir"));
+    const std::string url = nebula::trim(args.string_or("url"));
+    const std::string digest = nebula::lower(nebula::trim(args.string_or("sha256")));
+    const std::string version = nebula::trim(args.string_or("version"));
+    if (game_dir.empty() || url.empty() || version.empty()) {
+      error = "client.install needs the game folder, the jar's address and its version";
+      return NEBULA_E_ARGUMENT;
+    }
+    if (!nebula::is_hex_digest(digest)) {
+      error = "client.install needs the SHA-256 the signed manifest states";
+      return NEBULA_E_ARGUMENT;
+    }
+    const std::string cache = host().path("cache");
+    if (cache.empty()) {
+      error = "the host named no cache folder";
+      return NEBULA_E_STATE;
+    }
+    if (make_dir(cache, error) != NEBULA_OK) return NEBULA_E_IO;
+    const std::string name = nebula::starts_with(version, "v") ? version.substr(1) : version;
+    const std::string downloaded = nebula::path_join(cache, "nebula-client-" + name + ".jar");
+    std::string answer;
+    std::string download_args = "{\"url\":" + nebula::json_quote(url) +
+                                ",\"dest\":" + nebula::json_quote(downloaded) +
+                                ",\"sha256\":" + nebula::json_quote(digest);
+    const int64_t size = args.integer_or("size", 0);
+    if (size > 0) download_args += ",\"size\":" + std::to_string(size);
+    download_args += "}";
+    if (bridge("Nebula.Network", "download", download_args, answer, error) != NEBULA_OK) {
+      error = "the client jar cannot be downloaded: " + error;
+      return NEBULA_E_NETWORK;
+    }
+    JsonValue entries;
+    if (zip_entries(downloaded, entries, error) != NEBULA_OK) {
+      error = "the client jar cannot be read: " + error;
+      return NEBULA_E_INTEGRITY;
+    }
+    std::string reason;
+    if (!client_jar_shape(entries, reason)) {
+      error = reason;
+      return NEBULA_E_INTEGRITY;
+    }
+    std::string mod_info;
+    if (zip_read(downloaded, "mcmod.info", mod_info, error) != NEBULA_OK ||
+        mod_info.find("Nebula") == std::string::npos) {
+      error = "the download is not a Nebula Client jar: its mcmod.info does not name Nebula";
+      return NEBULA_E_INTEGRITY;
+    }
+    const std::string mods = nebula::path_join(game_dir, "mods");
+    if (make_dir(mods, error) != NEBULA_OK) return NEBULA_E_IO;
+    const std::string file_name = "NebulaClient-" + name + ".jar";
+    const std::string relative = "mods/" + file_name;
+    const auto target = nebula::safe_join(mods, file_name);
+    if (!target) {
+      error = "the client jar name is not a file name";
+      return NEBULA_E_INTEGRITY;
+    }
+    if (!copy_file(downloaded, *target, error)) return NEBULA_E_IO;
+    uint64_t bytes = 0;
+    bool directory = false;
+    if (!stat_file(*target, bytes, directory) || directory || bytes == 0) {
+      error = "the client jar was not written";
+      return NEBULA_E_IO;
+    }
+    for (const std::string& stale : stale_client_jars(mods, file_name)) {
+      std::error_code remove_error;
+      if (!std::filesystem::remove(nebula::fs_path(stale), remove_error) || remove_error) {
+        error = "an older client jar cannot be removed (close the game and try again): " + stale;
+        return NEBULA_E_IO;
+      }
+    }
+    // The copy is the file that is on disk, so its digest is the one the record
+    // keeps. For a jar package that is also the package's digest, and both fields
+    // say so rather than one of them being invented.
+    std::string jar_digest;
+    if (digest_file(*target, "sha256", jar_digest, error) != NEBULA_OK) return NEBULA_E_INTEGRITY;
+    if (!nebula::constant_time_equal(jar_digest, digest)) {
+      error = "the installed client jar is not the file the manifest describes";
+      return NEBULA_E_INTEGRITY;
+    }
+    // The checksum manifest an integrity pass reads: a jar package has none of its
+    // own, so this states what was installed, from the file that was installed.
+    const std::string files_json =
+        "{\"schema\":1,\"client\":" + nebula::json_quote(name) + ",\"files\":[{\"path\":" +
+        nebula::json_quote(relative) + ",\"size\":" + std::to_string(bytes) +
+        ",\"sha256\":" + nebula::json_quote(jar_digest) + "}]}";
+    if (write_text(files_manifest_path(game_dir), files_json, error) != NEBULA_OK) {
+      return NEBULA_E_IO;
+    }
+    const std::string record =
+        "{\"product\":\"Nebula Client\",\"version\":" + nebula::json_quote(name) +
+        ",\"channel\":\"stable\",\"format\":\"jar\",\"jar\":" + nebula::json_quote(relative) +
+        ",\"sha256\":" + nebula::json_quote(digest) + ",\"jarSize\":" + std::to_string(bytes) +
+        ",\"jarSha256\":" + nebula::json_quote(jar_digest) + "}";
+    std::string record_answer;
+    std::string record_error;
+    if (bridge("Nebula.Storage", "record.save",
+               "{\"name\":\"client\",\"json\":" + record + "}", record_answer,
+               record_error) != NEBULA_OK) {
+      error = "the client record cannot be written: " + record_error;
+      return NEBULA_E_IO;
+    }
+    out = "{\"version\":" + nebula::json_quote(name) + ",\"format\":\"jar\",\"jar\":" +
+          nebula::json_quote(*target) + ",\"sha256\":" + nebula::json_quote(jar_digest) +
+          ",\"record\":" + record + "}";
+    return NEBULA_OK;
+  }
+
+  // client.install. The format the signed manifest names decides how the release
+  // is installed, and neither shape is ever taken for the other.
   int32_t client_install(const JsonValue& args, std::string& out, std::string& error) const {
+    const std::string format = nebula::lower(nebula::trim(args.string_or("format", "zip")));
+    if (format != "jar" && format != "zip") {
+      error = "the signed manifest names a package format this launcher cannot install: " + format;
+      return NEBULA_E_ARGUMENT;
+    }
+    if (format == "jar") return client_install_jar(args, out, error);
+    return client_install_package(args, out, error);
+  }
+
+  // client.install, for the older published shape: a package that carries
+  // mods/NebulaClient-<version>.jar and its own nebula-files.json. It is
+  // unpacked into the game folder, and the record the launcher and the mod share
+  // is written from the jar that is now on disk, never from the package's name.
+  int32_t client_install_package(const JsonValue& args, std::string& out, std::string& error) const {
     const std::string game_dir = nebula::trim(args.string_or("gameDir"));
     const std::string url = nebula::trim(args.string_or("url"));
     const std::string digest = nebula::lower(nebula::trim(args.string_or("sha256")));
@@ -3130,6 +3297,41 @@ class Minecraft final : public nebula::Module {
     note(files_broken, "files-broken");
     note(files_escape, "files-escape");
     note(stale_ok, "client-stale");
+
+    // A jar package is the mod itself: entry point, metadata, no Minecraft
+    // classes. A package that carries `nebula-files.json` or a `mods/` entry is
+    // the older shape and is not a jar, whatever the manifest calls it; a jar
+    // without the entry point is not this client.
+    const auto jar_entries = nebula::parse_json(
+        "[{\"name\":\"com/nebula/client/Nebula.class\"},{\"name\":\"mcmod.info\"},"
+        "{\"name\":\"com/nebula/client/core/Brand.class\"}]",
+        nullptr);
+    const auto package_entries = nebula::parse_json(
+        "[{\"name\":\"nebula-files.json\"},{\"name\":\"mods/NebulaClient-1.0.0.jar\"}]",
+        nullptr);
+    const auto game_entries = nebula::parse_json(
+        "[{\"name\":\"com/nebula/client/Nebula.class\"},{\"name\":\"mcmod.info\"},"
+        "{\"name\":\"net/minecraft/client/Minecraft.class\"}]",
+        nullptr);
+    const auto stub_entries = nebula::parse_json("[{\"name\":\"mcmod.info\"}]", nullptr);
+    std::string shape_reason;
+    note(jar_entries && client_jar_shape(*jar_entries, shape_reason), "client-jar-shape");
+    note(package_entries && !client_jar_shape(*package_entries, shape_reason) &&
+             shape_reason.find("client package") != std::string::npos,
+         "client-jar-refuses-package");
+    note(game_entries && !client_jar_shape(*game_entries, shape_reason) &&
+             shape_reason.find("Minecraft") != std::string::npos,
+         "client-jar-refuses-game");
+    note(stub_entries && !client_jar_shape(*stub_entries, shape_reason),
+         "client-jar-refuses-stub");
+    // A SHA-1 is 40 hex characters and a SHA-256 64. The preparation hashes
+    // Mojang's metadata with SHA-1, and checking that against the SHA-256 length
+    // is what reported "Nebula.Security answered without a digest".
+    note(digest_is_valid_for("sha1", std::string(40, 'a')) &&
+             !digest_is_valid_for("sha1", std::string(64, 'a')) &&
+             digest_is_valid_for("sha256", std::string(64, 'a')) &&
+             !digest_is_valid_for("sha256", std::string(40, 'a')),
+         "digest-length");
     note(optifine_verified, "optifine-record");
     note(optifine_rejected, "optifine-record-mismatch");
     // The Adoptium archive's own name is the runtime folder: an install must

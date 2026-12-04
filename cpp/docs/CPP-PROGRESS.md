@@ -483,3 +483,32 @@ Selftest: `optifine-builds`, `optifine-select`, `optifine-order`,
 `optifine-forge`, `optifine-vanilla`, `optifine-missing`, `optifine-link`,
 `optifine-no-link`, `optifine-installed`, `optifine-record-mismatch` and
 `optifine-other-game`.
+
+
+## The client is a jar, and the digest length a file really has
+
+Nebula Client is a mod, so it is published as the mod jar the game loads, not as a
+tree packed around it. The signed manifest says which shape it is with
+`package.format`, and the launcher installs by that statement:
+
+* **`jar`** — `client_install_jar` downloads the file with the size and the SHA-256
+  the manifest states, then checks its *shape* before a byte is copied
+  (`client_jar_shape`): `com/nebula/client/Nebula.class`, `mcmod.info` that names
+  Nebula, no `net/minecraft/` classes — and no `nebula-files.json` and no `mods/`
+  entry, because that is the older package and not a jar. The jar is copied into
+  `mods/`, hashed again after the copy, and the record and the checksum manifest an
+  integrity pass reads are written from the file that is on disk.
+* **`zip`** — `client_install_package` keeps the path an older release published:
+  the package's own entries are checked as a list, it is unpacked, and its
+  `nebula-files.json` is kept beside the record. A machine that has not updated yet
+  installs exactly as before.
+
+A format the build does not know is refused, and neither shape is ever taken for
+the other: a jar that carries a package inside it is refused with that sentence.
+
+The two "Nebula.Security answered without a digest" lines had one cause, and it was
+not the client format: `digest_file` checked every answer against the SHA-256
+length, so a SHA-1 — which is what Mojang's metadata and the client jar of 1.8.9 are
+hashed with — was reported as no digest at all. `digest_is_valid_for` uses the
+length of the algorithm that was asked for (20 bytes for SHA-1, 32 for SHA-256, 64
+for SHA-512), and `digest-length` in the selftest pins it in both directions.
