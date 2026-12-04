@@ -228,19 +228,6 @@ bool release_package_of(const JsonValue& info, std::string& version, std::string
   return !version.empty() && !url.empty() && nebula::is_hex_digest(digest);
 }
 
-// Writes one component's section into the state's release document.
-//
-// The document has to be an object *before* the first write: `set_field` fills
-// `.object` and never sets the kind, so a default `JsonValue` kept `Kind::Null`
-// while holding entries — and `JsonValue::get` returns nullptr for anything that
-// is not an object, while `json_write` writes it as `null`. That is how a
-// release that was checked and verified still looked like one with no package,
-// both to this module and to the window.
-void put_update(JsonValue& update, const std::string& component, JsonValue info) {
-  if (!update.is_object()) update = object_value();
-  set_field(update, component, std::move(info));
-}
-
 class Core final : public nebula::Module {
  public:
   using Module::Module;
@@ -3106,6 +3093,19 @@ class Core final : public nebula::Module {
     set_update(component, info);
     out = nebula::json_write(info);
     return NEBULA_OK;
+  }
+
+  // Writes one component's section into the state's release document.
+  //
+  // The document has to be an object *before* the first write: `set_field` fills
+  // `.object` and never sets the kind, so a default `JsonValue` kept `Kind::Null`
+  // while holding entries — and `JsonValue::get` returns nullptr for anything
+  // that is not an object, while `json_write` writes it as `null`. That is how a
+  // release that was checked and verified still looked like one with no package,
+  // both to this module and to the window.
+  static void put_update(JsonValue& update, const std::string& component, JsonValue info) {
+    if (!update.is_object()) update = object_value();
+    set_field(update, component, std::move(info));
   }
 
   void set_update(const std::string& component, JsonValue info) {
