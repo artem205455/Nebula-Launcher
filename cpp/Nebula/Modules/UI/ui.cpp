@@ -1251,11 +1251,18 @@ class LauncherWindow final : public QMainWindow {
           8000);
       return false;
     }
-    return act("client.install",
-               "{\"url\":" + nebula::json_quote(package->string_or("url")) +
-                   ",\"sha256\":" + nebula::json_quote(package->string_or("sha256")) +
-                   ",\"size\":" + std::to_string(package->integer_or("size", 0)) +
-                   ",\"version\":" + nebula::json_quote(client->string_or("version")) + "}");
+    // The signed format decides how the release is installed: `jar` is the mod
+    // itself, which is installed into the launcher's own folder, and `zip` is
+    // the older package. A window that left it out installed a jar through the
+    // package path, and the launcher refused its own release.
+    std::string request = "{\"url\":" + nebula::json_quote(package->string_or("url")) +
+                          ",\"sha256\":" + nebula::json_quote(package->string_or("sha256")) +
+                          ",\"size\":" + std::to_string(package->integer_or("size", 0)) +
+                          ",\"version\":" + nebula::json_quote(client->string_or("version"));
+    const std::string format = nebula::lower(nebula::trim(package->string_or("format")));
+    if (!format.empty()) request += ",\"format\":" + nebula::json_quote(format);
+    request += "}";
+    return act("client.install", request);
   }
 
   // A Java runtime the player picked themselves. It is checked by starting it:

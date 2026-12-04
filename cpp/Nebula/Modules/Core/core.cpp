@@ -213,6 +213,33 @@ bool installed_client_of(const JsonValue& client, std::string& version, std::str
   return !version.empty() && nebula::is_hex_digest(digest);
 }
 
+// The client jar a launch attaches to the class path: the record's own `jar`,
+// resolved inside the game folder. An older installation kept the client in
+// `mods/`, where Forge 1.8.9 discovers it itself — attaching that same file
+// again would load one mod twice — so that layout adds nothing here. A record
+// that names no jar is not an installation either.
+std::string launch_client_jar(const std::string& game_dir, const JsonValue& client) {
+  const std::string relative = nebula::trim(client.string_or("jar"));
+  if (relative.empty()) return std::string();
+  if (nebula::starts_with(relative, "mods/") || nebula::starts_with(relative, "mods\\")) {
+    return std::string();
+  }
+  const auto joined = nebula::safe_join(game_dir, relative);
+  return joined ? *joined : std::string();
+}
+
+// The launch command's `clientJar`, taken from the installed client's own
+// record: the one field `Nebula.Minecraft launch.command` appends to the class
+// path. A launch that did not set it started a game without the Nebula Client,
+// and one that named the game's own jar there handed Forge the vanilla file.
+bool attach_client_jar(JsonValue& document, const std::string& game_dir,
+                       const JsonValue& client) {
+  const std::string jar = launch_client_jar(game_dir, client);
+  if (jar.empty()) return false;
+  set_field(document, "clientJar", text_value(jar));
+  return true;
+}
+
 // The values a run needs from a checked release: the version the manifest names
 // and its package's address, digest, size and format. The state keeps the
 // manifest's own `package` object, so this is the one place that reads it, and an
@@ -3900,6 +3927,17 @@ class Core final : public nebula::Module {
         const std::string id = prepared->string_or("id");
         if (!id.empty()) set_field(merged, "versionId", text_value(id));
       }
+      // The Nebula Client is not a mod in `mods/`: Forge 1.8.9 discovers
+      // `@Mod` classes on every class path entry, so the installed jar is
+      // attached here from the client's own record — the file `client.check`
+      // has just verified, not the game's own jar the preparation names as
+      // `gameJar`. A record that names no jar (an older installation, which
+      // kept it in `mods/`) adds nothing, and Forge loads that file from
+      // `mods/` as it always did.
+      {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        attach_client_jar(merged, game_dir, client_);
+      }
       std::string error;
       if (module_call("Nebula.Minecraft", "launch.command", nebula::json_write(merged), answer,
                        error) != NEBULA_OK) {
@@ -4258,6 +4296,35 @@ class Core final : public nebula::Module {
     const auto no_record = nebula::parse_json("{}", nullptr);
     note(!no_record || !installed_client_of(*no_record, record_version, record_digest),
          "client-record-missing");
+    // The client jar a launch attaches is the record's own `jar`, resolved
+    // inside the game folder: `.nebula/client/1.8.9.jar`, the file the launcher
+    // installs, and not a mod in `mods/`, which Forge 1.8.9 loads by itself.
+    const auto jar_record = nebula::parse_json(
+        "{\"version\":\"1.0.0\",\"jar\":\".nebula/client/1.8.9.jar\",\"jarSha256\":\"" +
+            jar_digest + "\"}",
+        nullptr);
+    const std::string attached =
+        jar_record ? launch_client_jar("/games/mc", *jar_record) : std::string();
+    note(nebula::ends_with(attached, ".nebula/client/1.8.9.jar") &&
+             attached.find("mods") == std::string::npos,
+         "client-relative");
+    // The field the launch command reads carries that file: a run that handed
+    // the game nothing started it without the client, and one that handed it the
+    // game's own jar started it without the client too.
+    JsonValue launch_document = object_value();
+    const bool attached_field =
+        jar_record && attach_client_jar(launch_document, "/games/mc", *jar_record) &&
+        launch_document.string_or("clientJar") == attached && !attached.empty();
+    note(attached_field, "launch-clientjar");
+    // An installation that keeps the client in `mods/` is left to Forge: adding
+    // that file to the class path as well would load one mod twice.
+    const auto mods_record = nebula::parse_json(
+        "{\"version\":\"0.9.0\",\"jar\":\"mods/NebulaClient-0.9.0.jar\"}", nullptr);
+    JsonValue mods_document = object_value();
+    note(mods_record && launch_client_jar("/games/mc", *mods_record).empty() &&
+             !attach_client_jar(mods_document, "/games/mc", *mods_record) &&
+             mods_document.get("clientJar") == nullptr,
+         "client-relative-mods");
     note(refused_jvm_argument("-cp") && refused_jvm_argument("--module") &&
              !refused_jvm_argument("-Xmx2G"),
          "jvm");
