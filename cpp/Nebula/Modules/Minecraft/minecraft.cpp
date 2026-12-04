@@ -3507,14 +3507,33 @@ class Minecraft final : public nebula::Module {
     };
     std::string launched;
     std::string launch_error;
-    const std::string quoted_game = nebula::json_quote(game_jar);
-    const std::string quoted_client = nebula::json_quote(installed_jar);
     const bool launch_attached =
         launch_command(launch_document({}, installed_jar), launched, launch_error) == NEBULA_OK;
-    const size_t game_at = launched.find(quoted_game);
-    const size_t client_at = launched.find(quoted_client);
-    note(launch_attached && game_at != std::string::npos && client_at != std::string::npos &&
-             game_at < client_at,
+    // The one `-cp` value carries the game's own jar first and the client jar
+    // after it: launchwrapper starts from the first entry, and Forge then finds
+    // the mod on the last one. Searching the JSON text for a quoted path would
+    // find neither, because the class path is one argument, not one per jar.
+    const auto launched_document = nebula::parse_json(launched, nullptr);
+    const JsonValue* argv = launched_document && launched_document->is_object()
+                                ? launched_document->get("argv")
+                                : nullptr;
+    std::string launch_classpath;
+    if (argv != nullptr && argv->is_array()) {
+      for (size_t i = 0; i + 1 < argv->array.size(); ++i) {
+        if (argv->array[i].is_string() && argv->array[i].text == "-cp" &&
+            argv->array[i + 1].is_string()) {
+          launch_classpath = argv->array[i + 1].text;
+          break;
+        }
+      }
+    }
+    const size_t game_in_classpath = launch_classpath.find(game_jar);
+    const size_t client_in_classpath = launch_classpath.find(installed_jar);
+    note(launch_attached && !launch_classpath.empty() &&
+             game_in_classpath != std::string::npos &&
+             client_in_classpath != std::string::npos &&
+             game_in_classpath < client_in_classpath &&
+             nebula::ends_with(launch_classpath, installed_jar),
          "launch-client-jar");
     std::string refused_launch;
     const bool launch_refusals =
