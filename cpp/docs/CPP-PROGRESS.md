@@ -491,13 +491,16 @@ Nebula Client is a mod, so it is published as the mod jar the game loads, not as
 tree packed around it. The signed manifest says which shape it is with
 `package.format`, and the launcher installs by that statement:
 
-* **`jar`** — `client_install_jar` downloads the file with the size and the SHA-256
-  the manifest states, then checks its *shape* before a byte is copied
+* **`jar`** — `client_install_jar` compares the installed file's SHA-256 and size
+  with the manifest first (`installed_jar_matches`), downloads only when they
+  differ, then checks the download's *shape* before a byte is copied
   (`client_jar_shape`): `com/nebula/client/Nebula.class`, `mcmod.info` that names
   Nebula, no `net/minecraft/` classes — and no `nebula-files.json` and no `mods/`
-  entry, because that is the older package and not a jar. The jar is copied into
-  `mods/`, hashed again after the copy, and the record and the checksum manifest an
-  integrity pass reads are written from the file that is on disk.
+  entry, because that is the older package and not a jar. The jar is installed as
+  `.nebula/client/1.8.9.jar`, hashed again after the copy, and the record and the
+  checksum manifest an integrity pass reads are written from the file that is on
+  disk. The same install removes `mods/NebulaClient-*.jar` (the older package's
+  layout) and any other `.nebula/client/*.jar` (the first jar layout).
 * **`zip`** — `client_install_package` keeps the path an older release published:
   the package's own entries are checked as a list, it is unpacked, and its
   `nebula-files.json` is kept beside the record. A machine that has not updated yet
@@ -512,3 +515,33 @@ length, so a SHA-1 — which is what Mojang's metadata and the client jar of 1.8
 hashed with — was reported as no digest at all. `digest_is_valid_for` uses the
 length of the algorithm that was asked for (20 bytes for SHA-1, 32 for SHA-256, 64
 for SHA-512), and `digest-length` in the selftest pins it in both directions.
+
+
+## The client on the class path, and the vanilla jar under its own name
+
+`mods/` was the wrong place for the client, and `clientJar` was the wrong name
+for two different files. Both are fixed:
+
+* `mc.prepare` names the game's own jar `gameJar`
+  (`versions/1.8.9/1.8.9.jar`, also the last entry of the class path it
+  assembles). The launch step used to copy a `clientJar` field, so a launch
+  handed Forge the vanilla jar as the client and attached no mod at all.
+* `Nebula.Core` now reads the client's own record and sets `clientJar` to
+  `<gamedir>/.nebula/client/1.8.9.jar` (`attach_client_jar`), which
+  `launch.command` appends to the class path after the profile's own entries. A
+  record whose `jar` is in `mods/` adds nothing: Forge discovers that file by
+  itself, and one mod on two entries is a game that stops on the duplicate.
+* `launch.command` refuses a client jar that is absent, empty, inside `mods/` or
+  already listed in the profile's class path.
+* The window's **Install client** sends the signed `format`, so a jar release is
+  installed as a jar rather than through the package path.
+
+Selftest: `client-relative`, `launch-clientjar` and `client-relative-mods`
+(`Nebula.Core`), `client-reinstall`, `client-stale-folder`, `launch-client-jar`
+and `launch-client-jar-refusal` (`Nebula.Minecraft`).
+
+What none of that proves: that FML 1.8.9 really discovers a `@Mod` class on an
+extra class path entry and loads it with the game. The mechanism is FML's own —
+`Launch.classLoader` scans every class path entry, and `mods/` is one more
+source — but a run of it needs a Windows machine with a real game. §6 of
+`MANUAL-TESTING-WINDOWS.md` is that check, and no run of it is claimed here.

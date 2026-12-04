@@ -138,11 +138,13 @@ explainable, so keep it with any report.
 
 | Step | Expected |
 | --- | --- |
-| A machine with no client at all: press **Play** | The second step installs the published package (stage `client`, the bar moves with the bytes actually transferred), checks what it installed, and the game starts with `mods/NebulaClient-<version>.jar` — the run does not stop with a sentence about an unknown version |
-| Delete `mods/NebulaClient-*.jar` and press **Play** | The jar is installed again from the signed release before the launch |
+| A machine with no client at all: press **Play** | The second step installs the published release (stage `client`, the bar moves with the bytes actually transferred), checks what it installed, and the game starts with `.nebula/client/1.8.9.jar` attached to the class path — the run does not stop with a sentence about an unknown version |
+| Delete `.nebula/client/1.8.9.jar` and press **Play** | The release is installed again from the signed manifest before the launch, and the file is back in the same place |
+| Press **Play** again with nothing changed | Nothing is downloaded: the installed jar's SHA-256 and size match the manifest, and the run goes to the launch |
+| Look in `mods/` after any row above | There is no `NebulaClient-*.jar` there: the launcher never puts the client in `mods/`, and an update removes what an older layout left |
 | Press **Play** with no client release reachable | The run stops at the client step with the release's own sentence (an address that names nothing, a signature that does not verify); nothing is downloaded and no version is invented |
 | Home → Client → **Install client** with no release configured | The status bar says no client release is configured; nothing is downloaded and nothing is invented |
-| With a client manifest and key configured (a release build) | The package is downloaded, its SHA-256 checked, unpacked into the game folder, and `mods/NebulaClient-<version>.jar` plus `<gamedir>/.nebula/client.json` appear |
+| With a client manifest and key configured (a release build) | The release is downloaded, its SHA-256 checked, installed as `.nebula/client/1.8.9.jar`, and `.nebula/client.json` (with `format`, `jar`, `jarSize`, `jarSha256`) and `.nebula/client-files.json` appear |
 | Corrupt the installed jar by hand | Home says the client is broken, the integrity row shows the mismatch, and Play refuses with that sentence |
 | **Start anyway** on the banner | The override is remembered, the integrity pass is skipped for that launch, and it is cleared again once the files match |
 | **Start anyway** with the client deleted from the game folder | The launch still installs the client: the override covers a file that does not match, never an installation that is absent |
