@@ -2161,20 +2161,28 @@ class Minecraft final : public nebula::Module {
 
   // The newest release for one Minecraft version that this Forge can run.
   //
-  // A release that names a *newer* Forge than the one installed here is skipped:
-  // OptiFine's own page is the only statement about what it was built against.
-  // An older one is the ordinary case — the last 1.8.9 release names #1902 while
-  // Forge itself went on to #2318, which is the pair this launcher installs.
+  // A release whose row says "Forge N/A" was made for vanilla and is not a
+  // candidate for an installation that runs Forge; one that names a *newer*
+  // Forge than the installed one cannot be assumed to work either. An older one
+  // is the ordinary case — OptiFine's last 1.8.9 release names #1902 while Forge
+  // itself went on to #2318, which is the pair this launcher installs.
   static bool optifine_choose(const std::vector<OptiFineBuild>& builds, std::string_view minecraft,
                               int forge, OptiFineBuild& chosen, std::string& reason) {
     bool listed = false;
-    bool mentions_newer_forge = false;
+    bool names_forge = false;
+    bool newer_forge = false;
     for (const OptiFineBuild& candidate : builds) {
       if (!nebula::equal_fold(candidate.minecraft, minecraft)) continue;
       listed = true;
-      if (forge > 0 && candidate.forge > forge) {
-        mentions_newer_forge = true;
-        continue;
+      if (forge > 0) {
+        if (candidate.forge <= 0) continue;
+        names_forge = true;
+        if (candidate.forge > forge) {
+          newer_forge = true;
+          continue;
+        }
+      } else if (candidate.forge > 0) {
+        names_forge = true;
       }
       if (chosen.file.empty() || optifine_build_newer(candidate.build, chosen.build)) {
         chosen = candidate;
@@ -2183,7 +2191,10 @@ class Minecraft final : public nebula::Module {
     if (!chosen.file.empty()) return true;
     if (!listed) {
       reason = "the official OptiFine page lists no build for Minecraft " + std::string(minecraft);
-    } else if (mentions_newer_forge) {
+    } else if (forge > 0 && !names_forge) {
+      reason = "no OptiFine build for Minecraft " + std::string(minecraft) +
+               " runs with Forge: the page names it for vanilla only";
+    } else if (newer_forge) {
       reason = "every OptiFine build for Minecraft " + std::string(minecraft) +
                " names a newer Forge than the one installed here";
     } else {
@@ -2902,12 +2913,15 @@ class Minecraft final : public nebula::Module {
         "<a href=\"http://optifine.net/adloadx?f=preview_OptiFine_1.8.9_HD_U_M6_pre2.jar\">"
         "Mirror</a> <a href=\"https://optifine.net/changelog?f=preview_OptiFine_1.8.9_HD_U_M6_pre2."
         "jar\">Changelog</a></td><td>Forge #1902</td></tr>"
+        "<a href=\"http://optifine.net/adloadx?f=preview_OptiFine_1.8.9_HD_U_M6_pre1.jar\">"
+        "Mirror</a> <a href=\"https://optifine.net/changelog?f=preview_OptiFine_1.8.9_HD_U_M6_pre1."
+        "jar\">Changelog</a></td><td>Forge #1902</td></tr>"
         "<a href=\"http://optifine.net/adloadx?f=OptiFine_1.8.9_HD_U_M5.jar\">Mirror</a> "
         "<a href=\"https://optifine.net/changelog?f=OptiFine_1.8.9_HD_U_M5.jar\">Changelog</a>"
         "</td><td>Forge #1902</td></tr>"
         "<a href=\"http://optifine.net/adloadx?f=OptiFine_1.8.9_HD_U_L5.jar\">Mirror</a> "
         "<a href=\"https://optifine.net/changelog?f=OptiFine_1.8.9_HD_U_L5.jar\">Changelog</a>"
-        "</td><td>Forge N/A</td></tr>"
+        "</td><td>Forge #1902</td></tr>"
         "<h2>Minecraft 1.8.8</h2>"
         "<a href=\"http://optifine.net/adloadx?f=OptiFine_1.8.8_HD_U_I7.jar\">Mirror</a>"
         "</td><td>Forge #1655</td></tr>";
@@ -2932,6 +2946,18 @@ class Minecraft final : public nebula::Module {
     note(!optifine_choose(optifine_page, "1.8.9", 1500, optifine_old, optifine_old_reason) &&
              optifine_old_reason.find("newer Forge") != std::string::npos,
          "optifine-forge");
+    // A build the page names for vanilla — "Forge N/A" — is not a candidate for an
+    // installation that runs Forge.
+    const std::string vanilla_page =
+        "<h2>Minecraft 1.8.9</h2>"
+        "<a href=\"http://optifine.net/adloadx?f=OptiFine_1.8.9_HD_U_M5.jar\">Mirror</a>"
+        "</td><td>Forge N/A</td></tr>";
+    OptiFineBuild optifine_vanilla;
+    std::string optifine_vanilla_reason;
+    note(!optifine_choose(optifine_builds(vanilla_page), "1.8.9", kForgeBuildNumber,
+                          optifine_vanilla, optifine_vanilla_reason) &&
+             optifine_vanilla_reason.find("runs with Forge") != std::string::npos,
+         "optifine-vanilla");
     // A Minecraft version the page does not list at all.
     OptiFineBuild optifine_none;
     std::string optifine_none_reason;

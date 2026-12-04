@@ -480,5 +480,6 @@ walks them.
   not an OptiFine jar — and the manual **Choose the file** path is unchanged.
 
 Selftest: `optifine-builds`, `optifine-select`, `optifine-order`,
-`optifine-forge`, `optifine-missing`, `optifine-link`, `optifine-no-link`, and
-`optifine-installed` (a record that verifies answers `downloaded:false`).
+`optifine-forge`, `optifine-vanilla`, `optifine-missing`, `optifine-link`,
+`optifine-no-link`, `optifine-installed`, `optifine-record-mismatch` and
+`optifine-other-game`.
