@@ -128,7 +128,7 @@ they are never written into a document:
 | --- | --- | --- |
 | `skinsBaseUrl` | `https://nebula.xyz.ci/api/skins` | the Skins API, on the product's main domain |
 | `clientReleaseUrl` | `https://installer.nebula.xyz.ci:39079/client/stable/client-manifest.json` | the client's release |
-| `clientKey` | the public half of `client-release-1` | the key a client release is verified with |
+| `clientKey` | the public half the Client repository publishes as `CLIENT_PUBKEY` | the key a client release is verified with |
 | `launcherReleaseUrl` | `https://installer.nebula.xyz.ci:39079/launcher/stable/launcher-manifest.json` | the launcher's own release |
 | `launcherKey` | the public half of `launcher-release-1` | its key |
 
@@ -142,12 +142,21 @@ the client's own check says so.
 
 `clientKey` is the value of the Client repository's `CLIENT_PUBKEY` **variable**
 (not a secret). The launcher embeds that public key — it is the constant a
-published release is signed against, and `.gitleaks.toml` records it beside the
-launcher's own — so a build with no setting verifies a client release already.
-The setting exists to trust a different pair without a new build: paste the
-variable, base64 as it is, into `launcher.json`, and it wins over the embedded
-one. A launcher holding the launcher's key here instead would refuse every client
-release, which is why the two constants are different values.
+published release is signed against, and `.gitleaks.toml` records it — so a build
+with no setting verifies a client release already. The setting exists to trust a
+different pair without a new build: paste the variable, base64 as it is, into
+`launcher.json`, and it wins over the embedded one.
+
+The product signs **both** components with one key pair today, so the embedded
+client key and the launcher key are the same 32 bytes; the manifests are told
+apart by their `component` field, which is inside the signed bytes, and `key_id`
+is only a label (`client-release-1` names the document, not another private key).
+The two constants stay separate because the day the client gets its own pair is a
+one-line change in `Nebula.Core` rather than a settings file every player would
+have to edit. An earlier revision of this page said the opposite, and a build made
+from it refused the published client release with "its signature does not
+verify"; `release-live` in the selftest now pins the published manifest against
+the embedded key, so a wrong key fails the build instead of a player's launcher.
 
 ## 8. What proves the agreement
 

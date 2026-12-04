@@ -388,3 +388,33 @@ The selftest pins the record side of it: `client-record` (the jar's digest wins
 over the package's), `client-record-legacy` (a one-digest record is read as the
 jar's) and `client-record-missing` (a machine with no record has no client,
 which is the state a first Play starts from).
+
+
+## The key a client release is verified with
+
+The run reached the release check and stopped with "the release manifest's
+signature does not verify". The cause was the constant, not the document: an
+earlier fix in this branch had "corrected" `kClientReleaseKey` from the launcher's
+public key to `vsrlW7…`, on the reading that `docs/RELEASE.md` generates two key
+pairs and `.gitleaks.toml` lists both. The Client repository's own `CLIENT_PUBKEY`
+variable holds `QRLwl4…` — the same 32 bytes as the launcher's key — and that is
+what its release workflow verifies every published manifest with before upload
+(`Nebula-Client/.github/workflows/release.yml`, "Verify what we produced"). The
+product signs both components with one pair; `key_id` is a label and `component`
+is the field inside the signed bytes that tells the documents apart. The constant
+is back to the published value, and the comment now says why the two constants are
+equal instead of claiming they must differ.
+
+Two things keep it from happening again:
+
+* **`release-live` / `release-live-tampered`** in the Core selftest pin the
+  manifest the server answers today — its bytes, its signature and the embedded
+  key — and require that one changed character in `notes` fails. The vector runs
+  in the `test` job, so a wrong key or a changed canonical form fails the build.
+* **A diagnostic on the failure path**: `release_diagnostic` writes one line to
+  the log (and to the state as `update.<component>.diagnostic`) with the schema,
+  component and version the document names, the length and SHA-256 of the
+  canonical bytes this launcher built, the signature's length and the public key
+  in use. Every field is public, and the four together say whether the key is
+  wrong, the document is not the one expected, or the canonicalisation drifted —
+  without a debugger and without printing anything secret.

@@ -98,17 +98,18 @@ const char kLauncherManifestURL[] =
 // carries. A public key is not a secret, and shipping it is what lets the
 // launcher verify its own update without a setting a player would have to find.
 const char kLauncherReleaseKey[] = "QRLwl4JbczGKMglqb0FinCIuM6VvGzaxt+k0jiac1zI=";
-// The public half of `client-release-1`, written by the client's release tool.
-// It is embedded for the same reason and is the default of `clientKey`: a build
-// that names no key still verifies a client release, and a build that names
-// another key in its settings still trusts that one instead.
+// The public key a client release is verified with: the value the Nebula-Client
+// repository publishes as its `CLIENT_PUBKEY` variable, and the one its own
+// release workflow verifies every published `client-manifest.json` with before
+// it uploads it.
 //
-// The client has its own pair: `docs/RELEASE.md` generates `launcher-release-1`
-// and `client-release-1` separately, and `.gitleaks.toml` publishes both public
-// halves. A launcher that carried the launcher's key here could not verify a
-// client release signed with the client's, so the two constants are different
-// values and must stay different.
-const char kClientReleaseKey[] = "vsrlW7yitFY3hf9pEyWdN56CBgJJl0FS/27V1KF1Ns0=";
+// It is the same 32 bytes as `kLauncherReleaseKey` above, and that is the
+// product's arrangement, not a copy-paste: one key pair signs both components
+// today, and the manifests are told apart by their `component` field, which is
+// inside the signed bytes. `key_id` is a label, so `client-release-1` names the
+// document rather than a different private key. The two constants stay separate
+// so that the day the client gets its own pair is a one-line change here.
+const char kClientReleaseKey[] = "QRLwl4JbczGKMglqb0FinCIuM6VvGzaxt+k0jiac1zI=";
 // The manifest schema the installer writes and understands (`manifest.SupportedSchema`),
 // so a release of a newer format is refused here as well rather than verified
 // against a document whose fields may mean something else now.
@@ -2873,6 +2874,26 @@ class Core final : public nebula::Module {
     return out;
   }
 
+  // What a release document is, and what was checked against it, in one line
+  // that is safe to log and to carry in the state: the schema, component and
+  // version it names, the length and the SHA-256 of the canonical bytes this
+  // launcher built from it, how long the signature is, and which public key was
+  // used. Nothing secret is in it — the document is published, and the key is a
+  // public half this repository carries on purpose — and it is what tells "the
+  // signature does not verify" apart from "this is not the document it should
+  // be" without a debugger.
+  std::string release_diagnostic(const JsonValue& document, const std::string& key,
+                                 const std::string& signature) const {
+    const std::string payload = release_payload(document);
+    std::string text = "schema=" + std::to_string(document.integer_or("schema", 0));
+    text += " component=" + nebula::lower(nebula::trim(document.string_or("component")));
+    text += " version=" + nebula::trim(document.string_or("version"));
+    text += " payload=" + std::to_string(payload.size()) + "B/" + nebula::Sha256::hex(payload);
+    text += " signature=" + std::to_string(release_hex(signature).size() / 2) + "B";
+    text += " key=" + nebula::trim(key);
+    return text;
+  }
+
   // A release check is a network round trip, so it runs on a posted worker and
   // answers at once: the window keeps drawing while the manifest is fetched, and
   // the state it polls carries the answer when the check is done. Fetching on the
@@ -3013,7 +3034,15 @@ class Core final : public nebula::Module {
                                 ",\"message\":" + nebula::json_quote(release_payload(*document)) +
                                 "}";
     if (module_call("Nebula.Security", "verify", request, verified, verify_error) != NEBULA_OK) {
+      // What was checked, in one line that is safe to log: a "does not verify"
+      // with no facts is a sentence nobody can act on, and the facts are all
+      // public — the document's own fields, the length and hash of the bytes
+      // this launcher built from them, and the public key it used.
+      const std::string diagnostic = release_diagnostic(*document, key, signature);
+      host().warn("release: the " + component + " manifest's signature does not verify (" +
+                  diagnostic + ")");
       set_field(info, "message", text_value("the release manifest's signature does not verify"));
+      set_field(info, "diagnostic", text_value(diagnostic));
       set_update(component, info);
       error = "the release manifest's signature does not verify";
       return NEBULA_E_INTEGRITY;
@@ -4071,6 +4100,36 @@ class Core final : public nebula::Module {
     note(release_hex(kLauncherReleaseKey).size() == 64 &&
              release_hex(kClientReleaseKey).size() == 64,
          "release-keys");
+    // The key a client release is verified with is the one the Client repository
+    // publishes as `CLIENT_PUBKEY`, and the bytes it is checked against are the
+    // ones this launcher builds from the document itself. Both are pinned here
+    // with the release the server answers today: this manifest, with this
+    // signature, must verify, and one changed character in it must not. A
+    // manifest signed by a key this build does not carry would fail the first
+    // vector, which is the failure a player sees as "its signature does not
+    // verify".
+    const auto live_manifest = nebula::parse_json(
+        "{\"schema\":2,\"component\":\"client\",\"channel\":\"stable\","
+        "\"version\":\"1.0.0\",\"released_at\":\"2026-12-02T11:15:13Z\","
+        "\"notes\":\"Nebula Client 1.0.0\",\"package\":{"
+        "\"url\":\"https://installer.nebula.xyz.ci:39079/client/stable/nebula-client-1.0.0.zip\","
+        "\"size\":163919,"
+        "\"sha256\":\"74935c1ed2d99a09c4c6b4daaac74c834bbd6238c3d3b7acf95fef3ce39b9891\","
+        "\"format\":\"zip\",\"compression\":\"deflate\"},"
+        "\"signature\":\"+BhDsbMNCHFgmMK1Mu1TLbDEIk5PA47stetwockUM24JPhEdLW4t+ekxoVZ6O6rhzYFjP3et"
+        "uGOTK91btVm+DA==\",\"key_id\":\"client-release-1\"}",
+        nullptr);
+    auto verifies = [](const JsonValue& document) {
+      return nebula::ed25519_verify_hex(release_hex(document.string_or("signature")),
+                                        release_hex(kClientReleaseKey),
+                                        release_payload(document));
+    };
+    note(live_manifest.has_value() && verifies(*live_manifest), "release-live");
+    if (live_manifest.has_value()) {
+      JsonValue tampered = *live_manifest;
+      set_field(tampered, "notes", text_value("Nebula Client 1.0.1"));
+      note(!verifies(tampered), "release-live-tampered");
+    }
     // A setting that survives a restart must survive normalization too: the
 
     // mode, start-anyway and the remembered accounts are part of that contract.
