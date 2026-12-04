@@ -647,3 +647,71 @@ repositories working:
   through a server plugin.
 * It does not store or forward a Microsoft or Minecraft token, and it does not
   create a client secret.
+
+
+## 10. The friends list
+
+Additive to everything above: no route of §6 changes, and a client that does
+not know this section keeps working exactly as it did.
+
+A player follows another, and a friendship is mutual when both directions
+exist. One row is the caller's own, so nobody can add or remove themselves on
+somebody else's list.
+
+### 10.1 `GET /v1/friends`
+
+The caller's list. The caller is the bearer token of §6.5, which must be a
+Nebula Account's: a Microsoft-only session has no list here, and the answer is
+the 401 of §6.6 with a sentence that says to sign in with a Nebula Account.
+
+```json
+{
+  "friends": [
+    {
+      "uuid": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+      "name": "Kirill",
+      "mutual": true,
+      "online": true,
+      "since": "2026-12-02T18:04:05Z"
+    }
+  ]
+}
+```
+
+* `uuid` is the player's Nebula UUID, which is the `uuid` of `/v1/users/{uuid}`
+  and the address of the avatar at `/v1/users/{uuid}/skin.png`.
+* `mutual` is true when that player also follows the caller.
+* `online` is true when that player holds an access token that is neither
+  expired nor revoked. It is the only presence this service has: no socket is
+  held open for a player who is not asking for anything, and no heartbeat is
+  invented.
+* `since` is when the caller added the player, in the format of §6.4.
+
+An empty list is `{"friends": []}` and never an absent field. A failure to read
+the list is a 500 and never an empty answer: a window told "no friends" when
+the database did not answer is a window that lies.
+
+### 10.2 `POST /v1/friends`
+
+```json
+{ "nick": "Kirill" }
+```
+
+The answer is the whole list of §10.1 after the change, so the launcher shows
+one document and never reconciles a value with what it had.
+
+* A name that no Nebula Account plays under is `404 not_found`: a Microsoft
+  account is not one this list holds, and its name is not a Nebula identity.
+* The caller naming itself is `400 own_account`.
+* Adding a player twice is the same row and a `200`: a launcher that repeats a
+  request has not made two friends.
+
+### 10.3 `DELETE /v1/friends/{nick}`
+
+Removes only the caller's own row and answers the whole list of §10.1. The
+other direction, if it exists, is the other player's row and stays: one player
+cannot take themselves off another player's list.
+
+* A player who is not in the caller's list is `404 not_found`.
+* A `nick` that is not a Minecraft name is `400 invalid_request`, and it is
+  refused before the database is asked.
