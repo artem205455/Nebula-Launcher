@@ -2078,9 +2078,10 @@ class Minecraft final : public nebula::Module {
   }
 
   // client.install, for the older published shape: a package that carries
-  // mods/NebulaClient-<version>.jar and its own nebula-files.json. It is
-  // unpacked into the game folder, and the record the launcher and the mod share
-  // is written from the jar that is now on disk, never from the package's name.
+  // `.nebula/client/1.8.9.jar` and its own `nebula-files.json`. It is unpacked
+  // into the game folder, the file is installed where a jar release puts it, and
+  // the record the launcher and the mod share is written from the jar that is
+  // now on disk, never from the package's name.
   int32_t client_install_package(const JsonValue& args, std::string& out, std::string& error) const {
     const std::string game_dir = nebula::trim(args.string_or("gameDir"));
     const std::string url = nebula::trim(args.string_or("url"));
@@ -2113,7 +2114,7 @@ class Minecraft final : public nebula::Module {
       error = "the client package cannot be downloaded: " + error;
       return NEBULA_E_NETWORK;
     }
-    const std::string relative = "mods/NebulaClient-" + name + ".jar";
+    const std::string relative = kClientJarPath;
     // The package is checked as a list before it is unpacked: exactly the two
     // entries of the contract, each one inside the game folder, within limits.
     // This is the only point at which the check still prevents the write —
@@ -2146,18 +2147,32 @@ class Minecraft final : public nebula::Module {
       error = "the client package cannot be unpacked: " + extract_error;
       return NEBULA_E_IO;
     }
-    const std::string mods = nebula::path_join(game_dir, "mods");
-    const std::string jar = nebula::path_join(mods, "NebulaClient-" + name + ".jar");
+    const auto directory = nebula::path_join(game_dir, ".nebula");
+    if (make_dir(directory, error) != NEBULA_OK) return NEBULA_E_IO;
+    const auto target = nebula::safe_join(game_dir, relative);
+    if (!target) {
+      error = "the client jar name is not a file name";
+      return NEBULA_E_INTEGRITY;
+    }
     uint64_t bytes = 0;
-    bool directory = false;
-    if (!stat_file(jar, bytes, directory) || directory || bytes == 0) {
+    bool is_directory = false;
+    if (!stat_file(*target, bytes, is_directory) || is_directory || bytes == 0) {
       error = "the client package holds no " + relative;
       return NEBULA_E_INTEGRITY;
     }
-    // The jar this package installs replaces the previous client: an older
-    // NebulaClient-*.jar left beside it is the one thing that makes the
-    // installation unhealthy the moment it is installed.
-    for (const std::string& stale : stale_client_jars(mods, "NebulaClient-" + name + ".jar")) {
+    // A package replaces every layout that came before it: the older package
+    // installed `mods/NebulaClient-*.jar`, and an earlier jar layout left
+    // another `.nebula/client/*.jar`. One installation never holds two clients.
+    for (const std::string& stale :
+         stale_client_jars(nebula::path_join(game_dir, "mods"), std::string())) {
+      std::error_code remove_error;
+      if (!std::filesystem::remove(nebula::fs_path(stale), remove_error) || remove_error) {
+        error = "an older client jar cannot be removed (close the game and try again): " + stale;
+        return NEBULA_E_IO;
+      }
+    }
+    for (const std::string& stale :
+         stale_client_jars_in(nebula::path_join(directory, "client"), kClientJarName)) {
       std::error_code remove_error;
       if (!std::filesystem::remove(nebula::fs_path(stale), remove_error) || remove_error) {
         error = "an older client jar cannot be removed (close the game and try again): " + stale;
@@ -2188,7 +2203,9 @@ class Minecraft final : public nebula::Module {
     std::error_code ignored_error;
     std::filesystem::remove(nebula::fs_path(shipped), ignored_error);
     std::string jar_digest;
-    if (digest_file(jar, "sha256", jar_digest, error) != NEBULA_OK) return NEBULA_E_INTEGRITY;
+    if (digest_file(*target, "sha256", jar_digest, error) != NEBULA_OK) {
+      return NEBULA_E_INTEGRITY;
+    }
     // The record the client reads (integrity/InstallRecord.java): `sha256` is the
     // package's digest and `jarSha256` is the jar's, which is what the client
     // hashes its own file against. Writing the jar's digest into `sha256` left
@@ -2196,7 +2213,8 @@ class Minecraft final : public nebula::Module {
     // reports as having no checksum at all.
     const std::string record = "{\"product\":\"Nebula Client\",\"version\":" +
                                nebula::json_quote(name) +
-                               ",\"channel\":\"stable\",\"jar\":" + nebula::json_quote(relative) +
+                               ",\"channel\":\"stable\",\"format\":\"zip\",\"jar\":" +
+                               nebula::json_quote(relative) +
                                ",\"sha256\":" + nebula::json_quote(digest) +
                                ",\"jarSize\":" + std::to_string(bytes) +
                                ",\"jarSha256\":" + nebula::json_quote(jar_digest) + "}";
@@ -2208,8 +2226,9 @@ class Minecraft final : public nebula::Module {
       error = "the client record cannot be written: " + record_error;
       return NEBULA_E_IO;
     }
-    out = "{\"version\":" + nebula::json_quote(name) + ",\"jar\":" + nebula::json_quote(jar) +
-          ",\"sha256\":" + nebula::json_quote(jar_digest) + ",\"record\":" + record + "}";
+    out = "{\"version\":" + nebula::json_quote(name) + ",\"format\":\"zip\",\"jar\":" +
+          nebula::json_quote(*target) + ",\"sha256\":" + nebula::json_quote(jar_digest) +
+          ",\"record\":" + record + "}";
     return NEBULA_OK;
   }
 
