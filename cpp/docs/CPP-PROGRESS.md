@@ -354,3 +354,37 @@ What is still open in this contract:
   (DPAPI, WinHTTP, Winsock, `CreateProcessW`, Qt) the command returns
   `NEBULA_E_UNSUPPORTED` with a sentence.
 * **Nebula Account stays `not_configured`** until the panel endpoints exist.
+
+
+## The client a run installs
+
+The first real Windows launch stopped at 20% with "the client's version and
+digest are not known", on a machine where the client tile said **Not installed**
+while the published `client-manifest.json` answered normally. Three defects met
+in that one step.
+
+* **The step only checked.** `run_step("client")` took the version and the digest
+  from the installed record and stopped when they were empty — which is exactly
+  the state a machine with no client is in. It had nothing to check and nothing
+  to install. The Go launcher's second step was "install or update the Nebula
+  client mod" (`internal/play/play.go`), and the window's own tile sends
+  `client.install`; the run now does the same: it verifies the release when the
+  session has not read it, installs the package, re-reads the record and checks
+  what it installed. The step downloads, so its share of the bar moves with the
+  bytes actually transferred (`net:progress` → `apply_progress`).
+* **The digest was the package's.** A client record holds two: `sha256` of the
+  zip the manifest signs and `jarSha256` of the file on disk. The step compared
+  the jar against the zip's digest, so a machine that *did* have the client
+  installed would have refused it as "does not match its digest" — the next
+  failure waiting behind the first. `installed_client_of` reads `jarSha256` and
+  falls back to `sha256` only for a record an older build wrote, which is what
+  `discover_client` does too.
+* **The sentence was about the wrong thing.** "Version and digest are not known"
+  described the launcher's bookkeeping, not the player's machine, and **Start
+  anyway** cannot help with an installation that does not exist: the override
+  still covers only a file that does not match.
+
+The selftest pins the record side of it: `client-record` (the jar's digest wins
+over the package's), `client-record-legacy` (a one-digest record is read as the
+jar's) and `client-record-missing` (a machine with no record has no client,
+which is the state a first Play starts from).

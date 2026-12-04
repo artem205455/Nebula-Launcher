@@ -194,6 +194,24 @@ std::string quote_argument(std::string_view argument) {
 }
 #endif
 
+// The client a run starts from: the version the installed record names and the
+// digest of the jar itself.
+//
+// A client record carries two digests. `sha256` is the package's — the digest of
+// the whole zip the manifest signs — and `jarSha256` is the installed jar's. A
+// check hashes one file, so the jar's is the only one a step may hand it; an
+// older record that has `sha256` alone is read as the jar's, which is what
+// `discover_client` does with it too. A record that names neither is not an
+// installation: the run installs the release instead of working from it.
+bool installed_client_of(const JsonValue& client, std::string& version, std::string& digest) {
+  version = nebula::trim(client.string_or("version"));
+  digest = nebula::lower(nebula::trim(client.string_or("jarSha256")));
+  if (!nebula::is_hex_digest(digest)) {
+    digest = nebula::lower(nebula::trim(client.string_or("sha256")));
+  }
+  return !version.empty() && nebula::is_hex_digest(digest);
+}
+
 class Core final : public nebula::Module {
  public:
   using Module::Module;
@@ -3306,8 +3324,9 @@ class Core final : public nebula::Module {
   }
 
   // Maps one job's own percentage onto the bar. A run's step owns a share of
-  // the five-step bar; a job started from a button owns the whole bar. A step
-  // that has no progress of its own (the client check) never calls this.
+  // the five-step bar; a job started from a button owns the whole bar. The steps
+  // that download (Java 8 and the client package) report their own bytes; a step
+  // with nothing to report simply leaves the bar where the previous one put it.
   void apply_progress(int percent, std::string detail, bool preparation) {
     if (percent < 0) percent = 0;
     if (percent > 100) percent = 100;
@@ -3315,8 +3334,12 @@ class Core final : public nebula::Module {
     {
       std::lock_guard<std::mutex> lock(run_mutex_);
       if (running_) {
-        const std::string expected = preparation ? "prepare" : "java";
-        if (step_name_ == expected) {
+        // A download belongs to the step that started it: Java 8 and the client
+        // package are different shares of the bar, and a preparation reports its
+        // own percentage through another event.
+        const bool step_matches = preparation ? step_name_ == "prepare"
+                                              : (step_name_ == "java" || step_name_ == "client");
+        if (step_matches) {
           target = step_base_ + (step_share_ * percent / 100.0);
         }
       } else if (job_busy_) {
@@ -3387,8 +3410,7 @@ class Core final : public nebula::Module {
       token = nebula::trim(account_.string_or("minecraft"));
       uuid = nebula::trim(account_.string_or("uuid"));
       account_type = nebula::lower(nebula::trim(account_.string_or("accountType")));
-      client_version = nebula::trim(client_.string_or("version"));
-      client_digest = nebula::trim(client_.string_or("sha256"));
+      installed_client_of(client_, client_version, client_digest);
       memory = settings_.integer_or("memoryMB", 2048);
       width = settings_.integer_or("windowWidth", 854);
       height = settings_.integer_or("windowHeight", 480);
@@ -3566,6 +3588,79 @@ class Core final : public nebula::Module {
     }
   }
 
+  // The published client release, as the verified manifest states it: the
+  // version, the address, the digest and the size of the package. The check is
+  // run here when this session has not read the manifest yet — a step never
+  // invents a version, a digest or an address, and it never downloads a package
+  // whose signature was not verified.
+  bool client_release(std::string& version, std::string& url, std::string& digest, int64_t& size,
+                      std::string& failure) {
+    auto read = [&]() -> bool {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      const JsonValue* info = update_.get("client");
+      if (info == nullptr || !info->is_object()) return false;
+      version = nebula::trim(info->string_or("latest"));
+      const JsonValue* package = info->get("package");
+      if (package == nullptr || !package->is_object()) return false;
+      url = nebula::trim(package->string_or("url"));
+      digest = nebula::lower(nebula::trim(package->string_or("sha256")));
+      size = package->integer_or("size", 0);
+      return !version.empty() && !url.empty() && nebula::is_hex_digest(digest);
+    };
+    if (read()) return true;
+    JsonValue args = object_value();
+    set_field(args, "component", text_value("client"));
+    std::string answer;
+    std::string error;
+    if (update_check_now(args, answer, error) != NEBULA_OK) {
+      failure = error.empty() ? std::string("the Nebula Client release cannot be read") : error;
+      return false;
+    }
+    if (read()) return true;
+    // The check ran and produced no package: the state carries the sentence for
+    // it — a signature that does not verify, a newer schema, a build with no
+    // release key — and that sentence is what the player is told.
+    std::string message;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      const JsonValue* info = update_.get("client");
+      if (info != nullptr && info->is_object()) message = info->string_or("message");
+    }
+    failure = message.empty() ? std::string("the Nebula Client release names no package to install")
+                              : "the Nebula Client release cannot be installed: " + message;
+    return false;
+  }
+
+  // The client package of that release, installed by the same command the
+  // window's own Install button sends. The manifest is what decides the three
+  // values, and `Nebula.Minecraft` checks the size and the SHA-256 of the bytes
+  // it downloaded against them before anything is unpacked.
+  bool install_client_release(std::string& failure) {
+    std::string version;
+    std::string url;
+    std::string digest;
+    int64_t size = 0;
+    if (!client_release(version, url, digest, size, failure)) return false;
+    JsonValue request = object_value();
+    set_field(request, "gameDir", text_value(game_dir_lockfree()));
+    set_field(request, "url", text_value(url));
+    set_field(request, "sha256", text_value(digest));
+    set_field(request, "version", text_value(version));
+    if (size > 0) set_field(request, "size", integer_value(size));
+    std::string answer;
+    std::string error;
+    if (module_call("Nebula.Minecraft", "client.install", nebula::json_write(request), answer,
+                    error) != NEBULA_OK) {
+      failure = "Nebula Client " + version + " cannot be installed: " + error;
+      return false;
+    }
+    // The record, the jar on disk and the profile now describe the installation
+    // this run works from, not the one that was there before it.
+    std::string ignored;
+    refresh_locked(ignored);
+    return true;
+  }
+
   // One step, answering its own failure sentence or an empty string.
   std::string run_step(std::string_view step, std::string& failure) {
     std::string answer;
@@ -3602,28 +3697,68 @@ class Core final : public nebula::Module {
       return {};
     }
     if (step == "client") {
-      const std::string version = nebula::trim(launch_args_.string_or("clientVersion"));
-      const std::string digest = nebula::lower(nebula::trim(launch_args_.string_or("clientSha256")));
-      if (version.empty() || digest.empty()) {
-        failure = "the client's version and digest are not known";
-        return failure;
+      // The second step installs or verifies the client, which is what it did in
+      // the Go launcher and what the window's own Install button sends. A
+      // machine with no client has no record either, so this step is the first
+      // thing a new player's Play runs — it is not a refusal about a version
+      // nobody wrote down.
+      std::string version = nebula::trim(launch_args_.string_or("clientVersion"));
+      std::string digest = nebula::lower(nebula::trim(launch_args_.string_or("clientSha256")));
+      auto check_client = [&](JsonValue& document, std::string& check_failure) -> bool {
+        std::string error;
+        if (module_call("Nebula.Minecraft", "client.check",
+                        "{\"gameDir\":" + nebula::json_quote(game_dir) +
+                            ",\"version\":" + nebula::json_quote(version) +
+                            ",\"sha256\":" + nebula::json_quote(digest) + "}",
+                        answer, error) != NEBULA_OK) {
+          check_failure = error;
+          return false;
+        }
+        const auto parsed = nebula::parse_json(answer, nullptr);
+        document = parsed && parsed->is_object() ? *parsed : object_value();
+        return true;
+      };
+      JsonValue check = object_value();
+      bool installed = false;
+      if (!version.empty() && nebula::is_hex_digest(digest)) {
+        std::string check_failure;
+        if (!check_client(check, check_failure)) {
+          failure = check_failure;
+          return failure;
+        }
+        installed = check.bool_or("installed", false);
       }
-      std::string error;
-      if (module_call("Nebula.Minecraft", "client.check",
-                       "{\"gameDir\":" + nebula::json_quote(game_dir) +
-                           ",\"version\":" + nebula::json_quote(version) +
-                           ",\"sha256\":" + nebula::json_quote(digest) + "}",
-                       answer, error) != NEBULA_OK) {
-        failure = error;
-        return failure;
-      }
-      const auto document = nebula::parse_json(answer, nullptr);
-      const bool installed = document && document->bool_or("installed", false);
-      const bool healthy = document && document->bool_or("healthy", false);
       if (!installed) {
-        failure = "the client is not installed: install it from Versions first";
+        // Either nothing is installed, or the record names a jar the folder no
+        // longer holds. Neither is a reason to stop a launch: the signed release
+        // is installed here, and the step then checks what it installed.
+        publish("client", 0, "installing Nebula Client");
+        std::string install_failure;
+        if (!install_client_release(install_failure)) {
+          failure = install_failure;
+          return failure;
+        }
+        {
+          std::lock_guard<std::mutex> lock(state_mutex_);
+          installed_client_of(client_, version, digest);
+        }
+        {
+          std::lock_guard<std::mutex> lock(run_mutex_);
+          set_field(launch_args_, "clientVersion", text_value(version));
+          set_field(launch_args_, "clientSha256", text_value(digest));
+        }
+        std::string check_failure;
+        if (!check_client(check, check_failure)) {
+          failure = check_failure;
+          return failure;
+        }
+        installed = check.bool_or("installed", false);
+      }
+      if (!installed) {
+        failure = "the client package is installed, but its jar is not in the game folder";
         return failure;
       }
+      const bool healthy = check.bool_or("healthy", false);
       if (!healthy) {
         // "Start anyway" is a setting the window offers after a mismatch: it
         // means the jar is there and the player chose to run it, not that a
@@ -3948,6 +4083,33 @@ class Core final : public nebula::Module {
                list->is_array() && !list->array.empty(),
            "settings-kept");
     }
+    // The client a run starts is the one on disk: the version its record names
+    // and the digest of the jar. The record also carries the package's digest,
+    // which is the zip's and never a file's — reading that one as the jar's made
+    // a launch report a client that does not match its own digest.
+    std::string record_version;
+    std::string record_digest;
+    const std::string package_digest(64, '1');
+    const std::string jar_digest(64, '2');
+    const auto client_record = nebula::parse_json(
+        "{\"version\":\"1.0.0\",\"sha256\":\"" + package_digest + "\",\"jarSha256\":\"" +
+            jar_digest + "\"}",
+        nullptr);
+    note(client_record && installed_client_of(*client_record, record_version, record_digest) &&
+             record_version == "1.0.0" && record_digest == jar_digest,
+         "client-record");
+    // An older record has one digest, and it is the jar's: it is read as such.
+    const auto legacy_record =
+        nebula::parse_json("{\"version\":\"0.9.0\",\"sha256\":\"" + package_digest + "\"}", nullptr);
+    note(legacy_record && installed_client_of(*legacy_record, record_version, record_digest) &&
+             record_version == "0.9.0" && record_digest == package_digest,
+         "client-record-legacy");
+    // A machine with no client has no record, and that is the state a first Play
+    // starts from: the step installs the release instead of refusing with a
+    // sentence about a version nobody wrote down.
+    const auto no_record = nebula::parse_json("{}", nullptr);
+    note(!no_record || !installed_client_of(*no_record, record_version, record_digest),
+         "client-record-missing");
     note(refused_jvm_argument("-cp") && refused_jvm_argument("--module") &&
              !refused_jvm_argument("-Xmx2G"),
          "jvm");
