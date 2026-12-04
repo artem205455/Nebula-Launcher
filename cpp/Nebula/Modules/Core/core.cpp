@@ -4183,6 +4183,7 @@ class Core final : public nebula::Module {
     std::string release_version;
     std::string release_url;
     std::string release_digest;
+    std::string release_format;
     int64_t release_size = 0;
     JsonValue release_state;
     JsonValue release_entry = object_value();
@@ -4195,10 +4196,11 @@ class Core final : public nebula::Module {
     const JsonValue* stored = release_state.get("client");
     note(release_state.is_object() && stored != nullptr, "release-state");
     note(stored != nullptr && release_package_of(*stored, release_version, release_url,
-                                                 release_digest, release_size) &&
+                                                 release_digest, release_size, release_format) &&
              release_version == "1.0.0" && release_size == 163919 &&
              release_digest ==
                  "74935c1ed2d99a09c4c6b4daaac74c834bbd6238c3d3b7acf95fef3ce39b9891" &&
+             release_format == "zip" &&
              release_url ==
                  "https://installer.nebula.xyz.ci:39079/client/stable/nebula-client-1.0.0.zip",
          "release-format");
@@ -4211,7 +4213,7 @@ class Core final : public nebula::Module {
     const JsonValue* bare = bare_state.get("client");
     note(bare != nullptr &&
              !release_package_of(*bare, release_version, release_url, release_digest,
-                                 release_size),
+                                 release_size, release_format),
          "release-no-package");
     // A setting that survives a restart must survive normalization too: the
 
