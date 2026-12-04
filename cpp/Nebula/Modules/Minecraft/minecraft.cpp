@@ -1931,6 +1931,42 @@ class Minecraft final : public nebula::Module {
     return true;
   }
 
+  // The one request both installers hand to Nebula.Network: the address the
+  // signed manifest states, the destination in the cache, its SHA-256 and its size
+  // when it states one. Neither installer invents an address, and neither hands
+  // the other shape's digest: the downloader checks both against the bytes it
+  // received, and refuses a file that is not the published one.
+  static std::string client_download_request(const std::string& url,
+                                            const std::string& destination,
+                                            const std::string& digest, int64_t size) {
+    std::string request = "{\"url\":" + nebula::json_quote(url) +
+                          ",\"dest\":" + nebula::json_quote(destination) +
+                          ",\"sha256\":" + nebula::json_quote(digest);
+    if (size > 0) request += ",\"size\":" + std::to_string(size);
+    request += "}";
+    return request;
+  }
+
+  // Which installer a format names: the mod jar itself, or the older package
+  // that carries it. An empty format is the package, which is what a manifest
+  // written before the field existed says; anything else is refused rather than
+  // guessed, because unpacking a jar or downloading a package is a different
+  // installation.
+  enum class ClientShape { Jar, Package };
+
+  static bool client_shape_of(const std::string& format, ClientShape& shape) {
+    const std::string normalized = nebula::lower(nebula::trim(format));
+    if (normalized.empty() || normalized == "zip") {
+      shape = ClientShape::Package;
+      return true;
+    }
+    if (normalized == "jar") {
+      shape = ClientShape::Jar;
+      return true;
+    }
+    return false;
+  }
+
   // client.install, for the format the client publishes now: the mod jar itself.
   // It is installed as `.nebula/client/1.8.9.jar`, the launcher's own folder,
   // and never in `mods/`: Forge 1.8.9 discovers `@Mod` classes on every class
@@ -1976,11 +2012,8 @@ class Minecraft final : public nebula::Module {
       if (make_dir(cache, error) != NEBULA_OK) return NEBULA_E_IO;
       const std::string downloaded = nebula::path_join(cache, "nebula-client-" + name + ".jar");
       std::string answer;
-      std::string download_args = "{\"url\":" + nebula::json_quote(url) +
-                                  ",\"dest\":" + nebula::json_quote(downloaded) +
-                                  ",\"sha256\":" + nebula::json_quote(digest);
-      if (size > 0) download_args += ",\"size\":" + std::to_string(size);
-      download_args += "}";
+      const std::string download_args =
+          client_download_request(url, downloaded, digest, size);
       if (bridge("Nebula.Network", "download", download_args, answer, error) != NEBULA_OK) {
         error = "the client jar cannot be downloaded: " + error;
         return NEBULA_E_NETWORK;
@@ -2069,12 +2102,13 @@ class Minecraft final : public nebula::Module {
   // client.install. The format the signed manifest names decides how the release
   // is installed, and neither shape is ever taken for the other.
   int32_t client_install(const JsonValue& args, std::string& out, std::string& error) const {
-    const std::string format = nebula::lower(nebula::trim(args.string_or("format", "zip")));
-    if (format != "jar" && format != "zip") {
-      error = "the signed manifest names a package format this launcher cannot install: " + format;
+    ClientShape shape = ClientShape::Package;
+    if (!client_shape_of(args.string_or("format", "zip"), shape)) {
+      error = "the signed manifest names a package format this launcher cannot install: " +
+              nebula::lower(nebula::trim(args.string_or("format", "zip")));
       return NEBULA_E_ARGUMENT;
     }
-    if (format == "jar") return client_install_jar(args, out, error);
+    if (shape == ClientShape::Jar) return client_install_jar(args, out, error);
     return client_install_package(args, out, error);
   }
 
@@ -2105,12 +2139,8 @@ class Minecraft final : public nebula::Module {
     const std::string name = nebula::starts_with(version, "v") ? version.substr(1) : version;
     const std::string archive = nebula::path_join(cache, "nebula-client-" + name + ".zip");
     std::string answer;
-    std::string download_args = "{\"url\":" + nebula::json_quote(url) +
-                                ",\"dest\":" + nebula::json_quote(archive) +
-                                ",\"sha256\":" + nebula::json_quote(digest);
     const int64_t size = args.integer_or("size", 0);
-    if (size > 0) download_args += ",\"size\":" + std::to_string(size);
-    download_args += "}";
+    const std::string download_args = client_download_request(url, archive, digest, size);
     if (bridge("Nebula.Network", "download", download_args, answer, error) != NEBULA_OK) {
       error = "the client package cannot be downloaded: " + error;
       return NEBULA_E_NETWORK;
@@ -3545,6 +3575,35 @@ class Minecraft final : public nebula::Module {
         launch_command(launch_document({}, nebula::path_join(client_root, "absent.jar")),
                        refused_launch, launch_error) == NEBULA_E_STATE;
     note(launch_refusals, "launch-client-jar-refusal");
+    // The format the signed manifest names decides which installer runs, and the
+    // two shapes are never taken for the other: `jar` is the released
+    // 1.8.9.jar downloaded and installed as it is, `zip` is the older package.
+    // An empty format is a package, which is what a manifest written before the
+    // field existed says, and any other value is refused rather than guessed.
+    ClientShape shape = ClientShape::Package;
+    note(client_shape_of("jar", shape) && shape == ClientShape::Jar, "client-format-jar");
+    note(client_shape_of("zip", shape) && shape == ClientShape::Package, "client-format-zip");
+    note(client_shape_of("", shape) && shape == ClientShape::Package &&
+             !client_shape_of("tar", shape) && !client_shape_of("JAR.gz", shape),
+         "client-format-refused");
+    // The request the downloader is given is the published one: the address of
+    // 1.8.9.jar, its size and its SHA-256 as the release measured them after
+    // uploading the asset, and the file the launcher installs — never a path in
+    // `mods/`, and never the older ZIP's address or digest.
+    const std::string published_url =
+        "https://installer.nebula.xyz.ci:39079/client/stable/1.8.9.jar";
+    const std::string published_digest =
+        "b7b72fae02f7a340f2ef77fa754c2640b790649f9d938c9401030ff9b385b4e0";
+    const std::string jar_destination = nebula::path_join(client_root, kClientJarPath);
+    const auto download_request = nebula::parse_json(
+        client_download_request(published_url, jar_destination, published_digest, 180489), nullptr);
+    note(download_request && download_request->string_or("url") == published_url &&
+             download_request->string_or("dest") == jar_destination &&
+             download_request->string_or("sha256") == published_digest &&
+             download_request->integer_or("size", 0) == 180489 &&
+             jar_destination.find("mods") == std::string::npos &&
+             nebula::ends_with(jar_destination, ".nebula/client/1.8.9.jar"),
+         "client-jar-download");
     std::filesystem::remove_all(nebula::fs_path(client_root), ignored);
     // A SHA-1 is 40 hex characters and a SHA-256 64. The preparation hashes
     // Mojang's metadata with SHA-1, and checking that against the SHA-256 length

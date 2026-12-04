@@ -560,3 +560,47 @@ That is a reading of the loader, not a run of it. `MANUAL-TESTING-WINDOWS.md` §
 is the run: a Windows machine, a real 1.8.9 Forge client, the main menu,
 `RSHIFT` for the ClickGUI, and a `mods/` folder that holds none of the client.
 No run of it is claimed here.
+
+
+## The published jar, from the manifest to the class path
+
+The release server now publishes `1.8.9.jar` beside the ZIP and the signed
+manifest, and the launcher's whole path was traced and pinned:
+
+* `Nebula.Core` `client_release` is the only place the release is read: the
+  document is fetched from `settings.url.clientReleaseUrl` (default
+  `https://installer.nebula.xyz.ci:39079/client/stable/client-manifest.json`),
+  its Ed25519 signature is verified by `Nebula.Security` with
+  `kClientReleaseKey`, and its own `package` object is kept in the state.
+* `release_package_of` reads the version, the address, the digest, the size and
+  the format out of that object, so the address a run downloads from is the
+  signed one and never a hard-coded link.
+* `client_install_request` builds the `client.install` request from exactly those
+  five values — a bug that dropped `format` here was what installed a jar
+  release through the package path.
+* `Nebula.Minecraft` `client_shape_of` decides the installer: `jar` is the mod
+  itself, `zip` is the older package, an empty format is a package, and any other
+  value is refused.
+* `client_install_jar` downloads through `client_download_request` — the address,
+  the destination in the cache, the SHA-256 and the size of the manifest — then
+  `Nebula.Network` `download` checks the size and the digest of the bytes it
+  received, removes a file that does not match, and puts the file in place.
+* the jar is copied to `.nebula/client/1.8.9.jar`, hashed again from disk, and
+  the record is written from that file; `client.check` hashes the same file, and
+  `launch.command` appends it to the class path.
+* a reinstall of the same release compares the installed file's size and SHA-256
+  with the manifest first, so nothing is downloaded when it already matches.
+
+Selftest, all in the `test` job: `release-format-jar` (the published manifest's
+`package` gives `1.0.0`, `180489`, `b7b72fae…b4e0`, `1.8.9.jar` and `jar`),
+`client-install-jar` (the request `client.install` is sent carries those same
+five values), `client-install-zip` (the older package keeps `zip`, `163919` and
+its own digest), `client-format-jar`, `client-format-zip`,
+`client-format-refused` and `client-jar-download` (the downloader is given the
+published address, size and digest, and the destination is
+`.nebula/client/1.8.9.jar`, not a path in `mods/`).
+
+What none of that proves: the transfer itself. `Nebula.Network` `download` uses
+WinHTTP and is compiled out on Linux, so no CI run fetches a byte; the release
+job downloaded the published asset and measured `180489` bytes and
+`b7b72fae…b4e0`, and the file on a player's disk is the one that job verified.

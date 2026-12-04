@@ -418,6 +418,28 @@ class Core final : public nebula::Module {
     return number_value(static_cast<double>(amount));
   }
 
+  // The request `client.install` sends for a verified release: the game folder
+  // and the values the signed manifest states — the version, the address, the
+  // digest, the size and the format. Nothing is invented here: the address is the
+  // one the signed document names, and the format is what decides whether the
+  // launcher downloads the jar itself or unpacks a package. A release that names
+  // `jar` is downloaded as `1.8.9.jar` and installed at
+  // `.nebula/client/1.8.9.jar`; one that names `zip` is unpacked into the same
+  // path.
+  static std::string client_install_request(const std::string& game_dir,
+                                            const std::string& version, const std::string& url,
+                                            const std::string& digest, int64_t size,
+                                            const std::string& format) {
+    JsonValue request = object_value();
+    set_field(request, "gameDir", text_value(game_dir));
+    set_field(request, "url", text_value(url));
+    set_field(request, "sha256", text_value(digest));
+    set_field(request, "version", text_value(version));
+    if (!format.empty()) set_field(request, "format", text_value(format));
+    if (size > 0) set_field(request, "size", integer_value(size));
+    return nebula::json_write(request);
+  }
+
   // The settings with the defaults and the clamps this launcher states, from
   // the text Storage keeps. A damaged document costs a setting, not a launch.
   static JsonValue settings_document(std::string_view text) {
@@ -3740,19 +3762,11 @@ class Core final : public nebula::Module {
     std::string format;
     int64_t size = 0;
     if (!client_release(version, url, digest, size, format, failure)) return false;
-    JsonValue request = object_value();
-    set_field(request, "gameDir", text_value(game_dir_lockfree()));
-    set_field(request, "url", text_value(url));
-    set_field(request, "sha256", text_value(digest));
-    set_field(request, "version", text_value(version));
-    // The signed format decides how it is installed, and a shape it does not name
-    // is refused there rather than guessed here.
-    if (!format.empty()) set_field(request, "format", text_value(format));
-    if (size > 0) set_field(request, "size", integer_value(size));
+    const std::string request =
+        client_install_request(game_dir_lockfree(), version, url, digest, size, format);
     std::string answer;
     std::string error;
-    if (module_call("Nebula.Minecraft", "client.install", nebula::json_write(request), answer,
-                    error) != NEBULA_OK) {
+    if (module_call("Nebula.Minecraft", "client.install", request, answer, error) != NEBULA_OK) {
       failure = "Nebula Client " + version + " cannot be installed: " + error;
       return false;
     }
@@ -4187,11 +4201,12 @@ class Core final : public nebula::Module {
     // The key a client release is verified with is the one the Client repository
     // publishes as `CLIENT_PUBKEY`, and the bytes it is checked against are the
     // ones this launcher builds from the document itself. Both are pinned here
-    // with the release the server answers today: this manifest, with this
-    // signature, must verify, and one changed character in it must not. A
-    // manifest signed by a key this build does not carry would fail the first
+    // with the last release that was signed for a packed tree: this manifest,
+    // with this signature, must verify, and one changed character in it must not.
+    // A manifest signed by a key this build does not carry would fail the first
     // vector, which is the failure a player sees as "its signature does not
-    // verify".
+    // verify". The jar release published after it is the one `release-format-jar`
+    // and `client-install-jar` pin.
     const auto live_manifest = nebula::parse_json(
         "{\"schema\":2,\"component\":\"client\",\"channel\":\"stable\","
         "\"version\":\"1.0.0\",\"released_at\":\"2026-12-02T11:15:13Z\","
@@ -4245,6 +4260,72 @@ class Core final : public nebula::Module {
              release_url ==
                  "https://installer.nebula.xyz.ci:39079/client/stable/nebula-client-1.0.0.zip",
          "release-format");
+    // The release the server answers now is a jar: the signed manifest's own
+    // `package` says `format: jar`, its address is the asset itself and its size
+    // and digest are that file's. The values are the published ones — 180489
+    // bytes and the digest the release job measured after uploading it — so a
+    // launcher that invented an address or read the ZIP's digest fails here.
+    const auto jar_manifest = nebula::parse_json(
+        "{\"schema\":2,\"component\":\"client\",\"channel\":\"stable\","
+        "\"version\":\"1.0.0\",\"released_at\":\"2026-12-05T00:00:00Z\","
+        "\"notes\":\"Nebula Client 1.0.0\",\"package\":{"
+        "\"url\":\"https://installer.nebula.xyz.ci:39079/client/stable/1.8.9.jar\","
+        "\"size\":180489,"
+        "\"sha256\":\"b7b72fae02f7a340f2ef77fa754c2640b790649f9d938c9401030ff9b385b4e0\","
+        "\"format\":\"jar\"}}",
+        nullptr);
+    JsonValue jar_entry = object_value();
+    if (jar_manifest) {
+      set_field(jar_entry, "latest", text_value(jar_manifest->string_or("version")));
+      const JsonValue* package = jar_manifest->get("package");
+      if (package != nullptr) set_field(jar_entry, "package", *package);
+    }
+    JsonValue jar_state;
+    put_update(jar_state, "client", jar_entry);
+    const JsonValue* jar_stored = jar_state.get("client");
+    note(jar_stored != nullptr &&
+             release_package_of(*jar_stored, release_version, release_url, release_digest,
+                                release_size, release_format) &&
+             release_format == "jar" && release_size == 180489 &&
+             release_digest ==
+                 "b7b72fae02f7a340f2ef77fa754c2640b790649f9d938c9401030ff9b385b4e0" &&
+             release_url ==
+                 "https://installer.nebula.xyz.ci:39079/client/stable/1.8.9.jar",
+         "release-format-jar");
+    // The request `client.install` is sent is the manifest's own, never a
+    // hard-coded link: the format it names, its address, its size and its digest
+    // all come from the signed document, and `Nebula.Minecraft` then downloads
+    // exactly that address, checks exactly that digest and installs the file at
+    // `.nebula/client/1.8.9.jar`.
+    const auto jar_request = nebula::parse_json(
+        client_install_request("/games/mc", release_version, release_url, release_digest,
+                                release_size, release_format),
+        nullptr);
+    note(jar_request && jar_request->string_or("format") == "jar" &&
+             jar_request->string_or("url") == release_url &&
+             jar_request->string_or("sha256") ==
+                 "b7b72fae02f7a340f2ef77fa754c2640b790649f9d938c9401030ff9b385b4e0" &&
+             jar_request->integer_or("size", 0) == 180489 &&
+             jar_request->string_or("gameDir") == "/games/mc" &&
+             jar_request->string_or("version") == "1.0.0",
+         "client-install-jar");
+    // The older ZIP release travels the same path with the values it states: a
+    // package, its own size and digest, and `format: zip`. Neither shape is ever
+    // taken for the other, and the window's own Install button sends the same
+    // request because it reads the same package object.
+    const std::string zip_release_url =
+        "https://installer.nebula.xyz.ci:39079/client/stable/nebula-client-1.0.0.zip";
+    const std::string zip_release_digest =
+        "74935c1ed2d99a09c4c6b4daaac74c834bbd6238c3d3b7acf95fef3ce39b9891";
+    const auto zip_request = nebula::parse_json(
+        client_install_request("/games/mc", "1.0.0", zip_release_url, zip_release_digest, 163919,
+                                "zip"),
+        nullptr);
+    note(zip_request && zip_request->string_or("format") == "zip" &&
+             zip_request->string_or("url") == zip_release_url &&
+             zip_request->string_or("sha256") == zip_release_digest &&
+             zip_request->integer_or("size", 0) == 163919,
+         "client-install-zip");
     // A release that names no package is reported as one: nothing is invented,
     // and the run stops with a sentence instead of downloading a guess.
     JsonValue bare_entry = object_value();
