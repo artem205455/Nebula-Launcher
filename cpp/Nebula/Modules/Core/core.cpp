@@ -3160,7 +3160,9 @@ class Core final : public nebula::Module {
         "\"" + nebula::path_join(install, "NebulaUpdater.exe") + "\" --package \"" + package +
         "\" --install \"" + install + "\" --version \"" + version + "\" --sha256 \"" + digest +
         "\" --backup --wait-pid " + std::to_string(GetCurrentProcessId());
-    const std::wstring wide_command = to_wide(command_line);
+    // CreateProcessW may write into the command line buffer, so it is a mutable
+    // wide string here and not a const one.
+    std::wstring wide_command = to_wide(command_line);
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
@@ -3721,7 +3723,9 @@ class Core final : public nebula::Module {
     // The command line is UTF-8 until this call and UTF-16 inside it: the
     // narrow entry point would read it in the machine's ANSI code page, and a
     // game folder whose name is not in that page would start nothing.
-    const std::wstring wide_command = to_wide(command);
+    // CreateProcessW may write into the command line buffer, so the wide string
+    // has to stay mutable.
+    std::wstring wide_command = to_wide(command);
     if (wide_command.empty()) {
       failure = "the command line cannot be represented on this machine";
       return failure;
