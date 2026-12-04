@@ -2738,7 +2738,10 @@ class Core final : public nebula::Module {
     }
     JsonValue request = object_value();
     set_field(request, "gameDir", text_value(game_dir_lockfree()));
-    for (const char* field : {"url", "sha256", "version"}) {
+    // Every value the window sent is passed on, `format` included: the signed
+    // manifest decides how the release is installed, and a jar release sent
+    // without it is installed through the package path and refused.
+    for (const char* field : {"url", "sha256", "version", "format"}) {
       const JsonValue* value = args.get(field);
       if (value != nullptr) set_field(request, field, *value);
     }
