@@ -72,7 +72,7 @@ answer, not a failed check.
 | Start the launcher again | Java 8 is found without a download; `launcher.json` has `javaPath` | the path in the file |
 | **Sign in with Microsoft** | The system browser opens Microsoft's page, then the player's name and "Minecraft Java Edition" | the sentence Core gave |
 | **Check for an update** (client) | The window keeps drawing while the manifest is fetched; then either "up to date" or a version | the message, and the URL it used |
-| **Install client** | The bar names `client`; `mods\NebulaClient-<v>.jar` and `nebula-files.json` appear in the game folder; `.nebula\client.json` and `.nebula\client-files.json` appear beside them | the stage it stopped at |
+| **Install client** | The bar names `client`; `.nebula\client\1.8.9.jar` appears in the game folder with nothing of it in `mods\`; `.nebula\client.json` and `.nebula\client-files.json` are written beside it | the stage it stopped at |
 | **Play** | `java` (only if it was removed), `client`, `integrity`, `prepare`, `launch`; the game starts | the stage, and the command line from `launcher.log` with the token redacted |
 | In the game | The Nebula main menu, `RSHIFT` for the ClickGUI, `RCONTROL` for the HUD editor, settings that survive a relaunch | what did not appear |
 | Quit the game | Home names the last launch, its mode, client, exit code and duration | the values |
