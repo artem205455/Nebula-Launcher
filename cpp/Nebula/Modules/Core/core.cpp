@@ -213,6 +213,34 @@ bool installed_client_of(const JsonValue& client, std::string& version, std::str
   return !version.empty() && nebula::is_hex_digest(digest);
 }
 
+// The values a run needs from a checked release: the version the manifest names
+// and its package's address, digest and size. The state keeps the manifest's own
+// `package` object, so this is the one place that reads it, and an entry without
+// one means "no package" rather than a guess.
+bool release_package_of(const JsonValue& info, std::string& version, std::string& url,
+                        std::string& digest, int64_t& size) {
+  version = nebula::trim(info.string_or("latest"));
+  const JsonValue* package = info.get("package");
+  if (package == nullptr || !package->is_object()) return false;
+  url = nebula::trim(package->string_or("url"));
+  digest = nebula::lower(nebula::trim(package->string_or("sha256")));
+  size = package->integer_or("size", 0);
+  return !version.empty() && !url.empty() && nebula::is_hex_digest(digest);
+}
+
+// Writes one component's section into the state's release document.
+//
+// The document has to be an object *before* the first write: `set_field` fills
+// `.object` and never sets the kind, so a default `JsonValue` kept `Kind::Null`
+// while holding entries — and `JsonValue::get` returns nullptr for anything that
+// is not an object, while `json_write` writes it as `null`. That is how a
+// release that was checked and verified still looked like one with no package,
+// both to this module and to the window.
+void put_update(JsonValue& update, const std::string& component, JsonValue info) {
+  if (!update.is_object()) update = object_value();
+  set_field(update, component, std::move(info));
+}
+
 class Core final : public nebula::Module {
  public:
   using Module::Module;
@@ -3082,7 +3110,7 @@ class Core final : public nebula::Module {
 
   void set_update(const std::string& component, JsonValue info) {
     std::lock_guard<std::mutex> lock(state_mutex_);
-    set_field(update_, component, std::move(info));
+    put_update(update_, component, std::move(info));
   }
 
   int32_t http_get(const std::string& url, int64_t max_bytes, std::string& body,
@@ -3627,14 +3655,8 @@ class Core final : public nebula::Module {
     auto read = [&]() -> bool {
       std::lock_guard<std::mutex> lock(state_mutex_);
       const JsonValue* info = update_.get("client");
-      if (info == nullptr || !info->is_object()) return false;
-      version = nebula::trim(info->string_or("latest"));
-      const JsonValue* package = info->get("package");
-      if (package == nullptr || !package->is_object()) return false;
-      url = nebula::trim(package->string_or("url"));
-      digest = nebula::lower(nebula::trim(package->string_or("sha256")));
-      size = package->integer_or("size", 0);
-      return !version.empty() && !url.empty() && nebula::is_hex_digest(digest);
+      return info != nullptr && info->is_object() &&
+             release_package_of(*info, version, url, digest, size);
     };
     if (read()) return true;
     JsonValue args = object_value();
@@ -4130,6 +4152,46 @@ class Core final : public nebula::Module {
       set_field(tampered, "notes", text_value("Nebula Client 1.0.1"));
       note(!verifies(tampered), "release-live-tampered");
     }
+    // The state keeps the manifest's own `package` object, so the values a run
+    // reads are the published format itself: the version under `latest`, and the
+    // address, size and digest inside `package`. The store starts as a default
+    // `JsonValue` — `Kind::Null`, which is what the release document was before
+    // its first write — because that is exactly where the read used to come back
+    // empty: `get()` answers nullptr for anything that is not an object, however
+    // many entries `.object` holds.
+    std::string release_version;
+    std::string release_url;
+    std::string release_digest;
+    int64_t release_size = 0;
+    JsonValue release_state;
+    JsonValue release_entry = object_value();
+    if (live_manifest.has_value()) {
+      set_field(release_entry, "latest", text_value(live_manifest->string_or("version")));
+      const JsonValue* package = live_manifest->get("package");
+      if (package != nullptr) set_field(release_entry, "package", *package);
+    }
+    put_update(release_state, "client", release_entry);
+    const JsonValue* stored = release_state.get("client");
+    note(release_state.is_object() && stored != nullptr, "release-state");
+    note(stored != nullptr && release_package_of(*stored, release_version, release_url,
+                                                 release_digest, release_size) &&
+             release_version == "1.0.0" && release_size == 163919 &&
+             release_digest ==
+                 "74935c1ed2d99a09c4c6b4daaac74c834bbd6238c3d3b7acf95fef3ce39b9891" &&
+             release_url ==
+                 "https://installer.nebula.xyz.ci:39079/client/stable/nebula-client-1.0.0.zip",
+         "release-format");
+    // A release that names no package is reported as one: nothing is invented,
+    // and the run stops with a sentence instead of downloading a guess.
+    JsonValue bare_entry = object_value();
+    set_field(bare_entry, "latest", text_value("1.0.0"));
+    JsonValue bare_state;
+    put_update(bare_state, "client", bare_entry);
+    const JsonValue* bare = bare_state.get("client");
+    note(bare != nullptr &&
+             !release_package_of(*bare, release_version, release_url, release_digest,
+                                 release_size),
+         "release-no-package");
     // A setting that survives a restart must survive normalization too: the
 
     // mode, start-anyway and the remembered accounts are part of that contract.

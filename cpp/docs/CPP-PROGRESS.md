@@ -418,3 +418,27 @@ Two things keep it from happening again:
   in use. Every field is public, and the four together say whether the key is
   wrong, the document is not the one expected, or the canonicalisation drifted —
   without a debugger and without printing anything secret.
+
+
+## The release document the state never held
+
+With the key fixed, the run stopped one step later with "the Nebula Client
+release names no package to install", while the manifest answered and its
+signature verified. The manifest was never the problem: the **container** was.
+
+`update_` is a `JsonValue`, and a default one is `Kind::Null`. `set_field` only
+fills `.object`; it never sets the kind. So every check wrote its answer into a
+value that stayed `null`: `JsonValue::get` returns nullptr unless the value
+`is_object()` (`text.cpp`), and `json_write` prints `null`. The release check had
+therefore never been readable — not by `Nebula.Core` itself, and not by the
+window, which is why no release notes or versions ever appeared. The new client
+step is simply the first code that read it and said so.
+
+`put_update` makes the document an object before the first write, and `set_field`
+is no longer called on a bare member; `release_package_of` is the one place that
+reads a version and a package out of it, and `client_release` uses it. The
+selftest says the same three things: `release-state` (a store that starts as a
+default value is readable after the write), `release-format` (the published
+manifest's own `package` yields `1.0.0`, `163919`,
+`74935c1e…b9891`, `https://installer.nebula.xyz.ci:39079/client/stable/nebula-client-1.0.0.zip`)
+and `release-no-package` (an answer without one is refused rather than guessed).
