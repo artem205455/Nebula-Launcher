@@ -121,12 +121,16 @@ explainable, so keep it with any report.
 
 | Step | Expected |
 | --- | --- |
-| Settings nothing; Versions → installation **Forge + OptiFine** | The OptiFine card says it is not installed and names the file the official page offers |
+| Settings nothing; Versions → installation **Forge + OptiFine** | The OptiFine card says it is not installed yet, and that the launcher downloads it from optifine.net when a Forge + OptiFine launch starts |
+| Press **Play** in Forge + OptiFine mode with no OptiFine installed | The launcher reads optifine.net's own downloads page, takes the newest 1.8.9 release whose Forge is not newer than the installed one, opens that file's own download page, downloads the jar (the bar moves with the bytes) and installs it; the game starts with it in `mods/` |
+| Press **Cancel** while that download runs | The transfer stops within a moment, the run says it was cancelled, and nothing half-written is left in `mods/` |
+| Press **Play** again with OptiFine installed | Nothing is downloaded: the record and the jar are checked, and the game starts |
+| Delete `mods/OptiFine_*.jar` and press **Play** | The jar is installed again from optifine.net before the launch |
+| Stop optifine.net (or run offline) with no OptiFine installed, then **Play** | The run stops at the reason it could not install ("the official OptiFine page cannot be read: …"), Play is available again, and the manual path below still works |
 | **Official page** | The browser opens `optifine.net/downloads` |
 | Download `OptiFine_1.8.9_HD_U_M5.jar` from that page, then **Choose the file** | The file is checked (it is an OptiFine jar, not a patched game, and it is for 1.8.9), copied into `mods/` and the card says "installed and verified" |
 | Choose a patched Minecraft jar instead | The launcher refuses it with a sentence about Minecraft's own classes |
 | Choose an OptiFine file for 1.12.2 | The launcher refuses it and names the version it is for |
-| Press **Play** in Forge + OptiFine mode | The game starts with OptiFine in `mods/` |
 | Switch back to plain **Forge** and press **Play** | The OptiFine jar **this launcher installed** is removed before the game starts; a jar put there by hand is left alone |
 | **Remove OptiFine** | The jar and its record are gone; the mode is unchanged |
 

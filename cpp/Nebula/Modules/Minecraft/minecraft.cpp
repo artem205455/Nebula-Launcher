@@ -77,13 +77,29 @@ const char kGameVersion[] = "1.8.9";
 const char kForgeVersion[] = "11.15.1.2318";
 const char kForgeProfile[] = "1.8.9-forge";
 
-// OptiFine is never downloaded here, and that is deliberate: its own site hands
-// a file to a browser after its page, and a program that walked around that page
-// would be taking what the site did not offer it. The launcher opens the page,
-// the player saves the file, and this installs exactly that file.
+// OptiFine comes from its own site, through the two pages it serves: the
+// downloads page lists every build of every Minecraft version, and a row's
+// `adloadx?f=<file>` link answers a small page whose only link is
+// `downloadx?f=<file>&x=<token>` — the file itself. Both are optifine.net, so
+// nothing here is taken from a mirror of it.
 const char kOptiFinePageURL[] = "https://optifine.net/downloads";
+const char kOptiFineAdPrefix[] = "https://optifine.net/adloadx?f=";
+const char kOptiFineSitePrefix[] = "https://optifine.net/";
+// The Forge build this launcher installs (11.15.1.2318). It is what decides
+// whether a build the page names can be used here.
+constexpr int kForgeBuildNumber = 2318;
+// What this launcher was written against, named when nothing better is known.
 const char kOptiFineBuild[] = "M5";
 const char kOptiFineFile[] = "OptiFine_1.8.9_HD_U_M5.jar";
+
+// One release the downloads page offers: the file, its build, and the Forge
+// build the page names for it (0 when the page says N/A).
+struct OptiFineBuild {
+  std::string minecraft;
+  std::string build;
+  std::string file;
+  int forge = 0;
+};
 
 constexpr int64_t kMaxMetadataBytes = 8ll << 20;
 constexpr int64_t kMaxIndexBytes = 64ll << 20;
@@ -440,6 +456,8 @@ class Minecraft final : public nebula::Module {
     if (command == "java.install") return java_install(*document, out, error);
     if (command == "client.install") return client_install(*document, out, error);
     if (command == "optifine.info") return optifine_info(*document, out, error);
+    if (command == "optifine.available") return optifine_available(*document, out, error);
+    if (command == "optifine.ensure") return optifine_ensure(*document, out, error);
     if (command == "optifine.install") return optifine_install(*document, out, error);
     if (command == "optifine.remove") return optifine_remove(*document, out, error);
     if (command == "profile.remove") return profile_remove(*document, out, error);
@@ -2042,6 +2060,143 @@ class Minecraft final : public nebula::Module {
     return true;
   }
 
+  // -------------------------------------------------------------------------
+  // OptiFine, as its own site publishes it
+  // -------------------------------------------------------------------------
+  // Every build the downloads page lists, read from the page itself: each row
+  // carries the `adloadx?f=<file>` link of one release, and the text up to the
+  // next row carries the Forge build that release names. A preview is not a
+  // release — its file starts with `preview_`, which the name parser refuses —
+  // so only the releases anybody can actually run are offered.
+  static std::vector<OptiFineBuild> optifine_builds(std::string_view page) {
+    std::vector<OptiFineBuild> builds;
+    const std::string text(page);
+    const std::string marker = "adloadx?f=";
+    size_t cursor = 0;
+    while (cursor < text.size()) {
+      const size_t row = text.find(marker, cursor);
+      if (row == std::string::npos) break;
+      size_t at = row + marker.size();
+      std::string file;
+      while (at < text.size()) {
+        const char c = text[at];
+        if (c == '"' || c == '\'' || c == '&' || c == '>' || c == ' ' || c == '\n' || c == '\r') {
+          break;
+        }
+        file += c;
+        ++at;
+      }
+      // The row's own text ends where the next row or another version begins.
+      const size_t next_row = text.find(marker, row + 1);
+      size_t end = next_row == std::string::npos ? text.size() : next_row;
+      const std::string row_text = text.substr(at, end - at);
+      int forge = 0;
+      const size_t forge_at = row_text.find("Forge ");
+      if (forge_at != std::string::npos) {
+        size_t index = forge_at + std::strlen("Forge ");
+        int value = 0;
+        bool digits = false;
+        while (index < row_text.size() && row_text[index] >= '0' && row_text[index] <= '9') {
+          value = value * 10 + (row_text[index] - '0');
+          ++index;
+          digits = true;
+        }
+        // "Forge N/A" names no build, and 0 says exactly that.
+        if (digits) forge = value;
+      }
+      std::string minecraft;
+      std::string build;
+      if (!file.empty() && parse_optifine_name(file, minecraft, build)) {
+        OptiFineBuild entry;
+        entry.minecraft = minecraft;
+        entry.build = build;
+        entry.file = file;
+        entry.forge = forge;
+        builds.push_back(entry);
+      }
+      cursor = next_row == std::string::npos ? text.size() : next_row;
+    }
+    return builds;
+  }
+
+  // OptiFine's own ordering: the letter first, then the number, so M5 is newer
+  // than L5 and M6 newer than M5.
+  static bool optifine_build_newer(std::string_view a, std::string_view b) {
+    auto split = [](std::string_view text, char& letter, int& number) {
+      letter = 0;
+      number = 0;
+      if (text.empty()) return false;
+      letter = static_cast<char>(std::toupper(static_cast<unsigned char>(text[0])));
+      size_t index = 1;
+      while (index < text.size() && text[index] >= '0' && text[index] <= '9') {
+        number = number * 10 + (text[index] - '0');
+        ++index;
+      }
+      return true;
+    };
+    char left_letter = 0;
+    char right_letter = 0;
+    int left_number = 0;
+    int right_number = 0;
+    if (!split(a, left_letter, left_number) || !split(b, right_letter, right_number)) return false;
+    if (left_letter != right_letter) return left_letter > right_letter;
+    return left_number > right_number;
+  }
+
+  // The newest release for one Minecraft version that this Forge can run.
+  //
+  // A release that names a *newer* Forge than the one installed here is skipped:
+  // OptiFine's own page is the only statement about what it was built against.
+  // An older one is the ordinary case — the last 1.8.9 release names #1902 while
+  // Forge itself went on to #2318, which is the pair this launcher installs.
+  static bool optifine_choose(const std::vector<OptiFineBuild>& builds, std::string_view minecraft,
+                              int forge, OptiFineBuild& chosen, std::string& reason) {
+    bool listed = false;
+    bool mentions_newer_forge = false;
+    for (const OptiFineBuild& candidate : builds) {
+      if (!nebula::equal_fold(candidate.minecraft, minecraft)) continue;
+      listed = true;
+      if (forge > 0 && candidate.forge > forge) {
+        mentions_newer_forge = true;
+        continue;
+      }
+      if (chosen.file.empty() || optifine_build_newer(candidate.build, chosen.build)) {
+        chosen = candidate;
+      }
+    }
+    if (!chosen.file.empty()) return true;
+    if (!listed) {
+      reason = "the official OptiFine page lists no build for Minecraft " + std::string(minecraft);
+    } else if (mentions_newer_forge) {
+      reason = "every OptiFine build for Minecraft " + std::string(minecraft) +
+               " names a newer Forge than the one installed here";
+    } else {
+      reason = "the official OptiFine page names no downloadable file for Minecraft " +
+               std::string(minecraft);
+    }
+    return false;
+  }
+
+  // The one link the ad page carries: downloadx with the token the site
+  // generated for that exact file.
+  static bool optifine_download_link(std::string_view page, std::string_view file,
+                                     std::string& link) {
+    const std::string text(page);
+    const std::string expected = "downloadx?f=" + std::string(file) + "&x=";
+    const size_t at = text.find(expected);
+    if (at == std::string::npos) return false;
+    link = kOptiFineSitePrefix + expected;
+    size_t index = at + expected.size();
+    while (index < text.size()) {
+      const char c = text[index];
+      if (c == '"' || c == '\'' || c == '>' || c == ' ' || c == '\n' || c == '\r') break;
+      link += c;
+      ++index;
+    }
+    if (link.size() <= std::strlen(kOptiFineSitePrefix) + expected.size()) return false;
+    return true;
+  }
+
   int32_t optifine_info(const JsonValue& args, std::string& out, std::string& error) const {
     const std::string game_dir = nebula::trim(args.string_or("gameDir"));
     if (game_dir.empty()) {
@@ -2180,6 +2335,148 @@ class Minecraft final : public nebula::Module {
           ",\"file\":" + nebula::json_quote(target_name) +
           ",\"path\":" + nebula::json_quote(*target) +
           ",\"sha256\":" + nebula::json_quote(digest) + "}";
+    return NEBULA_OK;
+  }
+
+  // What the official page offers this installation, without installing it: the
+  // version, its file, the Forge build the page names and the two addresses the
+  // download goes through. `available:false` carries the reason instead, so the
+  // window can say why rather than telling a player to go and find a file.
+  int32_t optifine_available(const JsonValue& args, std::string& out,
+                             std::string& error) const {
+    const std::string minecraft = nebula::trim(args.string_or("minecraft", kGameVersion));
+    const int forge = static_cast<int>(args.integer_or("forge", kForgeBuildNumber));
+    std::string page;
+    if (http_text(kOptiFinePageURL, 4ll << 20, page, error) != NEBULA_OK) {
+      error = "the official OptiFine page cannot be read: " + error;
+      return NEBULA_E_NETWORK;
+    }
+    OptiFineBuild chosen;
+    std::string reason;
+    if (!optifine_choose(optifine_builds(page), minecraft, forge, chosen, reason)) {
+      out = std::string("{\"available\":false,\"reason\":") + nebula::json_quote(reason) +
+            ",\"page\":" + nebula::json_quote(kOptiFinePageURL) + "}";
+      return NEBULA_OK;
+    }
+    out = std::string("{\"available\":true,\"version\":") + nebula::json_quote(chosen.build) +
+          ",\"file\":" + nebula::json_quote(chosen.file) +
+          ",\"forge\":" + std::to_string(chosen.forge) +
+          ",\"adload\":" + nebula::json_quote(kOptiFineAdPrefix + chosen.file) +
+          ",\"page\":" + nebula::json_quote(kOptiFinePageURL) + "}";
+    return NEBULA_OK;
+  }
+
+  // OptiFine for this installation, installed by the launcher itself.
+  //
+  // A verified installation answers at once and touches no network: a launch
+  // that already has its OptiFine works offline, and the file is never fetched a
+  // second time. Otherwise the official page decides what exists, the ad page of
+  // that one file gives the download link, and the install goes through the same
+  // checks and the same record as a file the player chose by hand.
+  int32_t optifine_ensure(const JsonValue& args, std::string& out, std::string& error) const {
+    const std::string game_dir = nebula::trim(args.string_or("gameDir"));
+    if (game_dir.empty()) {
+      error = "optifine.ensure needs the game folder";
+      return NEBULA_E_ARGUMENT;
+    }
+    JsonValue record;
+    if (optifine_installed(game_dir, record) &&
+        nebula::equal_fold(record.string_or("minecraftVersion"), kGameVersion)) {
+      out = std::string("{\"installed\":true,\"downloaded\":false,\"version\":") +
+            nebula::json_quote(record.string_or("version")) +
+            ",\"file\":" + nebula::json_quote(record.string_or("file")) +
+            ",\"sha256\":" + nebula::json_quote(record.string_or("sha256")) + "}";
+      return NEBULA_OK;
+    }
+
+    JsonValue available_args;
+    available_args.kind = JsonValue::Kind::Object;
+    set_field(available_args, "minecraft", text_value(kGameVersion));
+    JsonValue forge_value;
+    forge_value.kind = JsonValue::Kind::Number;
+    forge_value.number = kForgeBuildNumber;
+    set_field(available_args, "forge", std::move(forge_value));
+    std::string available;
+    if (int32_t status = optifine_available(available_args, available, error); status != NEBULA_OK) {
+      return status;
+    }
+    const auto choice = nebula::parse_json(available, nullptr);
+    if (!choice || !choice->is_object() || !choice->bool_or("available", false)) {
+      const std::string reason =
+          choice && choice->is_object()
+              ? choice->string_or("reason")
+              : std::string("the official OptiFine page answered nothing this launcher can use");
+      error = reason + ". The page " + kOptiFinePageURL + " states what exists for " + kGameVersion;
+      return NEBULA_E_NOT_FOUND;
+    }
+    const std::string file = choice->string_or("file");
+    const std::string version = choice->string_or("version");
+
+    std::string adload;
+    if (http_text(choice->string_or("adload"), 1ll << 20, adload, error) != NEBULA_OK) {
+      error = "the OptiFine download page for " + file + " cannot be read: " + error;
+      return NEBULA_E_NETWORK;
+    }
+    std::string link;
+    if (!optifine_download_link(adload, file, link)) {
+      error = "the OptiFine download page for " + file + " carries no download link";
+      return NEBULA_E_NOT_FOUND;
+    }
+
+    const std::string cache = host().path("cache");
+    if (cache.empty()) {
+      error = "the host named no cache folder";
+      return NEBULA_E_STATE;
+    }
+    if (make_dir(cache, error) != NEBULA_OK) return NEBULA_E_IO;
+    const std::string archive = nebula::path_join(cache, file);
+    // An earlier attempt is not trusted: the file has to arrive from this
+    // download, through the link that page generated for it.
+    remove_file(archive);
+    std::string answer;
+    if (bridge("Nebula.Network", "download",
+               "{\"url\":" + nebula::json_quote(link) + ",\"dest\":" +
+                   nebula::json_quote(archive) + "}",
+               answer, error) != NEBULA_OK) {
+      error = "OptiFine " + version + " cannot be downloaded: " + error;
+      return NEBULA_E_NETWORK;
+    }
+
+    // optifine.net publishes no checksum of its files, so the file has to prove
+    // what it is: the name the page gave it, a real jar that carries OptiFine's
+    // own classes and none of Minecraft's, and a size that is not empty. The
+    // digest this launcher computes from those bytes is what the record keeps,
+    // so every later launch verifies the installation exactly.
+    uint64_t bytes = 0;
+    bool directory = false;
+    if (!stat_file(archive, bytes, directory) || directory || bytes == 0) {
+      remove_file(archive);
+      error = "the OptiFine download is empty";
+      return NEBULA_E_INTEGRITY;
+    }
+    if (int32_t status = looks_like_optifine(archive, error); status != NEBULA_OK) {
+      remove_file(archive);
+      error = "the OptiFine download is not an OptiFine jar: " + error;
+      return NEBULA_E_INTEGRITY;
+    }
+
+    JsonValue install_args;
+    install_args.kind = JsonValue::Kind::Object;
+    set_field(install_args, "gameDir", text_value(game_dir));
+    set_field(install_args, "source", text_value(archive));
+    std::string installed;
+    if (int32_t status = optifine_install(install_args, installed, error); status != NEBULA_OK) {
+      return status;
+    }
+    // Installed is not the same as usable: the record has to name a jar that is
+    // on disk and still hashes to what was recorded, or the launch would start
+    // with half an OptiFine.
+    JsonValue fresh;
+    if (!optifine_installed(game_dir, fresh)) {
+      error = "OptiFine was installed but the file does not verify";
+      return NEBULA_E_INTEGRITY;
+    }
+    out = installed;
     return NEBULA_OK;
   }
 
@@ -2580,6 +2877,118 @@ class Minecraft final : public nebula::Module {
     note(optifine_preview, "optifine-preview");
     note(optifine_other, "optifine-other");
     note(optifine_refusal, "optifine-refusal");
+
+    // The official downloads page, in the shape the site serves it: one row per
+    // release with its `adloadx?f=` link and the Forge build it names, and the
+    // previews listed above the release. A preview is not a release — its file
+    // starts with `preview_`, which the name parser refuses — so it is never
+    // offered as the version to install.
+    const std::string downloads_page =
+        "<h2>Minecraft 1.8.9</h2>"
+        "<a href=\"http://optifine.net/adloadx?f=preview_OptiFine_1.8.9_HD_U_M6_pre2.jar\">"
+        "Mirror</a> <a href=\"https://optifine.net/changelog?f=preview_OptiFine_1.8.9_HD_U_M6_pre2."
+        "jar\">Changelog</a></td><td>Forge #1902</td></tr>"
+        "<a href=\"http://optifine.net/adloadx?f=OptiFine_1.8.9_HD_U_M5.jar\">Mirror</a> "
+        "<a href=\"https://optifine.net/changelog?f=OptiFine_1.8.9_HD_U_M5.jar\">Changelog</a>"
+        "</td><td>Forge #1902</td></tr>"
+        "<a href=\"http://optifine.net/adloadx?f=OptiFine_1.8.9_HD_U_L5.jar\">Mirror</a> "
+        "<a href=\"https://optifine.net/changelog?f=OptiFine_1.8.9_HD_U_L5.jar\">Changelog</a>"
+        "</td><td>Forge N/A</td></tr>"
+        "<h2>Minecraft 1.8.8</h2>"
+        "<a href=\"http://optifine.net/adloadx?f=OptiFine_1.8.8_HD_U_I7.jar\">Mirror</a>"
+        "</td><td>Forge #1655</td></tr>";
+    const std::vector<OptiFineBuild> optifine_page = optifine_builds(downloads_page);
+    note(optifine_page.size() == 3, "optifine-builds");
+    OptiFineBuild optifine_pick;
+    std::string optifine_reason;
+    note(optifine_choose(optifine_page, "1.8.9", kForgeBuildNumber, optifine_pick,
+                         optifine_reason) &&
+             optifine_pick.file == "OptiFine_1.8.9_HD_U_M5.jar" && optifine_pick.build == "M5" &&
+             optifine_pick.forge == 1902,
+         "optifine-select");
+    // The newest release is M5 even though the page lists a newer *preview* above
+    // it, and M5 is newer than L5 by OptiFine's own ordering.
+    note(optifine_build_newer("M5", "L5") && optifine_build_newer("M6", "M5") &&
+             !optifine_build_newer("L5", "M5") && !optifine_build_newer("M5", "M5"),
+         "optifine-order");
+    // A release that names a Forge newer than the one installed here cannot be
+    // assumed to run, so nothing is selected and the reason says why.
+    OptiFineBuild optifine_old;
+    std::string optifine_old_reason;
+    note(!optifine_choose(optifine_page, "1.8.9", 1500, optifine_old, optifine_old_reason) &&
+             optifine_old_reason.find("newer Forge") != std::string::npos,
+         "optifine-forge");
+    // A Minecraft version the page does not list at all.
+    OptiFineBuild optifine_none;
+    std::string optifine_none_reason;
+    note(!optifine_choose(optifine_page, "1.7.10", kForgeBuildNumber, optifine_none,
+                          optifine_none_reason) &&
+             optifine_none_reason.find("no build for Minecraft 1.7.10") != std::string::npos,
+         "optifine-missing");
+    // The ad page of one file, and the link the site generates for it.
+    const std::string adload_page =
+        "<a href=\"https://optifine.net/downloadx?f=OptiFine_1.8.9_HD_U_M5.jar&x="
+        "326883effaf7ef50544e6cb16619a738\">Download</a>";
+    std::string optifine_link;
+    note(optifine_download_link(adload_page, "OptiFine_1.8.9_HD_U_M5.jar", optifine_link) &&
+             optifine_link ==
+                 "https://optifine.net/downloadx?f=OptiFine_1.8.9_HD_U_M5.jar&x="
+                 "326883effaf7ef50544e6cb16619a738",
+         "optifine-link");
+    note(!optifine_download_link(adload_page, "OptiFine_1.8.9_HD_U_M4.jar", optifine_link) &&
+             !optifine_download_link("<p>no link here</p>", "OptiFine_1.8.9_HD_U_M5.jar",
+                                     optifine_link),
+         "optifine-no-link");
+
+    // An installation that verifies is not fetched again: `optifine.ensure` reads
+    // the record, checks the file and answers without touching the network, which
+    // is what makes a launch with OptiFine work offline and never downloads the
+    // same file twice.
+    std::error_code optifine_ignored;
+    const std::string optifine_root =
+        nebula::path_join(nebula::utf8_path(std::filesystem::temp_directory_path()),
+                          "nebula-optifine-selftest");
+    std::filesystem::remove_all(nebula::fs_path(optifine_root), optifine_ignored);
+    std::filesystem::create_directories(
+        nebula::fs_path(nebula::path_join(optifine_root, "mods")), optifine_ignored);
+    std::filesystem::create_directories(
+        nebula::fs_path(nebula::path_join(optifine_root, ".nebula")), optifine_ignored);
+    const std::string optifine_mod =
+        nebula::path_join(nebula::path_join(optifine_root, "mods"),
+                          "OptiFine_1.8.9_HD_U_M5.jar");
+    {
+      std::ofstream stream(nebula::fs_path(optifine_mod), std::ios::binary | std::ios::trunc);
+      stream << "optifine jar";
+    }
+    const std::string optifine_mod_digest =
+        nebula::file_digest(optifine_mod, nebula::DigestKind::Sha256);
+    {
+      std::ofstream stream(nebula::fs_path(nebula::path_join(optifine_root, ".nebula/optifine.json")),
+                           std::ios::binary | std::ios::trunc);
+      stream << "{\"minecraftVersion\":\"1.8.9\",\"version\":\"M5\","
+                "\"file\":\"OptiFine_1.8.9_HD_U_M5.jar\",\"sha256\":"
+             << nebula::json_quote(optifine_mod_digest) << ",\"size\":12}";
+    }
+    JsonValue ensure_args;
+    ensure_args.kind = JsonValue::Kind::Object;
+    set_field(ensure_args, "gameDir", text_value(optifine_root));
+    std::string ensure_answer;
+    std::string ensure_error;
+    JsonValue ensure_document;
+    bool ensure_ok = false;
+    if (optifine_ensure(ensure_args, ensure_answer, ensure_error) == NEBULA_OK) {
+      const auto parsed = nebula::parse_json(ensure_answer, nullptr);
+      if (parsed && parsed->is_object()) {
+        ensure_document = *parsed;
+        ensure_ok = true;
+      }
+    }
+    note(ensure_ok && ensure_document.bool_or("installed", false) &&
+             !ensure_document.bool_or("downloaded", true) &&
+             ensure_document.string_or("version") == "M5",
+         "optifine-installed");
+    std::filesystem::remove_all(nebula::fs_path(optifine_root), optifine_ignored);
+
     // A 32-bit Java 8 cannot take the heap this launcher starts the game with.
     const bool java64 =
         java_is_64bit("java version \"1.8.0_391\"\nJava HotSpot(TM) 64-Bit Server VM") &&

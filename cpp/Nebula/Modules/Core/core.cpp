@@ -705,9 +705,9 @@ class Core final : public nebula::Module {
     const std::string known_file = known != nullptr ? known->string_or("file") : std::string();
     std::string detail;
     if (mode == "forge-optifine" && !installed) {
-      detail = "OptiFine is not installed: open the official page, download " +
-               (known_file.empty() ? std::string("the file") : known_file) +
-               " and choose it here";
+      detail = "OptiFine is not installed yet: the launcher downloads " +
+               (known_file.empty() ? std::string("the official file") : known_file) +
+               " from optifine.net when a Forge + OptiFine launch starts";
     } else if (mode == "forge-optifine") {
       detail = "OptiFine " + document->string_or("version") + " is installed and verified";
     } else if (installed) {
@@ -2543,7 +2543,8 @@ class Core final : public nebula::Module {
   }
 
   // The mode decides what is in mods/ before the game starts: plain Forge must
-  // not run a patched game, and Forge + OptiFine must have the file.
+  // not run a patched game, and Forge + OptiFine must have the file — installed
+  // by this launcher from the official site, not fetched by the player by hand.
   bool sync_optifine(std::string& failure) {
     std::string mode;
     {
@@ -2561,7 +2562,12 @@ class Core final : public nebula::Module {
       }
       return true;
     }
-    if (module_call("Nebula.Minecraft", "optifine.info",
+    // One command for both cases: it answers at once from a verified record, and
+    // otherwise takes the file from optifine.net, checks it and installs it. What
+    // it refuses with is the reason — a page that cannot be read, a build the
+    // page does not list, a download that is not an OptiFine jar — and never a
+    // sentence telling the player to go and find a file.
+    if (module_call("Nebula.Minecraft", "optifine.ensure",
                     "{\"gameDir\":" + nebula::json_quote(game_dir_lockfree()) + "}", answer,
                     error) != NEBULA_OK) {
       failure = error;
@@ -2569,9 +2575,7 @@ class Core final : public nebula::Module {
     }
     const auto document = nebula::parse_json(answer, nullptr);
     if (!document || !document->bool_or("installed", false)) {
-      failure =
-          "OptiFine is not installed: open the official page, download the file and choose it on "
-          "the Versions page";
+      failure = "OptiFine could not be installed: the launcher's own answer named no installation";
       return false;
     }
     return true;
@@ -3391,11 +3395,14 @@ class Core final : public nebula::Module {
     {
       std::lock_guard<std::mutex> lock(run_mutex_);
       if (running_) {
-        // A download belongs to the step that started it: Java 8 and the client
-        // package are different shares of the bar, and a preparation reports its
-        // own percentage through another event.
-        const bool step_matches = preparation ? step_name_ == "prepare"
-                                              : (step_name_ == "java" || step_name_ == "client");
+        // A download belongs to the step that started it: Java 8, the client
+        // package and OptiFine (which the preparation installs) are different
+        // shares of the bar, and a preparation reports its own percentage
+        // through another event.
+        const bool step_matches = preparation
+                                      ? step_name_ == "prepare"
+                                      : (step_name_ == "java" || step_name_ == "client" ||
+                                         step_name_ == "prepare");
         if (step_matches) {
           target = step_base_ + (step_share_ * percent / 100.0);
         }

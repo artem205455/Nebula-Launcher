@@ -442,3 +442,43 @@ default value is readable after the write), `release-format` (the published
 manifest's own `package` yields `1.0.0`, `163919`,
 `74935c1e…b9891`, `https://installer.nebula.xyz.ci:39079/client/stable/nebula-client-1.0.0.zip`)
 and `release-no-package` (an answer without one is refused rather than guessed).
+
+
+## OptiFine, from its own site
+
+OptiFine used to be a manual step: a Forge + OptiFine launch refused with "open the
+official page, download the file and choose it on the Versions page". The site does
+serve the file to a program, through two pages of its own, and the launcher now
+walks them.
+
+* **What exists** is decided by `optifine.net/downloads` and nothing else.
+  `optifine_builds` reads every row — the `adloadx?f=<file>` link and the Forge
+  build the row names — and the name parser rejects `preview_` files, so a preview
+  is never offered as the version to install. `optifine_choose` takes the newest
+  release for 1.8.9 whose Forge is not *newer* than the installed one: the last
+  1.8.9 release names #1902 and Forge went on to #2318, which is the pair this
+  launcher installs. A release naming a newer Forge than this installation has is
+  skipped rather than guessed at.
+* **The file** comes from `adloadx?f=<file>`, whose only link is
+  `downloadx?f=<file>&x=<token>` on the same host; `optifine_download_link` reads
+  it and `Nebula.Network` downloads it with the progress and the cancel a run
+  already has.
+* **The check** is what the site allows. It publishes no checksum, so the bytes
+  have to prove themselves: the exact name the page gave, a non-empty file, and
+  `looks_like_optifine` (OptiFine's own classes, none of Minecraft's). The SHA-256
+  computed from those bytes is written to `.nebula/optifine.json`, so every later
+  launch verifies the installation exactly.
+* **The install** is the manual path: `optifine.install` checks the name, the
+  Minecraft version and the jar again, copies it into `mods/` and writes the
+  record; `optifine.ensure` then re-reads the record and refuses if the file does
+  not verify.
+* **A verified installation is not fetched again**: `optifine.ensure` answers from
+  the record without a single request, so a Forge + OptiFine launch works offline
+  and the file is downloaded once.
+* **A refusal names the reason** — a page that cannot be read, no build for 1.8.9,
+  every build naming a newer Forge, an ad page without a link, a download that is
+  not an OptiFine jar — and the manual **Choose the file** path is unchanged.
+
+Selftest: `optifine-builds`, `optifine-select`, `optifine-order`,
+`optifine-forge`, `optifine-missing`, `optifine-link`, `optifine-no-link`, and
+`optifine-installed` (a record that verifies answers `downloaded:false`).
