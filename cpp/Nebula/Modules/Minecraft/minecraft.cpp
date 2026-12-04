@@ -2507,7 +2507,13 @@ class Minecraft final : public nebula::Module {
       error = "OptiFine was installed but the file does not verify";
       return NEBULA_E_INTEGRITY;
     }
-    out = installed;
+    // The same shape the already-installed answer has, with `downloaded` saying
+    // what this call did: the caller refreshes its state on that, and nothing has
+    // to guess from an answer that has no such field.
+    out = std::string("{\"installed\":true,\"downloaded\":true,\"version\":") +
+          nebula::json_quote(fresh.string_or("version")) +
+          ",\"file\":" + nebula::json_quote(fresh.string_or("file")) +
+          ",\"sha256\":" + nebula::json_quote(fresh.string_or("sha256")) + "}";
     return NEBULA_OK;
   }
 

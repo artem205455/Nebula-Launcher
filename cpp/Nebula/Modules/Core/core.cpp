@@ -2578,6 +2578,14 @@ class Core final : public nebula::Module {
       failure = "OptiFine could not be installed: the launcher's own answer named no installation";
       return false;
     }
+    // The OptiFine card reads this state: a launch that has just installed the
+    // file must not leave it saying "not installed" until something else
+    // refreshes. An answer that says it was already there changes nothing.
+    if (document->bool_or("downloaded", false)) {
+      std::string ignored;
+      refresh_locked(ignored);
+      host().emit("core:state", state_json());
+    }
     return true;
   }
 
