@@ -790,9 +790,10 @@ class Minecraft final : public nebula::Module {
         error = "the installed client jar is not there: " + client_jar;
         return NEBULA_E_STATE;
       }
-      if (client_error ||
-          std::filesystem::file_size(nebula::fs_path(client_jar), client_error) == 0) {
-        error = "the installed client jar is empty: " + client_jar;
+      const auto client_bytes =
+          std::filesystem::file_size(nebula::fs_path(client_jar), client_error);
+      if (client_error || client_bytes == 0) {
+        error = "the installed client jar cannot be read, or is empty: " + client_jar;
         return NEBULA_E_STATE;
       }
       if (nebula::path_is_inside(nebula::path_join(game_dir, "mods"), client_jar)) {
@@ -3482,6 +3483,8 @@ class Minecraft final : public nebula::Module {
     // in `mods/` or that the class path already names — the game would load
     // that one twice, or start without a client at all.
     const std::string game_jar = nebula::path_join(client_root, "versions/1.8.9/1.8.9.jar");
+    std::filesystem::create_directories(
+        nebula::fs_path(nebula::path_join(client_root, "versions/1.8.9")), ignored);
     write_file(game_jar, "minecraft");
     write_file(nebula::path_join(client_root, "mods/NebulaClient-0.9.0.jar"), "older client");
     auto launch_document = [&client_root, &game_jar](const std::vector<std::string>& entries,
