@@ -882,29 +882,40 @@ class Network final : public nebula::Module {
       }
       return true;
     };
-    const char* allow =
-        "[\"mods/NebulaClient-1.0.0.jar\",\"nebula-files.json\"]";
+    // What each release shape carries. The jar release is one file, so the ZIP
+    // the release publishes beside it carries the jar the manifest names, at its
+    // own path, next to the checksum manifest — and never the older mods/
+    // layout, which is exactly the entry the launcher refuses as "an entry is
+    // outside the release contract".
+    const char* allow = "[\".nebula/client/1.8.9.jar\",\"nebula-files.json\"]";
     const std::string plain =
         "[{\"name\":\"nebula-files.json\",\"bytes\":120},"
-        "{\"name\":\"mods/NebulaClient-1.0.0.jar\",\"bytes\":4096}]";
+        "{\"name\":\".nebula/client/1.8.9.jar\",\"bytes\":4096}]";
     if (!check(plain, allow, 2, 8192, true)) return false;
     if (!check("[{\"name\":\"saves/world/level.dat\",\"bytes\":1}]", allow, 0, 0, false)) {
       return false;
     }
     if (!check("[{\"name\":\"../Nebula.exe\",\"bytes\":1}]", allow, 0, 0, false)) return false;
+    // The older layout installed mods/NebulaClient-<version>.jar: a release that
+    // still carries it is refused, so a stale package cannot be installed over
+    // this one.
+    if (!check("[{\"name\":\"mods/NebulaClient-1.0.0.jar\",\"bytes\":1}]", allow, 0, 0, false)) {
+      return false;
+    }
     if (!check("[{\"name\":\"mods\\\\NebulaClient-1.0.0.jar\",\"bytes\":1}]", allow, 0, 0, false)) {
       return false;
     }
     if (!check("[{\"name\":\"/mods/NebulaClient-1.0.0.jar\",\"bytes\":1}]", allow, 0, 0, false)) {
       return false;
     }
-    // A package built by `zip -r`, which the client's release workflow runs,
+    // A ZIP built by `zip -r`, which the client's release workflow runs,
     // carries a record for every folder beside its files. It is not a file: it
     // passes beside the two entries the contract allows, and it is still refused
     // when it names a path outside the folder it unpacks into.
-    if (!check("[{\"name\":\"mods/\",\"bytes\":0,\"dir\":true},"
+    if (!check("[{\"name\":\".nebula/\",\"bytes\":0,\"dir\":true},"
+               "{\"name\":\".nebula/client/\",\"bytes\":0,\"dir\":true},"
                "{\"name\":\"nebula-files.json\",\"bytes\":120},"
-               "{\"name\":\"mods/NebulaClient-1.0.0.jar\",\"bytes\":4096}]",
+               "{\"name\":\".nebula/client/1.8.9.jar\",\"bytes\":4096}]",
                allow, 2, 8192, true)) {
       return false;
     }
