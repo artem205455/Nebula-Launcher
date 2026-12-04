@@ -139,6 +139,22 @@ player and is never part of an installation transaction.
 
 ## The client release
 
+A GitHub release publishes three assets, and one of them is signed:
+
+```
+client-manifest.json                  the signed manifest (schema 2, component client)
+nebula-client-<version>.zip            the ZIP, carrying the jar at the path below
+1.8.9.jar                              the jar itself, the file the manifest names
+```
+
+The manifest names the jar, so the launcher installs that file; the ZIP is the
+other asset of the same release, it carries exactly
+`.nebula/client/1.8.9.jar` and `nebula-files.json` (never
+`mods/NebulaClient-<version>.jar`), and the jar inside it is byte-identical to
+the published `1.8.9.jar`. A ZIP that carries the older `mods/` entry is refused
+by `Nebula.Network` `zip.check` as "an entry is outside the release contract",
+which is what an install of a stale package reports.
+
 The signed manifest's `package.format` says which shape a client release has, and
 the launcher installs by that statement — never by the file's name or extension:
 
