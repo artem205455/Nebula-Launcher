@@ -2049,15 +2049,31 @@ class Minecraft final : public nebula::Module {
     return true;
   }
 
-  bool optifine_installed(const std::string& game_dir, JsonValue& record) const {
-    std::string text;
-    if (!read_text(optifine_record_path(game_dir), text)) return false;
+  // The record text and the file it names, verified without touching the host:
+  // the jar has to be on disk, of the recorded size, and still hashing to the
+  // recorded digest. This is the check `optifine.ensure` answers from, and the
+  // one the module's own vectors can run on any machine.
+  static bool optifine_record_verified(const std::string& game_dir, std::string_view text,
+                                       JsonValue& record) {
     const auto document = nebula::parse_json(text, nullptr);
     if (!document || !document->is_object()) return false;
     std::string jar;
     if (!optifine_jar_path(game_dir, *document, jar)) return false;
     record = *document;
     return true;
+  }
+
+  // A verified record for this game is the installation a launch uses as it is:
+  // nothing has to be fetched, and the file is never downloaded twice.
+  static bool optifine_reusable(const JsonValue& record) {
+    return nebula::equal_fold(record.string_or("minecraftVersion"), kGameVersion) &&
+           !nebula::trim(record.string_or("version")).empty();
+  }
+
+  bool optifine_installed(const std::string& game_dir, JsonValue& record) const {
+    std::string text;
+    if (!read_text(optifine_record_path(game_dir), text)) return false;
+    return optifine_record_verified(game_dir, text, record);
   }
 
   // -------------------------------------------------------------------------
@@ -2268,8 +2284,7 @@ class Minecraft final : public nebula::Module {
       return NEBULA_E_ARGUMENT;
     }
     JsonValue record;
-    if (optifine_installed(game_dir, record) &&
-        nebula::equal_fold(record.string_or("minecraftVersion"), kGameVersion)) {
+    if (optifine_installed(game_dir, record) && optifine_reusable(record)) {
       out = std::string("{\"installed\":true,\"copied\":false,\"version\":") +
             nebula::json_quote(record.string_or("version")) +
             ",\"file\":" + nebula::json_quote(record.string_or("file")) +
@@ -2380,8 +2395,7 @@ class Minecraft final : public nebula::Module {
       return NEBULA_E_ARGUMENT;
     }
     JsonValue record;
-    if (optifine_installed(game_dir, record) &&
-        nebula::equal_fold(record.string_or("minecraftVersion"), kGameVersion)) {
+    if (optifine_installed(game_dir, record) && optifine_reusable(record)) {
       out = std::string("{\"installed\":true,\"downloaded\":false,\"version\":") +
             nebula::json_quote(record.string_or("version")) +
             ",\"file\":" + nebula::json_quote(record.string_or("file")) +
@@ -2391,7 +2405,7 @@ class Minecraft final : public nebula::Module {
 
     JsonValue available_args;
     available_args.kind = JsonValue::Kind::Object;
-    set_field(available_args, "minecraft", text_value(kGameVersion));
+    set_field(available_args, "minecraft", string_value(kGameVersion));
     JsonValue forge_value;
     forge_value.kind = JsonValue::Kind::Number;
     forge_value.number = kForgeBuildNumber;
@@ -2462,8 +2476,8 @@ class Minecraft final : public nebula::Module {
 
     JsonValue install_args;
     install_args.kind = JsonValue::Kind::Object;
-    set_field(install_args, "gameDir", text_value(game_dir));
-    set_field(install_args, "source", text_value(archive));
+    set_field(install_args, "gameDir", string_value(game_dir));
+    set_field(install_args, "source", string_value(archive));
     std::string installed;
     if (int32_t status = optifine_install(install_args, installed, error); status != NEBULA_OK) {
       return status;
@@ -2940,10 +2954,10 @@ class Minecraft final : public nebula::Module {
                                      optifine_link),
          "optifine-no-link");
 
-    // An installation that verifies is not fetched again: `optifine.ensure` reads
-    // the record, checks the file and answers without touching the network, which
-    // is what makes a launch with OptiFine work offline and never downloads the
-    // same file twice.
+    // An installation that verifies is what `optifine.ensure` answers from
+    // without a request: the record has to name a jar that is on disk, of the
+    // recorded size and digest, and that record has to be for this game — which
+    // is why a launch with OptiFine works offline and the file is fetched once.
     std::error_code optifine_ignored;
     const std::string optifine_root =
         nebula::path_join(nebula::utf8_path(std::filesystem::temp_directory_path()),
@@ -2951,42 +2965,42 @@ class Minecraft final : public nebula::Module {
     std::filesystem::remove_all(nebula::fs_path(optifine_root), optifine_ignored);
     std::filesystem::create_directories(
         nebula::fs_path(nebula::path_join(optifine_root, "mods")), optifine_ignored);
-    std::filesystem::create_directories(
-        nebula::fs_path(nebula::path_join(optifine_root, ".nebula")), optifine_ignored);
     const std::string optifine_mod =
-        nebula::path_join(nebula::path_join(optifine_root, "mods"),
-                          "OptiFine_1.8.9_HD_U_M5.jar");
+        nebula::path_join(nebula::path_join(optifine_root, "mods"), "OptiFine_1.8.9_HD_U_M5.jar");
     {
       std::ofstream stream(nebula::fs_path(optifine_mod), std::ios::binary | std::ios::trunc);
       stream << "optifine jar";
     }
     const std::string optifine_mod_digest =
         nebula::file_digest(optifine_mod, nebula::DigestKind::Sha256);
-    {
-      std::ofstream stream(nebula::fs_path(nebula::path_join(optifine_root, ".nebula/optifine.json")),
-                           std::ios::binary | std::ios::trunc);
-      stream << "{\"minecraftVersion\":\"1.8.9\",\"version\":\"M5\","
-                "\"file\":\"OptiFine_1.8.9_HD_U_M5.jar\",\"sha256\":"
-             << nebula::json_quote(optifine_mod_digest) << ",\"size\":12}";
-    }
-    JsonValue ensure_args;
-    ensure_args.kind = JsonValue::Kind::Object;
-    set_field(ensure_args, "gameDir", text_value(optifine_root));
-    std::string ensure_answer;
-    std::string ensure_error;
-    JsonValue ensure_document;
-    bool ensure_ok = false;
-    if (optifine_ensure(ensure_args, ensure_answer, ensure_error) == NEBULA_OK) {
-      const auto parsed = nebula::parse_json(ensure_answer, nullptr);
-      if (parsed && parsed->is_object()) {
-        ensure_document = *parsed;
-        ensure_ok = true;
-      }
-    }
-    note(ensure_ok && ensure_document.bool_or("installed", false) &&
-             !ensure_document.bool_or("downloaded", true) &&
-             ensure_document.string_or("version") == "M5",
+    const std::string optifine_record_text =
+        "{\"minecraftVersion\":\"1.8.9\",\"version\":\"M5\","
+        "\"file\":\"OptiFine_1.8.9_HD_U_M5.jar\",\"sha256\":" +
+        nebula::json_quote(optifine_mod_digest) + ",\"size\":12}";
+    JsonValue optifine_record;
+    note(optifine_record_verified(optifine_root, optifine_record_text, optifine_record) &&
+             optifine_reusable(optifine_record) &&
+             optifine_record.string_or("version") == "M5",
          "optifine-installed");
+    // A record whose digest is not the file's is not an installation: the launch
+    // installs the file again rather than running a jar nobody verified.
+    const std::string optifine_tampered =
+        "{\"minecraftVersion\":\"1.8.9\",\"version\":\"M5\","
+        "\"file\":\"OptiFine_1.8.9_HD_U_M5.jar\",\"sha256\":" +
+        nebula::json_quote(std::string(64, '0')) + ",\"size\":12}";
+    JsonValue optifine_bad;
+    note(!optifine_record_verified(optifine_root, optifine_tampered, optifine_bad),
+         "optifine-record-mismatch");
+    // The same file with a record for another game is not reused: 1.8.9 is the
+    // only version this launcher runs.
+    const std::string optifine_other_record =
+        "{\"minecraftVersion\":\"1.12.2\",\"version\":\"G5\","
+        "\"file\":\"OptiFine_1.8.9_HD_U_M5.jar\",\"sha256\":" +
+        nebula::json_quote(optifine_mod_digest) + ",\"size\":12}";
+    JsonValue optifine_other_value;
+    note(optifine_record_verified(optifine_root, optifine_other_record, optifine_other_value) &&
+             !optifine_reusable(optifine_other_value),
+         "optifine-other-game");
     std::filesystem::remove_all(nebula::fs_path(optifine_root), optifine_ignored);
 
     // A 32-bit Java 8 cannot take the heap this launcher starts the game with.
