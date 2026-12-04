@@ -49,6 +49,12 @@ namespace {
 using nebula::JsonValue;
 
 // The two values the launcher states in its settings, and the one Forge needs.
+// The installed client: one file, `1.8.9.jar`, in the launcher's own folder
+// inside the game directory — never in `mods/`, where a player's own mods live.
+// Forge 1.8.9 discovers `@Mod` classes on every class path entry, so the file
+// is attached to the class path of the launch command instead of being copied.
+const char kClientJarName[] = "1.8.9.jar";
+const char kClientJarPath[] = ".nebula/client/1.8.9.jar";
 constexpr int kMinMemoryMB = 1024;
 constexpr int kMaxMemoryMB = 8192;
 constexpr int kMinWidth = 640;
@@ -681,9 +687,9 @@ class Minecraft final : public nebula::Module {
       error = "client.check needs the SHA-256 the client manifest states";
       return NEBULA_E_ARGUMENT;
     }
-    const std::string name = nebula::starts_with(version, "v") ? version.substr(1) : version;
-    const std::string jar = nebula::path_join(nebula::path_join(game_dir, "mods"),
-                                              "NebulaClient-" + name + ".jar");
+    // The installed client is the launcher's own file, not a mod in `mods/`: the
+    // version comes from the record, and the file is named after the game.
+    const std::string jar = nebula::path_join(game_dir, kClientJarPath);
     std::error_code filesystem_error;
     if (!std::filesystem::exists(nebula::fs_path(jar), filesystem_error)) {
       FilesReport absent;
@@ -770,6 +776,20 @@ class Minecraft final : public nebula::Module {
       }
       if (!classpath.empty()) classpath += nebula::path_separator() == '\\' ? ";" : ":";
       classpath += entry.text;
+    }
+    // The client is not a mod in `mods/`: Forge 1.8.9 discovers `@Mod` classes
+    // on every class path entry, and this is the entry the launcher installed. A
+    // client that is recorded but not on disk would start a game without it, so a
+    // missing file stops the launch instead.
+    const std::string client_jar = nebula::trim(args.string_or("clientJar"));
+    if (!client_jar.empty()) {
+      std::error_code client_error;
+      if (!std::filesystem::is_regular_file(nebula::fs_path(client_jar), client_error)) {
+        error = "the installed client jar is not there: " + client_jar;
+        return NEBULA_E_STATE;
+      }
+      classpath += nebula::path_separator() == '\\' ? ";" : ":";
+      classpath += client_jar;
     }
 
     std::vector<std::string> jvm_arguments;
@@ -1903,11 +1923,10 @@ class Minecraft final : public nebula::Module {
       error = "the download is not a Nebula Client jar: its mcmod.info does not name Nebula";
       return NEBULA_E_INTEGRITY;
     }
-    const std::string mods = nebula::path_join(game_dir, "mods");
-    if (make_dir(mods, error) != NEBULA_OK) return NEBULA_E_IO;
-    const std::string file_name = "NebulaClient-" + name + ".jar";
-    const std::string relative = "mods/" + file_name;
-    const auto target = nebula::safe_join(mods, file_name);
+    const std::string folder = nebula::path_join(game_dir, ".nebula/client");
+    if (make_dir(folder, error) != NEBULA_OK) return NEBULA_E_IO;
+    const std::string relative = kClientJarPath;
+    const auto target = nebula::safe_join(game_dir, relative);
     if (!target) {
       error = "the client jar name is not a file name";
       return NEBULA_E_INTEGRITY;
@@ -1919,7 +1938,10 @@ class Minecraft final : public nebula::Module {
       error = "the client jar was not written";
       return NEBULA_E_IO;
     }
-    for (const std::string& stale : stale_client_jars(mods, file_name)) {
+    // The previous layout kept the client in `mods/`; an update removes it there,
+    // so one installation never holds two clients.
+    for (const std::string& stale :
+         stale_client_jars(nebula::path_join(game_dir, "mods"), std::string())) {
       std::error_code remove_error;
       if (!std::filesystem::remove(nebula::fs_path(stale), remove_error) || remove_error) {
         error = "an older client jar cannot be removed (close the game and try again): " + stale;
