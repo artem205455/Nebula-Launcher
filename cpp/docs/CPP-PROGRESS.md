@@ -540,8 +540,23 @@ Selftest: `client-relative`, `launch-clientjar` and `client-relative-mods`
 (`Nebula.Core`), `client-reinstall`, `client-stale-folder`, `launch-client-jar`
 and `launch-client-jar-refusal` (`Nebula.Minecraft`).
 
-What none of that proves: that FML 1.8.9 really discovers a `@Mod` class on an
-extra class path entry and loads it with the game. The mechanism is FML's own —
-`Launch.classLoader` scans every class path entry, and `mods/` is one more
-source — but a run of it needs a Windows machine with a real game. §6 of
-`MANUAL-TESTING-WINDOWS.md` is that check, and no run of it is claimed here.
+What none of that proves: that a real game starts with it. The mechanism is
+FML 1.8.9's own, read in its source at the `1.8.9` branch of
+`MinecraftForge/MinecraftForge`:
+
+* `Loader.identifyMods()` calls `ModDiscoverer.findClasspathMods(modClassLoader)`
+  ("Attempting to load mods contained in the minecraft jar file and associated
+  classes") and then `findModDirMods(mods/)`, so `mods/` is one place it looks
+  and the class path is the other.
+* `findClasspathMods` takes `modClassLoader.getParentSources()` — every class
+  path entry — and adds each jar it does not know as a library or a coremod as a
+  mod candidate; `identifyMods` then explores each candidate for `@Mod`. A jar
+  on `-cp` is therefore discovered exactly like a jar in `mods/`.
+* `Loader.identifyDuplicates` throws `DuplicateModsFoundException` when one mod
+  id comes from two files, which is why the client is attached only from its own
+  folder and never also from `mods/`.
+
+That is a reading of the loader, not a run of it. `MANUAL-TESTING-WINDOWS.md` §6
+is the run: a Windows machine, a real 1.8.9 Forge client, the main menu,
+`RSHIFT` for the ClickGUI, and a `mods/` folder that holds none of the client.
+No run of it is claimed here.
