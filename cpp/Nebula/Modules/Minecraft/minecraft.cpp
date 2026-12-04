@@ -2110,6 +2110,12 @@ class Minecraft final : public nebula::Module {
       const size_t forge_at = row_text.find("Forge ");
       if (forge_at != std::string::npos) {
         size_t index = forge_at + std::strlen("Forge ");
+        // The page writes the build as "#1902", and "N/A" for a build that is not
+        // for Forge at all; the '#' is part of how it writes it, not of the number.
+        while (index < row_text.size() &&
+               (row_text[index] == '#' || row_text[index] == ' ')) {
+          ++index;
+        }
         int value = 0;
         bool digits = false;
         while (index < row_text.size() && row_text[index] >= '0' && row_text[index] <= '9') {
