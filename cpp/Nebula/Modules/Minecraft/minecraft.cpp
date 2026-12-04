@@ -780,13 +780,30 @@ class Minecraft final : public nebula::Module {
     // The client is not a mod in `mods/`: Forge 1.8.9 discovers `@Mod` classes
     // on every class path entry, and this is the entry the launcher installed. A
     // client that is recorded but not on disk would start a game without it, so a
-    // missing file stops the launch instead.
+    // missing file stops the launch instead — and so do an empty file, a client
+    // in `mods/` (Forge loads that one itself, and attaching it here would
+    // load one mod twice) and a jar the profile's own class path already names.
     const std::string client_jar = nebula::trim(args.string_or("clientJar"));
     if (!client_jar.empty()) {
       std::error_code client_error;
       if (!std::filesystem::is_regular_file(nebula::fs_path(client_jar), client_error)) {
         error = "the installed client jar is not there: " + client_jar;
         return NEBULA_E_STATE;
+      }
+      if (client_error ||
+          std::filesystem::file_size(nebula::fs_path(client_jar), client_error) == 0) {
+        error = "the installed client jar is empty: " + client_jar;
+        return NEBULA_E_STATE;
+      }
+      if (nebula::path_is_inside(nebula::path_join(game_dir, "mods"), client_jar)) {
+        error = "the client jar is a mod in mods/, which Forge already loads: " + client_jar;
+        return NEBULA_E_STATE;
+      }
+      for (const JsonValue& entry : classpath_value->array) {
+        if (entry.is_string() && nebula::equal_fold(entry.text, client_jar)) {
+          error = "the class path already carries the client jar: " + client_jar;
+          return NEBULA_E_STATE;
+        }
       }
       classpath += nebula::path_separator() == '\\' ? ";" : ":";
       classpath += client_jar;
@@ -1620,7 +1637,12 @@ class Minecraft final : public nebula::Module {
       return status;
     }
 
-    // The client jar goes last in the class path: launchwrapper starts from it.
+    // The game's own jar goes last in the class path: launchwrapper starts
+    // from it. It is the Minecraft client and not the Nebula Client — the
+    // launcher's mod jar is attached separately (`clientJar`), from the client's
+    // own record — so this answer names it `gameJar`. An answer that called
+    // both of them `clientJar` handed the game its vanilla jar as the mod, and
+    // a launch then started a game with no Nebula Client at all.
     std::string jar_id = nebula::trim(merged->string_or("jar"));
     if (jar_id.empty()) jar_id = kGameVersion;
     const std::string client_jar =
@@ -1639,7 +1661,7 @@ class Minecraft final : public nebula::Module {
           ",\"assetIndex\":" + nebula::json_quote(index_id) +
           ",\"assetsDir\":" + nebula::json_quote(assets_root) +
           ",\"nativesDir\":" + nebula::json_quote(natives_dir) +
-          ",\"clientJar\":" + nebula::json_quote(client_jar) +
+          ",\"gameJar\":" + nebula::json_quote(client_jar) +
           ",\"mainClass\":" + nebula::json_quote(merged->string_or("mainClass", kLaunchMainClass)) +
           ",\"libraries\":" + std::to_string(libraries) +
           ",\"assets\":" + std::to_string(assets) +
@@ -1838,6 +1860,44 @@ class Minecraft final : public nebula::Module {
     return stale;
   }
 
+  // The jar files in the launcher's own client folder that are not the one this
+  // build installs. An earlier jar layout left `<version>.jar` beside the file,
+  // and two client jars in one folder is an installation no launch can decide
+  // about: the launcher attaches one of them, and Forge would see both if the
+  // other one were ever on the class path.
+  static std::vector<std::string> stale_client_jars_in(const std::string& folder,
+                                                       const std::string& keep) {
+    std::vector<std::string> stale;
+    std::error_code listing_error;
+    std::filesystem::directory_iterator entries(nebula::fs_path(folder), listing_error);
+    if (listing_error) return stale;
+    for (const auto& entry : entries) {
+      std::error_code entry_error;
+      if (!entry.is_regular_file(entry_error)) continue;
+      const std::string name = nebula::utf8_path(entry.path().filename());
+      if (!nebula::ends_with(nebula::lower(name), ".jar")) continue;
+      if (nebula::equal_fold(name, keep)) continue;
+      stale.push_back(nebula::utf8_path(entry.path()));
+    }
+    return stale;
+  }
+
+  // Whether the file at `path` is already the jar the signed manifest
+  // publishes: its SHA-256 is `digest`, and its size is the one the manifest
+  // states when it states one. A reinstall of the same release is then no
+  // download at all — the bytes on disk are the published bytes, which is why
+  // the shape check below is true of them by construction.
+  static bool installed_jar_matches(const std::string& path, const std::string& digest,
+                                    int64_t size) {
+    std::error_code filesystem_error;
+    if (!std::filesystem::is_regular_file(nebula::fs_path(path), filesystem_error)) return false;
+    const std::uintmax_t bytes = std::filesystem::file_size(nebula::fs_path(path), filesystem_error);
+    if (filesystem_error || bytes == 0) return false;
+    if (size > 0 && static_cast<int64_t>(bytes) != size) return false;
+    const std::string actual = nebula::file_digest(path, nebula::DigestKind::Sha256);
+    return nebula::constant_time_equal(actual, digest);
+  }
+
   // The shape of a jar package, checked as a list before a byte is copied: the
   // mod entry point, its metadata, no Minecraft classes — and nothing that
   // belongs to the older package format. A zip that carries `nebula-files.json`
@@ -1871,9 +1931,13 @@ class Minecraft final : public nebula::Module {
   }
 
   // client.install, for the format the client publishes now: the mod jar itself.
-  // It is downloaded with the digest and the size the signed manifest states,
-  // checked as a jar, copied into mods/ and hashed again after the copy, so the
-  // record and the checksum manifest describe the file that is on disk.
+  // It is installed as `.nebula/client/1.8.9.jar`, the launcher's own folder,
+  // and never in `mods/`: Forge 1.8.9 discovers `@Mod` classes on every class
+  // path entry, so the launcher attaches this file to the launch command's class
+  // path instead (`launch.command`). The digest and the size are the signed
+  // manifest's, checked against the download and again against the file on disk;
+  // a reinstall of the same release finds that file in place and installs
+  // nothing.
   int32_t client_install_jar(const JsonValue& args, std::string& out,
                              std::string& error) const {
     const std::string game_dir = nebula::trim(args.string_or("gameDir"));
@@ -1888,41 +1952,8 @@ class Minecraft final : public nebula::Module {
       error = "client.install needs the SHA-256 the signed manifest states";
       return NEBULA_E_ARGUMENT;
     }
-    const std::string cache = host().path("cache");
-    if (cache.empty()) {
-      error = "the host named no cache folder";
-      return NEBULA_E_STATE;
-    }
-    if (make_dir(cache, error) != NEBULA_OK) return NEBULA_E_IO;
     const std::string name = nebula::starts_with(version, "v") ? version.substr(1) : version;
-    const std::string downloaded = nebula::path_join(cache, "nebula-client-" + name + ".jar");
-    std::string answer;
-    std::string download_args = "{\"url\":" + nebula::json_quote(url) +
-                                ",\"dest\":" + nebula::json_quote(downloaded) +
-                                ",\"sha256\":" + nebula::json_quote(digest);
     const int64_t size = args.integer_or("size", 0);
-    if (size > 0) download_args += ",\"size\":" + std::to_string(size);
-    download_args += "}";
-    if (bridge("Nebula.Network", "download", download_args, answer, error) != NEBULA_OK) {
-      error = "the client jar cannot be downloaded: " + error;
-      return NEBULA_E_NETWORK;
-    }
-    JsonValue entries;
-    if (zip_entries(downloaded, entries, error) != NEBULA_OK) {
-      error = "the client jar cannot be read: " + error;
-      return NEBULA_E_INTEGRITY;
-    }
-    std::string reason;
-    if (!client_jar_shape(entries, reason)) {
-      error = reason;
-      return NEBULA_E_INTEGRITY;
-    }
-    std::string mod_info;
-    if (zip_read(downloaded, "mcmod.info", mod_info, error) != NEBULA_OK ||
-        mod_info.find("Nebula") == std::string::npos) {
-      error = "the download is not a Nebula Client jar: its mcmod.info does not name Nebula";
-      return NEBULA_E_INTEGRITY;
-    }
     const std::string folder = nebula::path_join(game_dir, ".nebula/client");
     if (make_dir(folder, error) != NEBULA_OK) return NEBULA_E_IO;
     const std::string relative = kClientJarPath;
@@ -1931,17 +1962,66 @@ class Minecraft final : public nebula::Module {
       error = "the client jar name is not a file name";
       return NEBULA_E_INTEGRITY;
     }
-    if (!copy_file(downloaded, *target, error)) return NEBULA_E_IO;
+    // The same release is already installed: the file on disk is the jar the
+    // signed manifest describes, byte for byte, so nothing is downloaded and
+    // nothing is copied. Play on an installed client then costs no network at
+    // all, and a repaired folder gets exactly the bytes that were published.
+    if (!installed_jar_matches(*target, digest, size)) {
+      const std::string cache = host().path("cache");
+      if (cache.empty()) {
+        error = "the host named no cache folder";
+        return NEBULA_E_STATE;
+      }
+      if (make_dir(cache, error) != NEBULA_OK) return NEBULA_E_IO;
+      const std::string downloaded = nebula::path_join(cache, "nebula-client-" + name + ".jar");
+      std::string answer;
+      std::string download_args = "{\"url\":" + nebula::json_quote(url) +
+                                  ",\"dest\":" + nebula::json_quote(downloaded) +
+                                  ",\"sha256\":" + nebula::json_quote(digest);
+      if (size > 0) download_args += ",\"size\":" + std::to_string(size);
+      download_args += "}";
+      if (bridge("Nebula.Network", "download", download_args, answer, error) != NEBULA_OK) {
+        error = "the client jar cannot be downloaded: " + error;
+        return NEBULA_E_NETWORK;
+      }
+      JsonValue entries;
+      if (zip_entries(downloaded, entries, error) != NEBULA_OK) {
+        error = "the client jar cannot be read: " + error;
+        return NEBULA_E_INTEGRITY;
+      }
+      std::string reason;
+      if (!client_jar_shape(entries, reason)) {
+        error = reason;
+        return NEBULA_E_INTEGRITY;
+      }
+      std::string mod_info;
+      if (zip_read(downloaded, "mcmod.info", mod_info, error) != NEBULA_OK ||
+          mod_info.find("Nebula") == std::string::npos) {
+        error = "the download is not a Nebula Client jar: its mcmod.info does not name Nebula";
+        return NEBULA_E_INTEGRITY;
+      }
+      if (!copy_file(downloaded, *target, error)) return NEBULA_E_IO;
+    }
     uint64_t bytes = 0;
     bool directory = false;
     if (!stat_file(*target, bytes, directory) || directory || bytes == 0) {
       error = "the client jar was not written";
       return NEBULA_E_IO;
     }
-    // The previous layout kept the client in `mods/`; an update removes it there,
-    // so one installation never holds two clients.
+    // Neither layout that came before keeps a client beside this one: the older
+    // package installed `mods/NebulaClient-*.jar`, and the first jar layout left
+    // `.nebula/client/<other version>.jar`. Forge loads whatever is in `mods/`
+    // and whatever the class path names, so both are removed here and one
+    // installation never holds two clients.
     for (const std::string& stale :
          stale_client_jars(nebula::path_join(game_dir, "mods"), std::string())) {
+      std::error_code remove_error;
+      if (!std::filesystem::remove(nebula::fs_path(stale), remove_error) || remove_error) {
+        error = "an older client jar cannot be removed (close the game and try again): " + stale;
+        return NEBULA_E_IO;
+      }
+    }
+    for (const std::string& stale : stale_client_jars_in(folder, kClientJarName)) {
       std::error_code remove_error;
       if (!std::filesystem::remove(nebula::fs_path(stale), remove_error) || remove_error) {
         error = "an older client jar cannot be removed (close the game and try again): " + stale;
@@ -3346,6 +3426,85 @@ class Minecraft final : public nebula::Module {
          "client-jar-refuses-game");
     note(stub_entries && !client_jar_shape(*stub_entries, shape_reason),
          "client-jar-refuses-stub");
+
+    // The installed client is one file in the launcher's own folder, never a mod
+    // in `mods/`: a reinstall of the same release downloads nothing (the file
+    // on disk is the published jar), and a different byte, another size or no
+    // file at all is not that file and is installed again.
+    const std::string client_root =
+        nebula::path_join(temp_root, "nebula-minecraft-client-selftest");
+    std::filesystem::remove_all(nebula::fs_path(client_root), ignored);
+    std::filesystem::create_directories(nebula::fs_path(nebula::path_join(client_root, "mods")),
+                                        ignored);
+    std::filesystem::create_directories(
+        nebula::fs_path(nebula::path_join(client_root, ".nebula/client")), ignored);
+    const std::string installed_jar = nebula::path_join(client_root, kClientJarPath);
+    write_file(installed_jar, "the client jar");
+    const std::string installed_digest =
+        nebula::file_digest(installed_jar, nebula::DigestKind::Sha256);
+    const bool client_reinstall =
+        installed_jar_matches(installed_jar, installed_digest, 14) &&
+        installed_jar_matches(installed_jar, installed_digest, 0) &&
+        !installed_jar_matches(installed_jar, std::string(64, '0'), 14) &&
+        !installed_jar_matches(installed_jar, installed_digest, 15) &&
+        !installed_jar_matches(nebula::path_join(client_root, "absent.jar"), installed_digest, 14);
+    note(client_reinstall, "client-reinstall");
+    // An update from the first jar layout leaves `<version>.jar` in the
+    // launcher's own folder; it is removed, and the file it installs is not.
+    write_file(nebula::path_join(client_root, ".nebula/client/1.0.0.jar"), "older version");
+    const auto older_client_jars =
+        stale_client_jars_in(nebula::path_join(client_root, ".nebula/client"), kClientJarName);
+    note(older_client_jars.size() == 1 &&
+             nebula::ends_with(older_client_jars[0], "1.0.0.jar"),
+         "client-stale-folder");
+
+    // The launch command attaches the installed jar to the class path, after the
+    // profile's own entries, and refuses a client that is empty, that is a mod
+    // in `mods/` or that the class path already names — the game would load
+    // that one twice, or start without a client at all.
+    const std::string game_jar = nebula::path_join(client_root, "versions/1.8.9/1.8.9.jar");
+    write_file(game_jar, "minecraft");
+    write_file(nebula::path_join(client_root, "mods/NebulaClient-0.9.0.jar"), "older client");
+    auto launch_document = [&client_root, &game_jar](const std::vector<std::string>& entries,
+                                                    const std::string& client) {
+      JsonValue classpath_entries;
+      classpath_entries.kind = JsonValue::Kind::Array;
+      classpath_entries.array.push_back(string_value(game_jar));
+      for (const std::string& entry : entries) {
+        classpath_entries.array.push_back(string_value(entry));
+      }
+      JsonValue document;
+      document.kind = JsonValue::Kind::Object;
+      document.object.emplace_back("java", string_value("java"));
+      document.object.emplace_back("gameDir", string_value(client_root));
+      document.object.emplace_back("assetsDir",
+                                   string_value(nebula::path_join(client_root, "assets")));
+      document.object.emplace_back("classpath", std::move(classpath_entries));
+      if (!client.empty()) document.object.emplace_back("clientJar", string_value(client));
+      return document;
+    };
+    std::string launched;
+    std::string launch_error;
+    const std::string quoted_game = nebula::json_quote(game_jar);
+    const std::string quoted_client = nebula::json_quote(installed_jar);
+    const bool launch_attached =
+        launch_command(launch_document({}, installed_jar), launched, launch_error) == NEBULA_OK;
+    const size_t game_at = launched.find(quoted_game);
+    const size_t client_at = launched.find(quoted_client);
+    note(launch_attached && game_at != std::string::npos && client_at != std::string::npos &&
+             game_at < client_at,
+         "launch-client-jar");
+    std::string refused_launch;
+    const bool launch_refusals =
+        launch_command(launch_document({}, nebula::path_join(client_root,
+                                                            "mods/NebulaClient-0.9.0.jar")),
+                       refused_launch, launch_error) == NEBULA_E_STATE &&
+        launch_command(launch_document({installed_jar}, installed_jar), refused_launch,
+                       launch_error) == NEBULA_E_STATE &&
+        launch_command(launch_document({}, nebula::path_join(client_root, "absent.jar")),
+                       refused_launch, launch_error) == NEBULA_E_STATE;
+    note(launch_refusals, "launch-client-jar-refusal");
+    std::filesystem::remove_all(nebula::fs_path(client_root), ignored);
     // A SHA-1 is 40 hex characters and a SHA-256 64. The preparation hashes
     // Mojang's metadata with SHA-1, and checking that against the SHA-256 length
     // is what reported "Nebula.Security answered without a digest".
