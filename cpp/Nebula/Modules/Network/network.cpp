@@ -19,7 +19,9 @@
 //   http.request{method,url,headers,body,maxBytes}  one request with a body,
 //                                 which is what an OAuth token endpoint needs;
 //                                 the answer's status is the caller's to read
-//   download    {url,dest,sha256,size,resume}  resumed, digest-checked
+//   download    {url,dest,sha256,size,resume}  resumed, digest-checked, with
+//                                a progress event and a cancel command
+//   net.cancel                    stop the download in progress
 //   ping        {address,timeoutMs}            Minecraft Server List Ping
 #include "abi.hpp"
 #include "hash.hpp"
@@ -27,11 +29,13 @@
 #include "text.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <string>
 #include <vector>
@@ -351,15 +355,19 @@ struct HttpResult {
   int status = 0;
   std::string body;
   uint64_t total = 0;
+  // True when the progress callback asked the transfer to stop (a cancel).
+  bool cancelled = false;
 };
 
 // One HTTP request, GET or POST. The OAuth token endpoints are POSTs with a
 // form body, and a second function would duplicate the WinHTTP sequence that
-// is already here; `body` is empty for a GET.
+// is already here; `body` is empty for a GET. `progress` is called while the
+// bytes arrive and returns false to stop the transfer.
 bool http_request(const std::string& method, const std::string& url,
                   const std::vector<std::wstring>& headers, const std::string& body,
                   uint64_t max_bytes, uint64_t skip, std::ofstream* sink, HttpResult& result,
-                  std::string& error) {
+                  std::string& error,
+                  const std::function<bool(uint64_t, uint64_t)>& progress = {}) {
   Url parts;
   if (!split_url(url, parts)) {
     error = "the address cannot be parsed";
@@ -415,8 +423,13 @@ bool http_request(const std::string& method, const std::string& url,
   if (WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX,
                           total_text, &total_size, WINHTTP_NO_HEADER_INDEX)) {
     result.total = _wcstoui64(total_text, nullptr, 10);
+    // A resumed transfer is sent the remaining bytes, while `done` below counts
+    // from the start of the file: the length is the whole file's, or the bar
+    // would reach 100% with the last 10% still to come.
+    if (result.total > 0) result.total += skip;
   }
   uint64_t done = skip;
+  ULONGLONG last_report = 0;
   std::string buffer(64 * 1024, '\0');
   for (;;) {
     DWORD read = 0;
@@ -432,7 +445,19 @@ bool http_request(const std::string& method, const std::string& url,
     }
     if (sink != nullptr) sink->write(buffer.data(), static_cast<std::streamsize>(read));
     else result.body.append(buffer.data(), read);
+    if (progress) {
+      const ULONGLONG now = GetTickCount64();
+      if (now - last_report >= 150 || (result.total > 0 && done >= result.total)) {
+        last_report = now;
+        if (!progress(done, result.total)) {
+          result.cancelled = true;
+          error = "the download was cancelled";
+          break;
+        }
+      }
+    }
   }
+  if (progress && !result.cancelled && error.empty()) progress(done, result.total);
   WinHttpCloseHandle(request);
   WinHttpCloseHandle(connection);
   WinHttpCloseHandle(session);
@@ -524,6 +549,14 @@ bool ping_server(const std::string& address, int timeout_ms, std::string& out, s
     shift += 7;
     if ((byte & 0x80) == 0 || shift > 28) break;
   }
+  // A status answer is a few kilobytes. A length the server names is data, and
+  // a huge one used to be allocated before a single byte arrived.
+  if (packet_length > (4u << 20)) {
+    closesocket(socket);
+    WSACleanup();
+    error = "the server's answer is larger than a status document";
+    return false;
+  }
   std::string answer(packet_length, '\0');
   size_t got = 0;
   while (got < answer.size()) {
@@ -543,7 +576,7 @@ bool ping_server(const std::string& address, int timeout_ms, std::string& out, s
   auto read_varint = [&answer, &offset]() {
     uint32_t value = 0;
     int bits = 0;
-    while (offset < answer.size()) {
+    while (offset < answer.size() && bits < 32) {
       const uint8_t byte = static_cast<uint8_t>(answer[offset++]);
       value |= static_cast<uint32_t>(byte & 0x7F) << bits;
       if ((byte & 0x80) == 0) break;
@@ -595,6 +628,7 @@ class Network final : public nebula::Module {
   int32_t handle(const std::string& command, const std::string& args, std::string& out,
                  std::string& error) override {
     if (command == "selftest") return selftest(out, error);
+    if (command == "net.cancel") return net_cancel(out);
     std::string parse_error;
     const auto document = nebula::parse_json(args, &parse_error);
     if (!document || !document->is_object()) {
@@ -716,11 +750,12 @@ class Network final : public nebula::Module {
   }
 
   // One release's own file list, checked before a single byte is written to the
-  // game folder. A client package is two entries and nothing else, so a name that
-  // is absolute, carries a `..`, uses a backslash, is a folder, differs from
-  // another only in case, or is outside the contract is refused with its own
-  // sentence. Reading the list first is what makes an installation safe: after
-  // extraction the file is already on disk, and that is too late.
+  // game folder. A client package is two files and nothing else, so a name that
+  // is absolute, carries a `..`, uses a backslash, differs from another only in
+  // case, or is outside the contract is refused with its own sentence. A record
+  // for a folder is not a file and is skipped: `zip -r` writes one per folder.
+  // Reading the list first is what makes an installation safe: after extraction
+  // the file is already on disk, and that is too late.
   static int32_t zip_check(const JsonValue& args, std::string& out, std::string& error) {
     const JsonValue* entries = args.get("entries");
     if (entries == nullptr || !entries->is_array()) {
@@ -747,7 +782,7 @@ class Network final : public nebula::Module {
       }
       const std::string name = entry.string_or("name");
       const int64_t bytes = entry.integer_or("bytes", 0);
-      ++count;
+      const bool directory = entry.bool_or("dir", false);
       if (name.empty()) {
         problem = "an entry of the archive has no name";
         break;
@@ -758,10 +793,6 @@ class Network final : public nebula::Module {
       }
       if (name.front() == '/' || (name.size() > 1 && name[1] == ':')) {
         problem = "an entry is an absolute path: " + name;
-        break;
-      }
-      if (entry.bool_or("dir", false)) {
-        problem = "the archive carries a folder, and a release carries files: " + name;
         break;
       }
       bool escape = false;
@@ -781,6 +812,14 @@ class Network final : public nebula::Module {
         problem = "an entry names something outside the folder it unpacks into: " + name;
         break;
       }
+      // A folder record is not a file. `zip -r`, which the client's own release
+      // workflow runs, writes one record per folder, and an extraction recreates
+      // the folders a file needs anyway — so a release that carries them is still
+      // a release of its files, and refusing them made a package that was built
+      // exactly as the workflow builds it impossible to install. It has already
+      // been checked for the escapes above, and it is not counted as one of the
+      // files the contract allows.
+      if (directory) continue;
       if (!allowed.empty() && std::find(allowed.begin(), allowed.end(), name) == allowed.end()) {
         problem = "an entry is outside the release contract: " + name;
         break;
@@ -801,6 +840,7 @@ class Network final : public nebula::Module {
       }
       accepted.push_back(name);
       total += bytes;
+      ++count;
     }
     if (problem.empty() && max_files > 0 && count > max_files) {
       problem = "the archive names " + std::to_string(count) + " files, the contract allows " +
@@ -842,23 +882,46 @@ class Network final : public nebula::Module {
       }
       return true;
     };
-    const char* allow =
-        "[\"mods/NebulaClient-1.0.0.jar\",\"nebula-files.json\"]";
+    // What each release shape carries. The jar release is one file, so the ZIP
+    // the release publishes beside it carries the jar the manifest names, at its
+    // own path, next to the checksum manifest — and never the older mods/
+    // layout, which is exactly the entry the launcher refuses as "an entry is
+    // outside the release contract".
+    const char* allow = "[\".nebula/client/1.8.9.jar\",\"nebula-files.json\"]";
     const std::string plain =
         "[{\"name\":\"nebula-files.json\",\"bytes\":120},"
-        "{\"name\":\"mods/NebulaClient-1.0.0.jar\",\"bytes\":4096}]";
+        "{\"name\":\".nebula/client/1.8.9.jar\",\"bytes\":4096}]";
     if (!check(plain, allow, 2, 8192, true)) return false;
     if (!check("[{\"name\":\"saves/world/level.dat\",\"bytes\":1}]", allow, 0, 0, false)) {
       return false;
     }
     if (!check("[{\"name\":\"../Nebula.exe\",\"bytes\":1}]", allow, 0, 0, false)) return false;
+    // The older layout installed mods/NebulaClient-<version>.jar: a release that
+    // still carries it is refused, so a stale package cannot be installed over
+    // this one.
+    if (!check("[{\"name\":\"mods/NebulaClient-1.0.0.jar\",\"bytes\":1}]", allow, 0, 0, false)) {
+      return false;
+    }
     if (!check("[{\"name\":\"mods\\\\NebulaClient-1.0.0.jar\",\"bytes\":1}]", allow, 0, 0, false)) {
       return false;
     }
     if (!check("[{\"name\":\"/mods/NebulaClient-1.0.0.jar\",\"bytes\":1}]", allow, 0, 0, false)) {
       return false;
     }
-    if (!check("[{\"name\":\"mods\",\"bytes\":0,\"dir\":true}]", allow, 0, 0, false)) return false;
+    // A ZIP built by `zip -r`, which the client's release workflow runs,
+    // carries a record for every folder beside its files. It is not a file: it
+    // passes beside the two entries the contract allows, and it is still refused
+    // when it names a path outside the folder it unpacks into.
+    if (!check("[{\"name\":\".nebula/\",\"bytes\":0,\"dir\":true},"
+               "{\"name\":\".nebula/client/\",\"bytes\":0,\"dir\":true},"
+               "{\"name\":\"nebula-files.json\",\"bytes\":120},"
+               "{\"name\":\".nebula/client/1.8.9.jar\",\"bytes\":4096}]",
+               allow, 2, 8192, true)) {
+      return false;
+    }
+    if (!check("[{\"name\":\"../escape\",\"bytes\":0,\"dir\":true}]", allow, 0, 0, false)) {
+      return false;
+    }
     if (!check("[{\"name\":\"nebula-files.json\",\"bytes\":1},"
                 "{\"name\":\"NEBULA-FILES.JSON\",\"bytes\":1}]",
                 allow, 0, 0, false)) {
@@ -983,6 +1046,19 @@ class Network final : public nebula::Module {
           error = "the header " + field.first + " is not a string";
           return NEBULA_E_ARGUMENT;
         }
+        // A header name and value are one line each: a value carrying CR or LF
+        // would add a header of somebody else's choosing to the request.
+        if (field.first.empty() || field.first.find_first_of(" \t:") != std::string::npos ||
+            field.first.find('\r') != std::string::npos ||
+            field.first.find('\n') != std::string::npos) {
+          error = "the header name " + field.first + " is not a header name";
+          return NEBULA_E_ARGUMENT;
+        }
+        if (field.second.text.find('\r') != std::string::npos ||
+            field.second.text.find('\n') != std::string::npos) {
+          error = "the header " + field.first + " carries a line break";
+          return NEBULA_E_ARGUMENT;
+        }
         headers.push_back(widen(field.first + ": " + field.second.text));
       }
     }
@@ -1001,7 +1077,17 @@ class Network final : public nebula::Module {
 #endif
   }
 
-  static int32_t download(const JsonValue& args, std::string& out, std::string& error) {
+  // Not static: the flag is this instance's, and Core runs one download at a
+  // time, so one flag per instance is enough.
+  int32_t net_cancel(std::string& out) {
+    // The flag is read by the transfer loop; the partial file is left where it
+    // is, so starting the same download again resumes instead of starting over.
+    cancel_requested_ = true;
+    out = "{\"cancelled\":true}";
+    return NEBULA_OK;
+  }
+
+  int32_t download(const JsonValue& args, std::string& out, std::string& error) {
     const std::string url = args.string_or("url");
     const std::string destination = args.string_or("dest");
     const std::string expected = nebula::lower(args.string_or("sha256"));
@@ -1009,62 +1095,118 @@ class Network final : public nebula::Module {
       error = "download needs a URL and a destination";
       return NEBULA_E_ARGUMENT;
     }
+    cancel_requested_ = false;
 #ifdef _WIN32
     const int64_t size = args.integer_or("size", 0);
     const std::string partial = destination + ".part";
-    uint64_t already = 0;
-    {
-      std::error_code filesystem_error;
-      const auto existing = std::filesystem::file_size(nebula::fs_path(partial), filesystem_error);
-      if (!filesystem_error) already = existing;
-    }
-    std::vector<std::wstring> headers;
-    if (already > 0) headers.push_back(L"Range: bytes=" + std::to_wstring(already) + L"-");
-    std::ofstream sink(nebula::fs_path(partial),
-                       std::ios::binary | (already > 0 ? std::ios::app : std::ios::trunc));
-    if (!sink) {
-      error = "the download cannot be written";
-      return NEBULA_E_IO;
-    }
-    HttpResult result;
-    if (!http_request("GET", url, headers, "", static_cast<uint64_t>(size > 0 ? size : (2ll << 30)),
-                      already, &sink, result, error)) {
-      return NEBULA_E_NETWORK;
-    }
-    sink.flush();
-    sink.close();
-    if (result.status != 200 && result.status != 206) {
-      error = "the host answered " + std::to_string(result.status);
-      return NEBULA_E_NETWORK;
-    }
-    if (size > 0) {
-      std::error_code filesystem_error;
-      const auto written = std::filesystem::file_size(nebula::fs_path(partial), filesystem_error);
-      if (filesystem_error || written != static_cast<uint64_t>(size)) {
-        error = "the download is not the size the manifest states";
-        return NEBULA_E_INTEGRITY;
+    // The progress the window draws: the bytes that have actually arrived, not
+    // a stage label. http_request throttles the callback, and the flag makes a
+    // cancel stop the transfer instead of waiting for the file to finish.
+    auto progress = [this, &destination, size](uint64_t done, uint64_t total) -> bool {
+      if (cancel_requested_) return false;
+      const uint64_t denominator =
+          total > 0 ? total : (size > 0 ? static_cast<uint64_t>(size) : 0);
+      int percent = 0;
+      if (denominator > 0) {
+        percent = static_cast<int>((done * 100) / denominator);
+        if (percent > 100) percent = 100;
       }
-    }
-    if (!expected.empty()) {
-      const std::string digest = nebula::file_digest(partial, nebula::DigestKind::Sha256);
-      if (!nebula::constant_time_equal(digest, expected)) {
+      host().emit("net:progress",
+                  "{\"destination\":" + nebula::json_quote(destination) +
+                      ",\"done\":" + std::to_string(done) +
+                      ",\"total\":" + std::to_string(denominator) +
+                      ",\"percent\":" + std::to_string(percent) + "}");
+      return true;
+    };
+    // A transfer that stops (a reset socket, a server that closes early, a
+    // timeout) is resumed from the bytes already on disk. The server may also
+    // ignore the Range header and send the whole file: that answer is detected
+    // and the download starts over rather than appending a second copy to the
+    // first, which produced a corrupt package that was then kept.
+    const int attempts = 3;
+    for (int attempt = 0; attempt < attempts; ++attempt) {
+      uint64_t already = 0;
+      {
+        std::error_code filesystem_error;
+        const auto existing = std::filesystem::file_size(nebula::fs_path(partial), filesystem_error);
+        if (!filesystem_error && existing > 0) already = existing;
+      }
+      std::vector<std::wstring> headers;
+      if (already > 0) headers.push_back(L"Range: bytes=" + std::to_wstring(already) + L"-");
+      std::ofstream sink(nebula::fs_path(partial),
+                         std::ios::binary | (already > 0 ? std::ios::app : std::ios::trunc));
+      if (!sink) {
+        error = "the download cannot be written";
+        return NEBULA_E_IO;
+      }
+      HttpResult result;
+      // Each attempt starts with a clean sentence: http_request decides
+      // success by whether it wrote one, so a message left by the previous
+      // attempt would mark a successful retry as a failure.
+      error.clear();
+      const bool transported = http_request(
+          "GET", url, headers, "", static_cast<uint64_t>(size > 0 ? size : (2ll << 30)), already,
+          &sink, result, error, progress);
+      sink.flush();
+      sink.close();
+      if (!transported) {
+        if (result.cancelled) return NEBULA_E_CANCELLED;
+        // The partial file is what the next attempt resumes from; a proxy that
+        // answered and closed is the same case as a dropped connection.
+        if (attempt + 1 < attempts) continue;
+        return NEBULA_E_NETWORK;
+      }
+      if (already > 0 && result.status == 200) {
+        // A full answer to a ranged request: the file on disk is the whole file,
+        // not the tail of it. Drop what was resumed and ask again from zero.
         std::error_code filesystem_error;
         std::filesystem::remove(nebula::fs_path(partial), filesystem_error);
-        error = "the download does not match its SHA-256";
-        return NEBULA_E_INTEGRITY;
+        continue;
       }
+      if (result.status != 200 && result.status != 206) {
+        // A refusal (404, 403, 416) is not going to change on a retry, and the
+        // bytes of its error page must not be resumed onto later.
+        std::error_code filesystem_error;
+        std::filesystem::remove(nebula::fs_path(partial), filesystem_error);
+        if (result.status >= 500 || result.status == 429) {
+          if (attempt + 1 < attempts) continue;
+        }
+        error = "the host answered " + std::to_string(result.status);
+        return NEBULA_E_NETWORK;
+      }
+      if (size > 0) {
+        std::error_code filesystem_error;
+        const auto written = std::filesystem::file_size(nebula::fs_path(partial), filesystem_error);
+        if (filesystem_error || written != static_cast<uint64_t>(size)) {
+          std::filesystem::remove(nebula::fs_path(partial), filesystem_error);
+          if (attempt + 1 < attempts) continue;
+          error = "the download is not the size the manifest states";
+          return NEBULA_E_INTEGRITY;
+        }
+      }
+      if (!expected.empty()) {
+        const std::string digest = nebula::file_digest(partial, nebula::DigestKind::Sha256);
+        if (!nebula::constant_time_equal(digest, expected)) {
+          std::error_code filesystem_error;
+          std::filesystem::remove(nebula::fs_path(partial), filesystem_error);
+          error = "the download does not match its SHA-256";
+          return NEBULA_E_INTEGRITY;
+        }
+      }
+      std::error_code filesystem_error;
+      std::filesystem::remove(nebula::fs_path(destination), filesystem_error);
+      std::filesystem::rename(nebula::fs_path(partial), nebula::fs_path(destination),
+                              filesystem_error);
+      if (filesystem_error) {
+        error = "the download could not be put in place: " + filesystem_error.message();
+        return NEBULA_E_IO;
+      }
+      out = "{\"path\":" + nebula::json_quote(destination) + ",\"bytes\":" +
+            std::to_string(size > 0 ? size : 0) + "}";
+      return NEBULA_OK;
     }
-    std::error_code filesystem_error;
-    std::filesystem::remove(nebula::fs_path(destination), filesystem_error);
-    std::filesystem::rename(nebula::fs_path(partial), nebula::fs_path(destination),
-                            filesystem_error);
-    if (filesystem_error) {
-      error = "the download could not be put in place: " + filesystem_error.message();
-      return NEBULA_E_IO;
-    }
-    out = "{\"path\":" + nebula::json_quote(destination) + ",\"bytes\":" +
-          std::to_string(size > 0 ? size : 0) + "}";
-    return NEBULA_OK;
+    error = "the download could not be completed";
+    return NEBULA_E_NETWORK;
 #else
     error = "downloads use WinHTTP; this build is not Windows";
     return NEBULA_E_UNSUPPORTED;
@@ -1086,6 +1228,10 @@ class Network final : public nebula::Module {
     return NEBULA_E_UNSUPPORTED;
 #endif
   }
+
+  // Set by net.cancel and read by the transfer loop. Core runs one download at
+  // a time, so one flag is enough; it is cleared when a new download starts.
+  std::atomic<bool> cancel_requested_{false};
 };
 
 }  // namespace

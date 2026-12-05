@@ -97,6 +97,13 @@ void test_json() {
   std::string why;
   check(!parse_json("{", &why).has_value() && !why.empty(), "a broken document is refused");
   check_equal(json_quote("a\"b"), "\"a\\\"b\"", "a string is quoted");
+  // Go's encoding/json escapes <, > and &, and the release manifests are signed
+  // over exactly those bytes: the launcher must produce the same document.
+  check_equal(json_quote("a<b&c>d"), "\"a\\u003cb\\u0026c\\u003ed\"",
+              "HTML characters are escaped as Go escapes them");
+  const auto round_trip = parse_json(json_quote("a<b&c>d"), nullptr);
+  check(round_trip && round_trip->is_string() && round_trip->text == "a<b&c>d",
+        "an escaped document reads back unchanged");
 }
 
 void test_digests() {

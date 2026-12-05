@@ -16,7 +16,8 @@
 //   arguments.expand {template,values} the game's own argument list
 //   profile.merge {version,install,id} 1.8.9 Forge profile, tweak class added
 //   client.check {gameDir,version,sha256} the installed jar, hashed by Security
-//   client.install {gameDir,url,sha256,version} the published client package
+//   client.install {gameDir,url,sha256,version,format} the published client —
+//                                     a jar (the mod itself) or the older packed tree
 //   mc.prepare  {gameDir}             the whole 1.8.9 Forge installation
 //   mc.cancel                         stop a preparation between two files
 //   launch.command {...}              the command line the game is started with
@@ -48,6 +49,12 @@ namespace {
 using nebula::JsonValue;
 
 // The two values the launcher states in its settings, and the one Forge needs.
+// The installed client: one file, `1.8.9.jar`, in the launcher's own folder
+// inside the game directory — never in `mods/`, where a player's own mods live.
+// Forge 1.8.9 discovers `@Mod` classes on every class path entry, so the file
+// is attached to the class path of the launch command instead of being copied.
+const char kClientJarName[] = "1.8.9.jar";
+const char kClientJarPath[] = ".nebula/client/1.8.9.jar";
 constexpr int kMinMemoryMB = 1024;
 constexpr int kMaxMemoryMB = 8192;
 constexpr int kMinWidth = 640;
@@ -77,13 +84,29 @@ const char kGameVersion[] = "1.8.9";
 const char kForgeVersion[] = "11.15.1.2318";
 const char kForgeProfile[] = "1.8.9-forge";
 
-// OptiFine is never downloaded here, and that is deliberate: its own site hands
-// a file to a browser after its page, and a program that walked around that page
-// would be taking what the site did not offer it. The launcher opens the page,
-// the player saves the file, and this installs exactly that file.
+// OptiFine comes from its own site, through the two pages it serves: the
+// downloads page lists every build of every Minecraft version, and a row's
+// `adloadx?f=<file>` link answers a small page whose only link is
+// `downloadx?f=<file>&x=<token>` — the file itself. Both are optifine.net, so
+// nothing here is taken from a mirror of it.
 const char kOptiFinePageURL[] = "https://optifine.net/downloads";
+const char kOptiFineAdPrefix[] = "https://optifine.net/adloadx?f=";
+const char kOptiFineSitePrefix[] = "https://optifine.net/";
+// The Forge build this launcher installs (11.15.1.2318). It is what decides
+// whether a build the page names can be used here.
+constexpr int kForgeBuildNumber = 2318;
+// What this launcher was written against, named when nothing better is known.
 const char kOptiFineBuild[] = "M5";
 const char kOptiFineFile[] = "OptiFine_1.8.9_HD_U_M5.jar";
+
+// One release the downloads page offers: the file, its build, and the Forge
+// build the page names for it (0 when the page says N/A).
+struct OptiFineBuild {
+  std::string minecraft;
+  std::string build;
+  std::string file;
+  int forge = 0;
+};
 
 constexpr int64_t kMaxMetadataBytes = 8ll << 20;
 constexpr int64_t kMaxIndexBytes = 64ll << 20;
@@ -218,6 +241,14 @@ bool parse_java_version(std::string_view text, std::string& version, int& major)
   return major > 0;
 }
 
+// A 64-bit runtime is the only one that can take the launcher's two-gigabyte
+// heap: a 32-bit Java 8 starts and then dies allocating it, which reads as a
+// broken game. The Go launcher required the same thing; the rewrite lost it.
+// It is outside the Windows block because the selftest checks it everywhere.
+bool java_is_64bit(std::string_view output) {
+  return nebula::lower(output).find("64-bit") != std::string::npos;
+}
+
 #ifdef _WIN32
 std::wstring to_wide(std::string_view utf8) {
   if (utf8.empty()) return {};
@@ -229,25 +260,39 @@ std::wstring to_wide(std::string_view utf8) {
   return wide;
 }
 
-// One argument, quoted the way CreateProcessW parses a command line. A trailing
-// backslash is doubled, because inside quotes it would escape the closing quote.
+// One argument, quoted the way CreateProcessW parses a command line. A run of
+// backslashes before a quote is doubled, and a trailing run inside the quotes is
+// doubled too, because otherwise it would escape the closing quote.
 std::string quote_argument(std::string_view argument) {
   if (!argument.empty() && argument.find_first_of(" \t\"") == std::string_view::npos &&
       argument.back() != '\\') {
     return std::string(argument);
   }
   std::string out = "\"";
+  size_t backslashes = 0;
   for (char c : argument) {
-    if (c == '"') out += "\\\"";
-    else out += c;
+    if (c == '\\') {
+      ++backslashes;
+      continue;
+    }
+    if (c == '"') {
+      out.append(backslashes * 2 + 1, '\\');
+      out += '"';
+      backslashes = 0;
+      continue;
+    }
+    out.append(backslashes, '\\');
+    backslashes = 0;
+    out += c;
   }
-  if (!argument.empty() && argument.back() == '\\') out += '\\';
-  out += "\"";
+  out.append(backslashes * 2, '\\');
+  out += '"';
   return out;
 }
 
 bool run_capture(const std::string& program, const std::vector<std::string>& arguments,
-                 std::string& output, uint32_t& exit_code, std::string& error) {
+                 std::string& output,
+                 uint32_t& exit_code, std::string& error) {
   SECURITY_ATTRIBUTES attributes{};
   attributes.nLength = sizeof(attributes);
   attributes.bInheritHandle = TRUE;
@@ -418,6 +463,8 @@ class Minecraft final : public nebula::Module {
     if (command == "java.install") return java_install(*document, out, error);
     if (command == "client.install") return client_install(*document, out, error);
     if (command == "optifine.info") return optifine_info(*document, out, error);
+    if (command == "optifine.available") return optifine_available(*document, out, error);
+    if (command == "optifine.ensure") return optifine_ensure(*document, out, error);
     if (command == "optifine.install") return optifine_install(*document, out, error);
     if (command == "optifine.remove") return optifine_remove(*document, out, error);
     if (command == "profile.remove") return profile_remove(*document, out, error);
@@ -477,6 +524,10 @@ class Minecraft final : public nebula::Module {
       // version that was found, is the only useful answer here.
       error = "Minecraft 1.8.9 needs Java 8, this is Java " + std::to_string(major) + " (" +
               version + ")";
+      return NEBULA_E_ARGUMENT;
+    }
+    if (!java_is_64bit(output)) {
+      error = "Java " + version + " is not a 64-bit runtime; Minecraft 1.8.9 needs a 64-bit Java 8";
       return NEBULA_E_ARGUMENT;
     }
     out = "{\"path\":" + nebula::json_quote(executable) + ",\"version\":" +
@@ -636,9 +687,9 @@ class Minecraft final : public nebula::Module {
       error = "client.check needs the SHA-256 the client manifest states";
       return NEBULA_E_ARGUMENT;
     }
-    const std::string name = nebula::starts_with(version, "v") ? version.substr(1) : version;
-    const std::string jar = nebula::path_join(nebula::path_join(game_dir, "mods"),
-                                              "NebulaClient-" + name + ".jar");
+    // The installed client is the launcher's own file, not a mod in `mods/`: the
+    // version comes from the record, and the file is named after the game.
+    const std::string jar = nebula::path_join(game_dir, kClientJarPath);
     std::error_code filesystem_error;
     if (!std::filesystem::exists(nebula::fs_path(jar), filesystem_error)) {
       FilesReport absent;
@@ -725,6 +776,38 @@ class Minecraft final : public nebula::Module {
       }
       if (!classpath.empty()) classpath += nebula::path_separator() == '\\' ? ";" : ":";
       classpath += entry.text;
+    }
+    // The client is not a mod in `mods/`: Forge 1.8.9 discovers `@Mod` classes
+    // on every class path entry, and this is the entry the launcher installed. A
+    // client that is recorded but not on disk would start a game without it, so a
+    // missing file stops the launch instead — and so do an empty file, a client
+    // in `mods/` (Forge loads that one itself, and attaching it here would
+    // load one mod twice) and a jar the profile's own class path already names.
+    const std::string client_jar = nebula::trim(args.string_or("clientJar"));
+    if (!client_jar.empty()) {
+      std::error_code client_error;
+      if (!std::filesystem::is_regular_file(nebula::fs_path(client_jar), client_error)) {
+        error = "the installed client jar is not there: " + client_jar;
+        return NEBULA_E_STATE;
+      }
+      const auto client_bytes =
+          std::filesystem::file_size(nebula::fs_path(client_jar), client_error);
+      if (client_error || client_bytes == 0) {
+        error = "the installed client jar cannot be read, or is empty: " + client_jar;
+        return NEBULA_E_STATE;
+      }
+      if (nebula::path_is_inside(nebula::path_join(game_dir, "mods"), client_jar)) {
+        error = "the client jar is a mod in mods/, which Forge already loads: " + client_jar;
+        return NEBULA_E_STATE;
+      }
+      for (const JsonValue& entry : classpath_value->array) {
+        if (entry.is_string() && nebula::equal_fold(entry.text, client_jar)) {
+          error = "the class path already carries the client jar: " + client_jar;
+          return NEBULA_E_STATE;
+        }
+      }
+      classpath += nebula::path_separator() == '\\' ? ";" : ":";
+      classpath += client_jar;
     }
 
     std::vector<std::string> jvm_arguments;
@@ -844,6 +927,16 @@ class Minecraft final : public nebula::Module {
     return NEBULA_OK;
   }
 
+  // The length a digest of that algorithm has. A SHA-1 is 20 bytes and a SHA-256
+  // 32, and asking for a SHA-1 with the SHA-256 length is what reported "answered
+  // without a digest" for every Mojang file the preparation hashes.
+  static bool digest_is_valid_for(const std::string& algorithm, const std::string& hex) {
+    size_t bytes = 32;
+    if (algorithm == "sha1") bytes = 20;
+    else if (algorithm == "sha512") bytes = 64;
+    return nebula::is_hex_digest(hex, bytes);
+  }
+
   int32_t digest_file(const std::string& path, const char* algorithm, std::string& hex,
                       std::string& error) const {
     std::string answer;
@@ -856,8 +949,8 @@ class Minecraft final : public nebula::Module {
     const auto document = nebula::parse_json(answer, nullptr);
     hex = nebula::lower(document && document->is_object() ? document->string_or("hex")
                                                          : std::string());
-    if (!nebula::is_hex_digest(hex)) {
-      error = "Nebula.Security answered without a digest for " + path;
+    if (!digest_is_valid_for(algorithm, hex)) {
+      error = "Nebula.Security answered without a " + std::string(algorithm) + " digest for " + path;
       return NEBULA_E_INTEGRITY;
     }
     return NEBULA_OK;
@@ -1330,6 +1423,9 @@ class Minecraft final : public nebula::Module {
       if (natives == nullptr || !natives->is_object()) continue;
       const std::string classifier = nebula::trim(natives->string_or("windows"));
       if (classifier.empty()) continue;
+      // A library the rules exclude on Windows is not one this machine loads,
+      // and its native files have no business being unpacked beside the game.
+      if (!allowed_on_windows(library)) continue;
       const JsonValue* downloads = library.get("downloads");
       const JsonValue* classifiers = downloads != nullptr ? downloads->get("classifiers") : nullptr;
       const JsonValue* artifact =
@@ -1542,7 +1638,12 @@ class Minecraft final : public nebula::Module {
       return status;
     }
 
-    // The client jar goes last in the class path: launchwrapper starts from it.
+    // The game's own jar goes last in the class path: launchwrapper starts
+    // from it. It is the Minecraft client and not the Nebula Client — the
+    // launcher's mod jar is attached separately (`clientJar`), from the client's
+    // own record — so this answer names it `gameJar`. An answer that called
+    // both of them `clientJar` handed the game its vanilla jar as the mod, and
+    // a launch then started a game with no Nebula Client at all.
     std::string jar_id = nebula::trim(merged->string_or("jar"));
     if (jar_id.empty()) jar_id = kGameVersion;
     const std::string client_jar =
@@ -1561,7 +1662,7 @@ class Minecraft final : public nebula::Module {
           ",\"assetIndex\":" + nebula::json_quote(index_id) +
           ",\"assetsDir\":" + nebula::json_quote(assets_root) +
           ",\"nativesDir\":" + nebula::json_quote(natives_dir) +
-          ",\"clientJar\":" + nebula::json_quote(client_jar) +
+          ",\"gameJar\":" + nebula::json_quote(client_jar) +
           ",\"mainClass\":" + nebula::json_quote(merged->string_or("mainClass", kLaunchMainClass)) +
           ",\"libraries\":" + std::to_string(libraries) +
           ",\"assets\":" + std::to_string(assets) +
@@ -1577,17 +1678,22 @@ class Minecraft final : public nebula::Module {
   }
 
   // java.install: the current Windows x64 Java 8 JRE from Adoptium, checked
-  // against the SHA-256 Adoptium publishes, unpacked and then started once to
-  // prove it really is Java 8.
+  // against the SHA-256 Adoptium publishes, unpacked into its own versioned
+  // folder and then started once to prove it really is Java 8.
+  //
+  // `dir` is the launcher's runtime root, not one fixed runtime: a new release
+  // becomes `runtime/jdk8u412-b08-jre` (the name Adoptium gives the archive), so
+  // an update never overwrites the runtime a running game is using, and the
+  // folder that was there before is left for the caller to retire.
   int32_t java_install(const JsonValue& args, std::string& out, std::string& error) {
-    std::string target = nebula::trim(args.string_or("dir"));
-    if (target.empty()) {
-      const std::string install = host().path("install");
-      if (install.empty()) {
-        error = "the host named no installation folder";
+    std::string root = nebula::trim(args.string_or("dir"));
+    if (root.empty()) {
+      const std::string data = host().path("data");
+      if (data.empty()) {
+        error = "the host named no data folder";
         return NEBULA_E_STATE;
       }
-      target = nebula::path_join(nebula::path_join(install, "runtime"), "jre-8");
+      root = nebula::path_join(data, "runtime");
     }
     const std::string cache = host().path("cache");
     if (cache.empty()) {
@@ -1616,19 +1722,60 @@ class Minecraft final : public nebula::Module {
       error = "the Adoptium package has no address";
       return NEBULA_E_STATE;
     }
+    if (!nebula::is_hex_digest(checksum)) {
+      // Adoptium publishes a SHA-256 for every package, and a download without
+      // one is a download this launcher cannot verify: it is refused rather than
+      // unpacked on trust.
+      error = "Adoptium published no SHA-256 for " + name;
+      return NEBULA_E_INTEGRITY;
+    }
+    if (!nebula::starts_with(link, "https://")) {
+      error = "the Adoptium package is not an https address: " + link;
+      return NEBULA_E_INTEGRITY;
+    }
     const std::string archive = nebula::path_join(cache, name);
     if (make_dir(cache, error) != NEBULA_OK) return NEBULA_E_IO;
-    std::string answer;
-    std::string download_args = "{\"url\":" + nebula::json_quote(link) +
-                                ",\"dest\":" + nebula::json_quote(archive) +
-                                ",\"sha256\":" + nebula::json_quote(checksum);
-    const int64_t size = package->integer_or("size", 0);
-    if (size > 0) download_args += ",\"size\":" + std::to_string(size);
-    download_args += "}";
-    if (bridge("Nebula.Network", "download", download_args, answer, error) != NEBULA_OK) {
-      error = "the Java 8 runtime cannot be downloaded: " + error;
-      return NEBULA_E_NETWORK;
+    // A copy from an earlier attempt that still matches the published digest is
+    // not downloaded again: the archive is 40 MB, and the check is one hash.
+    bool cached = false;
+    uint64_t archive_bytes = 0;
+    bool archive_is_dir = false;
+    if (stat_file(archive, archive_bytes, archive_is_dir) && !archive_is_dir && archive_bytes > 0) {
+      std::string present;
+      std::string digest_error;
+      if (digest_file(archive, "sha256", present, digest_error) == NEBULA_OK) {
+        cached = nebula::constant_time_equal(present, checksum);
+      }
     }
+    if (!cached) {
+      std::string answer;
+      std::string download_args = "{\"url\":" + nebula::json_quote(link) +
+                                  ",\"dest\":" + nebula::json_quote(archive) +
+                                  ",\"sha256\":" + nebula::json_quote(checksum);
+      const int64_t size = package->integer_or("size", 0);
+      if (size > 0) download_args += ",\"size\":" + std::to_string(size);
+      download_args += "}";
+      const int32_t status =
+          bridge("Nebula.Network", "download", download_args, answer, error);
+      if (status == NEBULA_E_CANCELLED) {
+        // Cancel was pressed while the bytes were arriving: the partial archive
+        // stays in the cache, and the next install resumes from it.
+        error = "the Java 8 download was cancelled";
+        return NEBULA_E_CANCELLED;
+      }
+      if (status != NEBULA_OK) {
+        error = "the Java 8 runtime cannot be downloaded: " + error;
+        return NEBULA_E_NETWORK;
+      }
+    }
+    // The archive's own name is the version: `jdk8u412-b08-jre.zip` becomes the
+    // folder `jdk8u412-b08-jre`, which is what the next `java.find` reads.
+    const std::string folder = nebula::file_name_stem(name);
+    if (folder.empty() || !nebula::path_is_inside(root, nebula::path_join(root, folder))) {
+      error = "the Adoptium package is not one this launcher can unpack: " + name;
+      return NEBULA_E_INTEGRITY;
+    }
+    const std::string target = nebula::path_join(root, folder);
     if (make_dir(target, error) != NEBULA_OK) return NEBULA_E_IO;
     std::string answer_extract;
     std::string extract_error;
@@ -1672,6 +1819,10 @@ class Minecraft final : public nebula::Module {
       }
     }
     if (home.empty()) {
+      // A folder that is not a runtime is not left behind: the next attempt
+      // would otherwise unpack into it again and fail the same way.
+      std::error_code ignored;
+      std::filesystem::remove_all(nebula::fs_path(target), ignored);
       error = "the Java 8 archive holds no java.exe";
       return NEBULA_E_INTEGRITY;
     }
@@ -1683,16 +1834,290 @@ class Minecraft final : public nebula::Module {
       error = "the downloaded Java 8 runtime cannot be used: " + error;
       return status;
     }
-    out = "{\"installed\":true,\"archive\":" + nebula::json_quote(name) + ",\"java\":" + found + "}";
+    out = "{\"installed\":true,\"archive\":" + nebula::json_quote(name) +
+          ",\"dir\":" + nebula::json_quote(target) + ",\"home\":" + nebula::json_quote(home) +
+          ",\"java\":" + found + "}";
     return NEBULA_OK;
   }
 
-  // client.install: the published Nebula Client package, whose SHA-256 comes
-  // from a signed manifest Core has already verified. The package is unpacked
-  // into the game folder — it carries mods/NebulaClient-<version>.jar and its
-  // own nebula-files.json — and the record the launcher and the mod share is
-  // written from the jar that is now on disk, never from the package's name.
+  // The Nebula jars in mods/ that are not the one a package installs. A client
+  // update used to leave the previous jar beside the new one; the package's own
+  // manifest then reported that file as "not part of this package", and the
+  // very next launch refused to start because the installation was unhealthy.
+  static std::vector<std::string> stale_client_jars(const std::string& mods,
+                                                     const std::string& keep) {
+    std::vector<std::string> stale;
+    std::error_code listing_error;
+    std::filesystem::directory_iterator entries(nebula::fs_path(mods), listing_error);
+    if (listing_error) return stale;
+    for (const auto& entry : entries) {
+      std::error_code entry_error;
+      if (!entry.is_regular_file(entry_error)) continue;
+      const std::string name = nebula::utf8_path(entry.path().filename());
+      if (!nebula::starts_with(name, "NebulaClient") || !nebula::ends_with(name, ".jar")) continue;
+      if (nebula::equal_fold(name, keep)) continue;
+      stale.push_back(nebula::utf8_path(entry.path()));
+    }
+    return stale;
+  }
+
+  // The jar files in the launcher's own client folder that are not the one this
+  // build installs. An earlier jar layout left `<version>.jar` beside the file,
+  // and two client jars in one folder is an installation no launch can decide
+  // about: the launcher attaches one of them, and Forge would see both if the
+  // other one were ever on the class path.
+  static std::vector<std::string> stale_client_jars_in(const std::string& folder,
+                                                       const std::string& keep) {
+    std::vector<std::string> stale;
+    std::error_code listing_error;
+    std::filesystem::directory_iterator entries(nebula::fs_path(folder), listing_error);
+    if (listing_error) return stale;
+    for (const auto& entry : entries) {
+      std::error_code entry_error;
+      if (!entry.is_regular_file(entry_error)) continue;
+      const std::string name = nebula::utf8_path(entry.path().filename());
+      if (!nebula::ends_with(nebula::lower(name), ".jar")) continue;
+      if (nebula::equal_fold(name, keep)) continue;
+      stale.push_back(nebula::utf8_path(entry.path()));
+    }
+    return stale;
+  }
+
+  // Whether the file at `path` is already the jar the signed manifest
+  // publishes: its SHA-256 is `digest`, and its size is the one the manifest
+  // states when it states one. A reinstall of the same release is then no
+  // download at all — the bytes on disk are the published bytes, which is why
+  // the shape check below is true of them by construction.
+  static bool installed_jar_matches(const std::string& path, const std::string& digest,
+                                    int64_t size) {
+    std::error_code filesystem_error;
+    if (!std::filesystem::is_regular_file(nebula::fs_path(path), filesystem_error)) return false;
+    const std::uintmax_t bytes = std::filesystem::file_size(nebula::fs_path(path), filesystem_error);
+    if (filesystem_error || bytes == 0) return false;
+    if (size > 0 && static_cast<int64_t>(bytes) != size) return false;
+    const std::string actual = nebula::file_digest(path, nebula::DigestKind::Sha256);
+    return nebula::constant_time_equal(actual, digest);
+  }
+
+  // The shape of a jar package, checked as a list before a byte is copied: the
+  // mod entry point, its metadata, no Minecraft classes — and nothing that
+  // belongs to the older package format. A zip that carries `nebula-files.json`
+  // or a `mods/` entry is a package, not a jar, whatever the manifest calls it.
+  static bool client_jar_shape(const JsonValue& entries, std::string& reason) {
+    bool entry_point = false;
+    bool mod_info = false;
+    bool packaged = false;
+    bool game = false;
+    for (const JsonValue& entry : entries.array) {
+      if (!entry.is_object()) continue;
+      const std::string name = entry.string_or("name");
+      if (name == "com/nebula/client/Nebula.class") entry_point = true;
+      if (name == "mcmod.info") mod_info = true;
+      if (name == "nebula-files.json" || nebula::starts_with(name, "mods/")) packaged = true;
+      if (nebula::starts_with(name, "net/minecraft/")) game = true;
+    }
+    if (packaged) {
+      reason = "the signed manifest names a jar and the download is a client package";
+      return false;
+    }
+    if (!entry_point || !mod_info) {
+      reason = "the download carries no mod entry point or no mcmod.info";
+      return false;
+    }
+    if (game) {
+      reason = "the download carries Minecraft's own classes, so it is not a mod jar";
+      return false;
+    }
+    return true;
+  }
+
+  // The one request both installers hand to Nebula.Network: the address the
+  // signed manifest states, the destination in the cache, its SHA-256 and its size
+  // when it states one. Neither installer invents an address, and neither hands
+  // the other shape's digest: the downloader checks both against the bytes it
+  // received, and refuses a file that is not the published one.
+  static std::string client_download_request(const std::string& url,
+                                            const std::string& destination,
+                                            const std::string& digest, int64_t size) {
+    std::string request = "{\"url\":" + nebula::json_quote(url) +
+                          ",\"dest\":" + nebula::json_quote(destination) +
+                          ",\"sha256\":" + nebula::json_quote(digest);
+    if (size > 0) request += ",\"size\":" + std::to_string(size);
+    request += "}";
+    return request;
+  }
+
+  // Which installer a format names: the mod jar itself, or the older package
+  // that carries it. An empty format is the package, which is what a manifest
+  // written before the field existed says; anything else is refused rather than
+  // guessed, because unpacking a jar or downloading a package is a different
+  // installation.
+  enum class ClientShape { Jar, Package };
+
+  static bool client_shape_of(const std::string& format, ClientShape& shape) {
+    const std::string normalized = nebula::lower(nebula::trim(format));
+    if (normalized.empty() || normalized == "zip") {
+      shape = ClientShape::Package;
+      return true;
+    }
+    if (normalized == "jar") {
+      shape = ClientShape::Jar;
+      return true;
+    }
+    return false;
+  }
+
+  // client.install, for the format the client publishes now: the mod jar itself.
+  // It is installed as `.nebula/client/1.8.9.jar`, the launcher's own folder,
+  // and never in `mods/`: Forge 1.8.9 discovers `@Mod` classes on every class
+  // path entry, so the launcher attaches this file to the launch command's class
+  // path instead (`launch.command`). The digest and the size are the signed
+  // manifest's, checked against the download and again against the file on disk;
+  // a reinstall of the same release finds that file in place and installs
+  // nothing.
+  int32_t client_install_jar(const JsonValue& args, std::string& out,
+                             std::string& error) const {
+    const std::string game_dir = nebula::trim(args.string_or("gameDir"));
+    const std::string url = nebula::trim(args.string_or("url"));
+    const std::string digest = nebula::lower(nebula::trim(args.string_or("sha256")));
+    const std::string version = nebula::trim(args.string_or("version"));
+    if (game_dir.empty() || url.empty() || version.empty()) {
+      error = "client.install needs the game folder, the jar's address and its version";
+      return NEBULA_E_ARGUMENT;
+    }
+    if (!nebula::is_hex_digest(digest)) {
+      error = "client.install needs the SHA-256 the signed manifest states";
+      return NEBULA_E_ARGUMENT;
+    }
+    const std::string name = nebula::starts_with(version, "v") ? version.substr(1) : version;
+    const int64_t size = args.integer_or("size", 0);
+    const std::string folder = nebula::path_join(game_dir, ".nebula/client");
+    if (make_dir(folder, error) != NEBULA_OK) return NEBULA_E_IO;
+    const std::string relative = kClientJarPath;
+    const auto target = nebula::safe_join(game_dir, relative);
+    if (!target) {
+      error = "the client jar name is not a file name";
+      return NEBULA_E_INTEGRITY;
+    }
+    // The same release is already installed: the file on disk is the jar the
+    // signed manifest describes, byte for byte, so nothing is downloaded and
+    // nothing is copied. Play on an installed client then costs no network at
+    // all, and a repaired folder gets exactly the bytes that were published.
+    if (!installed_jar_matches(*target, digest, size)) {
+      const std::string cache = host().path("cache");
+      if (cache.empty()) {
+        error = "the host named no cache folder";
+        return NEBULA_E_STATE;
+      }
+      if (make_dir(cache, error) != NEBULA_OK) return NEBULA_E_IO;
+      const std::string downloaded = nebula::path_join(cache, "nebula-client-" + name + ".jar");
+      std::string answer;
+      const std::string download_args =
+          client_download_request(url, downloaded, digest, size);
+      if (bridge("Nebula.Network", "download", download_args, answer, error) != NEBULA_OK) {
+        error = "the client jar cannot be downloaded: " + error;
+        return NEBULA_E_NETWORK;
+      }
+      JsonValue entries;
+      if (zip_entries(downloaded, entries, error) != NEBULA_OK) {
+        error = "the client jar cannot be read: " + error;
+        return NEBULA_E_INTEGRITY;
+      }
+      std::string reason;
+      if (!client_jar_shape(entries, reason)) {
+        error = reason;
+        return NEBULA_E_INTEGRITY;
+      }
+      std::string mod_info;
+      if (zip_read(downloaded, "mcmod.info", mod_info, error) != NEBULA_OK ||
+          mod_info.find("Nebula") == std::string::npos) {
+        error = "the download is not a Nebula Client jar: its mcmod.info does not name Nebula";
+        return NEBULA_E_INTEGRITY;
+      }
+      if (!copy_file(downloaded, *target, error)) return NEBULA_E_IO;
+    }
+    uint64_t bytes = 0;
+    bool directory = false;
+    if (!stat_file(*target, bytes, directory) || directory || bytes == 0) {
+      error = "the client jar was not written";
+      return NEBULA_E_IO;
+    }
+    // Neither layout that came before keeps a client beside this one: the older
+    // package installed `mods/NebulaClient-*.jar`, and the first jar layout left
+    // `.nebula/client/<other version>.jar`. Forge loads whatever is in `mods/`
+    // and whatever the class path names, so both are removed here and one
+    // installation never holds two clients.
+    for (const std::string& stale :
+         stale_client_jars(nebula::path_join(game_dir, "mods"), std::string())) {
+      std::error_code remove_error;
+      if (!std::filesystem::remove(nebula::fs_path(stale), remove_error) || remove_error) {
+        error = "an older client jar cannot be removed (close the game and try again): " + stale;
+        return NEBULA_E_IO;
+      }
+    }
+    for (const std::string& stale : stale_client_jars_in(folder, kClientJarName)) {
+      std::error_code remove_error;
+      if (!std::filesystem::remove(nebula::fs_path(stale), remove_error) || remove_error) {
+        error = "an older client jar cannot be removed (close the game and try again): " + stale;
+        return NEBULA_E_IO;
+      }
+    }
+    // The copy is the file that is on disk, so its digest is the one the record
+    // keeps. For a jar package that is also the package's digest, and both fields
+    // say so rather than one of them being invented.
+    std::string jar_digest;
+    if (digest_file(*target, "sha256", jar_digest, error) != NEBULA_OK) return NEBULA_E_INTEGRITY;
+    if (!nebula::constant_time_equal(jar_digest, digest)) {
+      error = "the installed client jar is not the file the manifest describes";
+      return NEBULA_E_INTEGRITY;
+    }
+    // The checksum manifest an integrity pass reads: a jar package has none of its
+    // own, so this states what was installed, from the file that was installed.
+    const std::string files_json =
+        "{\"schema\":1,\"client\":" + nebula::json_quote(name) + ",\"files\":[{\"path\":" +
+        nebula::json_quote(relative) + ",\"size\":" + std::to_string(bytes) +
+        ",\"sha256\":" + nebula::json_quote(jar_digest) + "}]}";
+    if (write_text(files_manifest_path(game_dir), files_json, error) != NEBULA_OK) {
+      return NEBULA_E_IO;
+    }
+    const std::string record =
+        "{\"product\":\"Nebula Client\",\"version\":" + nebula::json_quote(name) +
+        ",\"channel\":\"stable\",\"format\":\"jar\",\"jar\":" + nebula::json_quote(relative) +
+        ",\"sha256\":" + nebula::json_quote(digest) + ",\"jarSize\":" + std::to_string(bytes) +
+        ",\"jarSha256\":" + nebula::json_quote(jar_digest) + "}";
+    std::string record_answer;
+    std::string record_error;
+    if (bridge("Nebula.Storage", "record.save",
+               "{\"name\":\"client\",\"json\":" + record + "}", record_answer,
+               record_error) != NEBULA_OK) {
+      error = "the client record cannot be written: " + record_error;
+      return NEBULA_E_IO;
+    }
+    out = "{\"version\":" + nebula::json_quote(name) + ",\"format\":\"jar\",\"jar\":" +
+          nebula::json_quote(*target) + ",\"sha256\":" + nebula::json_quote(jar_digest) +
+          ",\"record\":" + record + "}";
+    return NEBULA_OK;
+  }
+
+  // client.install. The format the signed manifest names decides how the release
+  // is installed, and neither shape is ever taken for the other.
   int32_t client_install(const JsonValue& args, std::string& out, std::string& error) const {
+    ClientShape shape = ClientShape::Package;
+    if (!client_shape_of(args.string_or("format", "zip"), shape)) {
+      error = "the signed manifest names a package format this launcher cannot install: " +
+              nebula::lower(nebula::trim(args.string_or("format", "zip")));
+      return NEBULA_E_ARGUMENT;
+    }
+    if (shape == ClientShape::Jar) return client_install_jar(args, out, error);
+    return client_install_package(args, out, error);
+  }
+
+  // client.install, for the older published shape: a package that carries
+  // `.nebula/client/1.8.9.jar` and its own `nebula-files.json`. It is unpacked
+  // into the game folder, the file is installed where a jar release puts it, and
+  // the record the launcher and the mod share is written from the jar that is
+  // now on disk, never from the package's name.
+  int32_t client_install_package(const JsonValue& args, std::string& out, std::string& error) const {
     const std::string game_dir = nebula::trim(args.string_or("gameDir"));
     const std::string url = nebula::trim(args.string_or("url"));
     const std::string digest = nebula::lower(nebula::trim(args.string_or("sha256")));
@@ -1714,17 +2139,13 @@ class Minecraft final : public nebula::Module {
     const std::string name = nebula::starts_with(version, "v") ? version.substr(1) : version;
     const std::string archive = nebula::path_join(cache, "nebula-client-" + name + ".zip");
     std::string answer;
-    std::string download_args = "{\"url\":" + nebula::json_quote(url) +
-                                ",\"dest\":" + nebula::json_quote(archive) +
-                                ",\"sha256\":" + nebula::json_quote(digest);
     const int64_t size = args.integer_or("size", 0);
-    if (size > 0) download_args += ",\"size\":" + std::to_string(size);
-    download_args += "}";
+    const std::string download_args = client_download_request(url, archive, digest, size);
     if (bridge("Nebula.Network", "download", download_args, answer, error) != NEBULA_OK) {
       error = "the client package cannot be downloaded: " + error;
       return NEBULA_E_NETWORK;
     }
-    const std::string relative = "mods/NebulaClient-" + name + ".jar";
+    const std::string relative = kClientJarPath;
     // The package is checked as a list before it is unpacked: exactly the two
     // entries of the contract, each one inside the game folder, within limits.
     // This is the only point at which the check still prevents the write —
@@ -1757,30 +2178,65 @@ class Minecraft final : public nebula::Module {
       error = "the client package cannot be unpacked: " + extract_error;
       return NEBULA_E_IO;
     }
-    const std::string jar = nebula::path_join(nebula::path_join(game_dir, "mods"),
-                                              "NebulaClient-" + name + ".jar");
+    const auto directory = nebula::path_join(game_dir, ".nebula");
+    if (make_dir(directory, error) != NEBULA_OK) return NEBULA_E_IO;
+    const auto target = nebula::safe_join(game_dir, relative);
+    if (!target) {
+      error = "the client jar name is not a file name";
+      return NEBULA_E_INTEGRITY;
+    }
     uint64_t bytes = 0;
-    bool directory = false;
-    if (!stat_file(jar, bytes, directory) || directory || bytes == 0) {
+    bool is_directory = false;
+    if (!stat_file(*target, bytes, is_directory) || is_directory || bytes == 0) {
       error = "the client package holds no " + relative;
       return NEBULA_E_INTEGRITY;
     }
-    // The package ships its own checksum manifest. It is kept beside the record,
-    // where an integrity pass reads it, and the copy in the game folder's root
-    // is not left behind: the game folder belongs to the player.
-    const std::string shipped = nebula::path_join(game_dir, "nebula-files.json");
-    std::string manifest_text;
-    if (read_text(shipped, manifest_text)) {
-      const auto document = nebula::parse_json(manifest_text, nullptr);
-      if (document && document->is_object()) {
-        std::string manifest_error;
-        write_text(files_manifest_path(game_dir), manifest_text, manifest_error);
-        std::error_code ignored_error;
-        std::filesystem::remove(nebula::fs_path(shipped), ignored_error);
+    // A package replaces every layout that came before it: the older package
+    // installed `mods/NebulaClient-*.jar`, and an earlier jar layout left
+    // another `.nebula/client/*.jar`. One installation never holds two clients.
+    for (const std::string& stale :
+         stale_client_jars(nebula::path_join(game_dir, "mods"), std::string())) {
+      std::error_code remove_error;
+      if (!std::filesystem::remove(nebula::fs_path(stale), remove_error) || remove_error) {
+        error = "an older client jar cannot be removed (close the game and try again): " + stale;
+        return NEBULA_E_IO;
       }
     }
+    for (const std::string& stale :
+         stale_client_jars_in(nebula::path_join(directory, "client"), kClientJarName)) {
+      std::error_code remove_error;
+      if (!std::filesystem::remove(nebula::fs_path(stale), remove_error) || remove_error) {
+        error = "an older client jar cannot be removed (close the game and try again): " + stale;
+        return NEBULA_E_IO;
+      }
+    }
+    // The package ships its own checksum manifest. It is kept beside the record,
+    // where an integrity pass reads it, and the copy in the game folder's root
+    // is not left behind: the game folder belongs to the player. An install that
+    // could not keep it would report success and then refuse the next launch, so
+    // a package without one is not an installation this command accepts.
+    const std::string shipped = nebula::path_join(game_dir, "nebula-files.json");
+    std::string manifest_text;
+    if (!read_text(shipped, manifest_text)) {
+      error = "the client package carries no nebula-files.json";
+      return NEBULA_E_INTEGRITY;
+    }
+    const auto manifest = nebula::parse_json(manifest_text, nullptr);
+    if (!manifest || !manifest->is_object() || manifest->get("files") == nullptr) {
+      error = "the client package's nebula-files.json is not a checksum manifest";
+      return NEBULA_E_INTEGRITY;
+    }
+    std::string manifest_error;
+    if (write_text(files_manifest_path(game_dir), manifest_text, manifest_error) != NEBULA_OK) {
+      error = "the client package's checksum manifest cannot be stored: " + manifest_error;
+      return NEBULA_E_IO;
+    }
+    std::error_code ignored_error;
+    std::filesystem::remove(nebula::fs_path(shipped), ignored_error);
     std::string jar_digest;
-    if (digest_file(jar, "sha256", jar_digest, error) != NEBULA_OK) return NEBULA_E_INTEGRITY;
+    if (digest_file(*target, "sha256", jar_digest, error) != NEBULA_OK) {
+      return NEBULA_E_INTEGRITY;
+    }
     // The record the client reads (integrity/InstallRecord.java): `sha256` is the
     // package's digest and `jarSha256` is the jar's, which is what the client
     // hashes its own file against. Writing the jar's digest into `sha256` left
@@ -1788,7 +2244,8 @@ class Minecraft final : public nebula::Module {
     // reports as having no checksum at all.
     const std::string record = "{\"product\":\"Nebula Client\",\"version\":" +
                                nebula::json_quote(name) +
-                               ",\"channel\":\"stable\",\"jar\":" + nebula::json_quote(relative) +
+                               ",\"channel\":\"stable\",\"format\":\"zip\",\"jar\":" +
+                               nebula::json_quote(relative) +
                                ",\"sha256\":" + nebula::json_quote(digest) +
                                ",\"jarSize\":" + std::to_string(bytes) +
                                ",\"jarSha256\":" + nebula::json_quote(jar_digest) + "}";
@@ -1800,8 +2257,9 @@ class Minecraft final : public nebula::Module {
       error = "the client record cannot be written: " + record_error;
       return NEBULA_E_IO;
     }
-    out = "{\"version\":" + nebula::json_quote(name) + ",\"jar\":" + nebula::json_quote(jar) +
-          ",\"sha256\":" + nebula::json_quote(jar_digest) + ",\"record\":" + record + "}";
+    out = "{\"version\":" + nebula::json_quote(name) + ",\"format\":\"zip\",\"jar\":" +
+          nebula::json_quote(*target) + ",\"sha256\":" + nebula::json_quote(jar_digest) +
+          ",\"record\":" + record + "}";
     return NEBULA_OK;
   }
 
@@ -1887,27 +2345,207 @@ class Minecraft final : public nebula::Module {
     return nebula::path_join(nebula::path_join(game_dir, ".nebula"), "optifine.json");
   }
 
-  // The record is the only thing a removal trusts: a jar this launcher did not
-  // put there is never deleted, and a record whose jar changed is not an
-  // installation.
+  // The jar a record names, and only when the file on disk is still the file
+  // the record describes: a record whose jar changed is not an installation,
+  // and a deletion that trusted only the name could remove somebody else's mod.
+  static bool optifine_jar_path(const std::string& game_dir, const JsonValue& record,
+                                std::string& jar) {
+    const std::string file = nebula::trim(record.string_or("file"));
+    const std::string digest = nebula::lower(nebula::trim(record.string_or("sha256")));
+    const int64_t size = record.integer_or("size", 0);
+    if (file.empty() || !nebula::is_hex_digest(digest) || size <= 0) return false;
+    const auto target = nebula::safe_join(nebula::path_join(game_dir, "mods"), file);
+    if (!target) return false;
+    std::error_code filesystem_error;
+    if (!std::filesystem::is_regular_file(nebula::fs_path(*target), filesystem_error)) {
+      return false;
+    }
+    const auto bytes = std::filesystem::file_size(nebula::fs_path(*target), filesystem_error);
+    if (filesystem_error || bytes != static_cast<uint64_t>(size)) return false;
+    const std::string actual = nebula::file_digest(*target, nebula::DigestKind::Sha256);
+    if (!nebula::constant_time_equal(actual, digest)) return false;
+    jar = *target;
+    return true;
+  }
+
+  // The record text and the file it names, verified without touching the host:
+  // the jar has to be on disk, of the recorded size, and still hashing to the
+  // recorded digest. This is the check `optifine.ensure` answers from, and the
+  // one the module's own vectors can run on any machine.
+  static bool optifine_record_verified(const std::string& game_dir, std::string_view text,
+                                       JsonValue& record) {
+    const auto document = nebula::parse_json(text, nullptr);
+    if (!document || !document->is_object()) return false;
+    std::string jar;
+    if (!optifine_jar_path(game_dir, *document, jar)) return false;
+    record = *document;
+    return true;
+  }
+
+  // A verified record for this game is the installation a launch uses as it is:
+  // nothing has to be fetched, and the file is never downloaded twice.
+  static bool optifine_reusable(const JsonValue& record) {
+    return nebula::equal_fold(record.string_or("minecraftVersion"), kGameVersion) &&
+           !nebula::trim(record.string_or("version")).empty();
+  }
+
   bool optifine_installed(const std::string& game_dir, JsonValue& record) const {
     std::string text;
     if (!read_text(optifine_record_path(game_dir), text)) return false;
-    const auto document = nebula::parse_json(text, nullptr);
-    if (!document || !document->is_object()) return false;
-    const std::string file = nebula::trim(document->string_or("file"));
-    const std::string digest = nebula::lower(nebula::trim(document->string_or("sha256")));
-    const int64_t size = document->integer_or("size", 0);
-    if (file.empty() || !nebula::is_hex_digest(digest) || size <= 0) return false;
-    const auto jar = nebula::safe_join(nebula::path_join(game_dir, "mods"), file);
-    if (!jar) return false;
-    uint64_t bytes = 0;
-    bool directory = false;
-    if (!stat_file(*jar, bytes, directory) || directory) return false;
-    if (bytes != static_cast<uint64_t>(size)) return false;
-    const std::string actual = nebula::file_digest(*jar, nebula::DigestKind::Sha256);
-    if (!nebula::constant_time_equal(actual, digest)) return false;
-    record = *document;
+    return optifine_record_verified(game_dir, text, record);
+  }
+
+  // -------------------------------------------------------------------------
+  // OptiFine, as its own site publishes it
+  // -------------------------------------------------------------------------
+  // Every build the downloads page lists, read from the page itself: each row
+  // carries the `adloadx?f=<file>` link of one release, and the text up to the
+  // next row carries the Forge build that release names. A preview is not a
+  // release — its file starts with `preview_`, which the name parser refuses —
+  // so only the releases anybody can actually run are offered.
+  static std::vector<OptiFineBuild> optifine_builds(std::string_view page) {
+    std::vector<OptiFineBuild> builds;
+    const std::string text(page);
+    const std::string marker = "adloadx?f=";
+    size_t cursor = 0;
+    while (cursor < text.size()) {
+      const size_t row = text.find(marker, cursor);
+      if (row == std::string::npos) break;
+      size_t at = row + marker.size();
+      std::string file;
+      while (at < text.size()) {
+        const char c = text[at];
+        if (c == '"' || c == '\'' || c == '&' || c == '>' || c == ' ' || c == '\n' || c == '\r') {
+          break;
+        }
+        file += c;
+        ++at;
+      }
+      // The row's own text ends where the next row or another version begins.
+      const size_t next_row = text.find(marker, row + 1);
+      size_t end = next_row == std::string::npos ? text.size() : next_row;
+      const std::string row_text = text.substr(at, end - at);
+      int forge = 0;
+      const size_t forge_at = row_text.find("Forge ");
+      if (forge_at != std::string::npos) {
+        size_t index = forge_at + std::strlen("Forge ");
+        // The page writes the build as "#1902", and "N/A" for a build that is not
+        // for Forge at all; the '#' is part of how it writes it, not of the number.
+        while (index < row_text.size() &&
+               (row_text[index] == '#' || row_text[index] == ' ')) {
+          ++index;
+        }
+        int value = 0;
+        bool digits = false;
+        while (index < row_text.size() && row_text[index] >= '0' && row_text[index] <= '9') {
+          value = value * 10 + (row_text[index] - '0');
+          ++index;
+          digits = true;
+        }
+        // "Forge N/A" names no build, and 0 says exactly that.
+        if (digits) forge = value;
+      }
+      std::string minecraft;
+      std::string build;
+      if (!file.empty() && parse_optifine_name(file, minecraft, build)) {
+        OptiFineBuild entry;
+        entry.minecraft = minecraft;
+        entry.build = build;
+        entry.file = file;
+        entry.forge = forge;
+        builds.push_back(entry);
+      }
+      cursor = next_row == std::string::npos ? text.size() : next_row;
+    }
+    return builds;
+  }
+
+  // OptiFine's own ordering: the letter first, then the number, so M5 is newer
+  // than L5 and M6 newer than M5.
+  static bool optifine_build_newer(std::string_view a, std::string_view b) {
+    auto split = [](std::string_view text, char& letter, int& number) {
+      letter = 0;
+      number = 0;
+      if (text.empty()) return false;
+      letter = static_cast<char>(std::toupper(static_cast<unsigned char>(text[0])));
+      size_t index = 1;
+      while (index < text.size() && text[index] >= '0' && text[index] <= '9') {
+        number = number * 10 + (text[index] - '0');
+        ++index;
+      }
+      return true;
+    };
+    char left_letter = 0;
+    char right_letter = 0;
+    int left_number = 0;
+    int right_number = 0;
+    if (!split(a, left_letter, left_number) || !split(b, right_letter, right_number)) return false;
+    if (left_letter != right_letter) return left_letter > right_letter;
+    return left_number > right_number;
+  }
+
+  // The newest release for one Minecraft version that this Forge can run.
+  //
+  // A release whose row says "Forge N/A" was made for vanilla and is not a
+  // candidate for an installation that runs Forge; one that names a *newer*
+  // Forge than the installed one cannot be assumed to work either. An older one
+  // is the ordinary case — OptiFine's last 1.8.9 release names #1902 while Forge
+  // itself went on to #2318, which is the pair this launcher installs.
+  static bool optifine_choose(const std::vector<OptiFineBuild>& builds, std::string_view minecraft,
+                              int forge, OptiFineBuild& chosen, std::string& reason) {
+    bool listed = false;
+    bool names_forge = false;
+    bool newer_forge = false;
+    for (const OptiFineBuild& candidate : builds) {
+      if (!nebula::equal_fold(candidate.minecraft, minecraft)) continue;
+      listed = true;
+      if (forge > 0) {
+        if (candidate.forge <= 0) continue;
+        names_forge = true;
+        if (candidate.forge > forge) {
+          newer_forge = true;
+          continue;
+        }
+      } else if (candidate.forge > 0) {
+        names_forge = true;
+      }
+      if (chosen.file.empty() || optifine_build_newer(candidate.build, chosen.build)) {
+        chosen = candidate;
+      }
+    }
+    if (!chosen.file.empty()) return true;
+    if (!listed) {
+      reason = "the official OptiFine page lists no build for Minecraft " + std::string(minecraft);
+    } else if (forge > 0 && !names_forge) {
+      reason = "no OptiFine build for Minecraft " + std::string(minecraft) +
+               " runs with Forge: the page names it for vanilla only";
+    } else if (newer_forge) {
+      reason = "every OptiFine build for Minecraft " + std::string(minecraft) +
+               " names a newer Forge than the one installed here";
+    } else {
+      reason = "the official OptiFine page names no downloadable file for Minecraft " +
+               std::string(minecraft);
+    }
+    return false;
+  }
+
+  // The one link the ad page carries: downloadx with the token the site
+  // generated for that exact file.
+  static bool optifine_download_link(std::string_view page, std::string_view file,
+                                     std::string& link) {
+    const std::string text(page);
+    const std::string expected = "downloadx?f=" + std::string(file) + "&x=";
+    const size_t at = text.find(expected);
+    if (at == std::string::npos) return false;
+    link = kOptiFineSitePrefix + expected;
+    size_t index = at + expected.size();
+    while (index < text.size()) {
+      const char c = text[index];
+      if (c == '"' || c == '\'' || c == '>' || c == ' ' || c == '\n' || c == '\r') break;
+      link += c;
+      ++index;
+    }
+    if (link.size() <= std::strlen(kOptiFineSitePrefix) + expected.size()) return false;
     return true;
   }
 
@@ -1982,8 +2620,7 @@ class Minecraft final : public nebula::Module {
       return NEBULA_E_ARGUMENT;
     }
     JsonValue record;
-    if (optifine_installed(game_dir, record) &&
-        nebula::equal_fold(record.string_or("minecraftVersion"), kGameVersion)) {
+    if (optifine_installed(game_dir, record) && optifine_reusable(record)) {
       out = std::string("{\"installed\":true,\"copied\":false,\"version\":") +
             nebula::json_quote(record.string_or("version")) +
             ",\"file\":" + nebula::json_quote(record.string_or("file")) +
@@ -2052,8 +2689,156 @@ class Minecraft final : public nebula::Module {
     return NEBULA_OK;
   }
 
+  // What the official page offers this installation, without installing it: the
+  // version, its file, the Forge build the page names and the two addresses the
+  // download goes through. `available:false` carries the reason instead, so the
+  // window can say why rather than telling a player to go and find a file.
+  int32_t optifine_available(const JsonValue& args, std::string& out,
+                             std::string& error) const {
+    const std::string minecraft = nebula::trim(args.string_or("minecraft", kGameVersion));
+    const int forge = static_cast<int>(args.integer_or("forge", kForgeBuildNumber));
+    std::string page;
+    if (http_text(kOptiFinePageURL, 4ll << 20, page, error) != NEBULA_OK) {
+      error = "the official OptiFine page cannot be read: " + error;
+      return NEBULA_E_NETWORK;
+    }
+    OptiFineBuild chosen;
+    std::string reason;
+    if (!optifine_choose(optifine_builds(page), minecraft, forge, chosen, reason)) {
+      out = std::string("{\"available\":false,\"reason\":") + nebula::json_quote(reason) +
+            ",\"page\":" + nebula::json_quote(kOptiFinePageURL) + "}";
+      return NEBULA_OK;
+    }
+    out = std::string("{\"available\":true,\"version\":") + nebula::json_quote(chosen.build) +
+          ",\"file\":" + nebula::json_quote(chosen.file) +
+          ",\"forge\":" + std::to_string(chosen.forge) +
+          ",\"adload\":" + nebula::json_quote(kOptiFineAdPrefix + chosen.file) +
+          ",\"page\":" + nebula::json_quote(kOptiFinePageURL) + "}";
+    return NEBULA_OK;
+  }
+
+  // OptiFine for this installation, installed by the launcher itself.
+  //
+  // A verified installation answers at once and touches no network: a launch
+  // that already has its OptiFine works offline, and the file is never fetched a
+  // second time. Otherwise the official page decides what exists, the ad page of
+  // that one file gives the download link, and the install goes through the same
+  // checks and the same record as a file the player chose by hand.
+  int32_t optifine_ensure(const JsonValue& args, std::string& out, std::string& error) const {
+    const std::string game_dir = nebula::trim(args.string_or("gameDir"));
+    if (game_dir.empty()) {
+      error = "optifine.ensure needs the game folder";
+      return NEBULA_E_ARGUMENT;
+    }
+    JsonValue record;
+    if (optifine_installed(game_dir, record) && optifine_reusable(record)) {
+      out = std::string("{\"installed\":true,\"downloaded\":false,\"version\":") +
+            nebula::json_quote(record.string_or("version")) +
+            ",\"file\":" + nebula::json_quote(record.string_or("file")) +
+            ",\"sha256\":" + nebula::json_quote(record.string_or("sha256")) + "}";
+      return NEBULA_OK;
+    }
+
+    JsonValue available_args;
+    available_args.kind = JsonValue::Kind::Object;
+    set_field(available_args, "minecraft", string_value(kGameVersion));
+    JsonValue forge_value;
+    forge_value.kind = JsonValue::Kind::Number;
+    forge_value.number = kForgeBuildNumber;
+    set_field(available_args, "forge", std::move(forge_value));
+    std::string available;
+    if (int32_t status = optifine_available(available_args, available, error); status != NEBULA_OK) {
+      return status;
+    }
+    const auto choice = nebula::parse_json(available, nullptr);
+    if (!choice || !choice->is_object() || !choice->bool_or("available", false)) {
+      const std::string reason =
+          choice && choice->is_object()
+              ? choice->string_or("reason")
+              : std::string("the official OptiFine page answered nothing this launcher can use");
+      error = reason + ". The page " + kOptiFinePageURL + " states what exists for " + kGameVersion;
+      return NEBULA_E_NOT_FOUND;
+    }
+    const std::string file = choice->string_or("file");
+    const std::string version = choice->string_or("version");
+
+    std::string adload;
+    if (http_text(choice->string_or("adload"), 1ll << 20, adload, error) != NEBULA_OK) {
+      error = "the OptiFine download page for " + file + " cannot be read: " + error;
+      return NEBULA_E_NETWORK;
+    }
+    std::string link;
+    if (!optifine_download_link(adload, file, link)) {
+      error = "the OptiFine download page for " + file + " carries no download link";
+      return NEBULA_E_NOT_FOUND;
+    }
+
+    const std::string cache = host().path("cache");
+    if (cache.empty()) {
+      error = "the host named no cache folder";
+      return NEBULA_E_STATE;
+    }
+    if (make_dir(cache, error) != NEBULA_OK) return NEBULA_E_IO;
+    const std::string archive = nebula::path_join(cache, file);
+    // An earlier attempt is not trusted: the file has to arrive from this
+    // download, through the link that page generated for it.
+    remove_file(archive);
+    std::string answer;
+    if (bridge("Nebula.Network", "download",
+               "{\"url\":" + nebula::json_quote(link) + ",\"dest\":" +
+                   nebula::json_quote(archive) + "}",
+               answer, error) != NEBULA_OK) {
+      error = "OptiFine " + version + " cannot be downloaded: " + error;
+      return NEBULA_E_NETWORK;
+    }
+
+    // optifine.net publishes no checksum of its files, so the file has to prove
+    // what it is: the name the page gave it, a real jar that carries OptiFine's
+    // own classes and none of Minecraft's, and a size that is not empty. The
+    // digest this launcher computes from those bytes is what the record keeps,
+    // so every later launch verifies the installation exactly.
+    uint64_t bytes = 0;
+    bool directory = false;
+    if (!stat_file(archive, bytes, directory) || directory || bytes == 0) {
+      remove_file(archive);
+      error = "the OptiFine download is empty";
+      return NEBULA_E_INTEGRITY;
+    }
+    if (int32_t status = looks_like_optifine(archive, error); status != NEBULA_OK) {
+      remove_file(archive);
+      error = "the OptiFine download is not an OptiFine jar: " + error;
+      return NEBULA_E_INTEGRITY;
+    }
+
+    JsonValue install_args;
+    install_args.kind = JsonValue::Kind::Object;
+    set_field(install_args, "gameDir", string_value(game_dir));
+    set_field(install_args, "source", string_value(archive));
+    std::string installed;
+    if (int32_t status = optifine_install(install_args, installed, error); status != NEBULA_OK) {
+      return status;
+    }
+    // Installed is not the same as usable: the record has to name a jar that is
+    // on disk and still hashes to what was recorded, or the launch would start
+    // with half an OptiFine.
+    JsonValue fresh;
+    if (!optifine_installed(game_dir, fresh)) {
+      error = "OptiFine was installed but the file does not verify";
+      return NEBULA_E_INTEGRITY;
+    }
+    // The same shape the already-installed answer has, with `downloaded` saying
+    // what this call did: the caller refreshes its state on that, and nothing has
+    // to guess from an answer that has no such field.
+    out = std::string("{\"installed\":true,\"downloaded\":true,\"version\":") +
+          nebula::json_quote(fresh.string_or("version")) +
+          ",\"file\":" + nebula::json_quote(fresh.string_or("file")) +
+          ",\"sha256\":" + nebula::json_quote(fresh.string_or("sha256")) + "}";
+    return NEBULA_OK;
+  }
+
   // Remove takes out the jar this launcher installed and the record that named
-  // it, and nothing else: an OptiFine the player put in mods/ by hand stays.
+  // it, and nothing else: an OptiFine the player put in mods/ by hand stays,
+  // and so does any file the record names that no longer matches its digest.
   int32_t optifine_remove(const JsonValue& args, std::string& out, std::string& error) const {
     const std::string game_dir = nebula::trim(args.string_or("gameDir"));
     if (game_dir.empty()) {
@@ -2063,18 +2848,18 @@ class Minecraft final : public nebula::Module {
     std::string text;
     const std::string record_path = optifine_record_path(game_dir);
     if (!read_text(record_path, text)) {
-      out = "{\"removed\":false,\"reason\":\"this launcher installed no OptiFine\"}";
+      out = "{\"removed\":false,\"verified\":false,\"reason\":\"this launcher installed no OptiFine\"}";
       return NEBULA_OK;
     }
     const auto document = nebula::parse_json(text, nullptr);
-    const std::string file =
-        document && document->is_object() ? nebula::trim(document->string_or("file")) : std::string();
     bool removed = false;
-    if (!file.empty()) {
-      const auto jar = nebula::safe_join(nebula::path_join(game_dir, "mods"), file);
-      if (jar) {
+    bool verified = false;
+    if (document && document->is_object()) {
+      std::string jar;
+      if (optifine_jar_path(game_dir, *document, jar)) {
+        verified = true;
         std::error_code filesystem_error;
-        removed = std::filesystem::remove(nebula::fs_path(*jar), filesystem_error) &&
+        removed = std::filesystem::remove(nebula::fs_path(jar), filesystem_error) &&
                   !filesystem_error;
       }
     }
@@ -2082,7 +2867,8 @@ class Minecraft final : public nebula::Module {
     std::string remove_error;
     bridge("Nebula.Storage", "remove", "{\"path\":" + nebula::json_quote(record_path) + "}", answer,
            remove_error);
-    out = std::string("{\"removed\":") + (removed ? "true" : "false") + "}";
+    out = std::string("{\"removed\":") + (removed ? "true" : "false") +
+          ",\"verified\":" + (verified ? "true" : "false") + "}";
     return NEBULA_OK;
   }
 
@@ -2448,6 +3234,138 @@ class Minecraft final : public nebula::Module {
     note(optifine_other, "optifine-other");
     note(optifine_refusal, "optifine-refusal");
 
+    // The official downloads page, in the shape the site serves it: one row per
+    // release with its `adloadx?f=` link and the Forge build it names, and the
+    // previews listed above the release. A preview is not a release — its file
+    // starts with `preview_`, which the name parser refuses — so it is never
+    // offered as the version to install.
+    const std::string downloads_page =
+        "<h2>Minecraft 1.8.9</h2>"
+        "<a href=\"http://optifine.net/adloadx?f=preview_OptiFine_1.8.9_HD_U_M6_pre2.jar\">"
+        "Mirror</a> <a href=\"https://optifine.net/changelog?f=preview_OptiFine_1.8.9_HD_U_M6_pre2."
+        "jar\">Changelog</a></td><td>Forge #1902</td></tr>"
+        "<a href=\"http://optifine.net/adloadx?f=preview_OptiFine_1.8.9_HD_U_M6_pre1.jar\">"
+        "Mirror</a> <a href=\"https://optifine.net/changelog?f=preview_OptiFine_1.8.9_HD_U_M6_pre1."
+        "jar\">Changelog</a></td><td>Forge #1902</td></tr>"
+        "<a href=\"http://optifine.net/adloadx?f=OptiFine_1.8.9_HD_U_M5.jar\">Mirror</a> "
+        "<a href=\"https://optifine.net/changelog?f=OptiFine_1.8.9_HD_U_M5.jar\">Changelog</a>"
+        "</td><td>Forge #1902</td></tr>"
+        "<a href=\"http://optifine.net/adloadx?f=OptiFine_1.8.9_HD_U_L5.jar\">Mirror</a> "
+        "<a href=\"https://optifine.net/changelog?f=OptiFine_1.8.9_HD_U_L5.jar\">Changelog</a>"
+        "</td><td>Forge #1902</td></tr>"
+        "<h2>Minecraft 1.8.8</h2>"
+        "<a href=\"http://optifine.net/adloadx?f=OptiFine_1.8.8_HD_U_I7.jar\">Mirror</a>"
+        "</td><td>Forge #1655</td></tr>";
+    const std::vector<OptiFineBuild> optifine_page = optifine_builds(downloads_page);
+    note(optifine_page.size() == 3, "optifine-builds");
+    OptiFineBuild optifine_pick;
+    std::string optifine_reason;
+    note(optifine_choose(optifine_page, "1.8.9", kForgeBuildNumber, optifine_pick,
+                         optifine_reason) &&
+             optifine_pick.file == "OptiFine_1.8.9_HD_U_M5.jar" && optifine_pick.build == "M5" &&
+             optifine_pick.forge == 1902,
+         "optifine-select");
+    // The newest release is M5 even though the page lists a newer *preview* above
+    // it, and M5 is newer than L5 by OptiFine's own ordering.
+    note(optifine_build_newer("M5", "L5") && optifine_build_newer("M6", "M5") &&
+             !optifine_build_newer("L5", "M5") && !optifine_build_newer("M5", "M5"),
+         "optifine-order");
+    // A release that names a Forge newer than the one installed here cannot be
+    // assumed to run, so nothing is selected and the reason says why.
+    OptiFineBuild optifine_old;
+    std::string optifine_old_reason;
+    note(!optifine_choose(optifine_page, "1.8.9", 1500, optifine_old, optifine_old_reason) &&
+             optifine_old_reason.find("newer Forge") != std::string::npos,
+         "optifine-forge");
+    // A build the page names for vanilla — "Forge N/A" — is not a candidate for an
+    // installation that runs Forge.
+    const std::string vanilla_page =
+        "<h2>Minecraft 1.8.9</h2>"
+        "<a href=\"http://optifine.net/adloadx?f=OptiFine_1.8.9_HD_U_M5.jar\">Mirror</a>"
+        "</td><td>Forge N/A</td></tr>";
+    OptiFineBuild optifine_vanilla;
+    std::string optifine_vanilla_reason;
+    note(!optifine_choose(optifine_builds(vanilla_page), "1.8.9", kForgeBuildNumber,
+                          optifine_vanilla, optifine_vanilla_reason) &&
+             optifine_vanilla_reason.find("runs with Forge") != std::string::npos,
+         "optifine-vanilla");
+    // A Minecraft version the page does not list at all.
+    OptiFineBuild optifine_none;
+    std::string optifine_none_reason;
+    note(!optifine_choose(optifine_page, "1.7.10", kForgeBuildNumber, optifine_none,
+                          optifine_none_reason) &&
+             optifine_none_reason.find("no build for Minecraft 1.7.10") != std::string::npos,
+         "optifine-missing");
+    // The ad page of one file, and the link the site generates for it.
+    const std::string adload_page =
+        "<a href=\"https://optifine.net/downloadx?f=OptiFine_1.8.9_HD_U_M5.jar&x="
+        "326883effaf7ef50544e6cb16619a738\">Download</a>";
+    std::string optifine_link;
+    note(optifine_download_link(adload_page, "OptiFine_1.8.9_HD_U_M5.jar", optifine_link) &&
+             optifine_link ==
+                 "https://optifine.net/downloadx?f=OptiFine_1.8.9_HD_U_M5.jar&x="
+                 "326883effaf7ef50544e6cb16619a738",
+         "optifine-link");
+    note(!optifine_download_link(adload_page, "OptiFine_1.8.9_HD_U_M4.jar", optifine_link) &&
+             !optifine_download_link("<p>no link here</p>", "OptiFine_1.8.9_HD_U_M5.jar",
+                                     optifine_link),
+         "optifine-no-link");
+
+    // An installation that verifies is what `optifine.ensure` answers from
+    // without a request: the record has to name a jar that is on disk, of the
+    // recorded size and digest, and that record has to be for this game — which
+    // is why a launch with OptiFine works offline and the file is fetched once.
+    std::error_code optifine_ignored;
+    const std::string optifine_root =
+        nebula::path_join(nebula::utf8_path(std::filesystem::temp_directory_path()),
+                          "nebula-optifine-selftest");
+    std::filesystem::remove_all(nebula::fs_path(optifine_root), optifine_ignored);
+    std::filesystem::create_directories(
+        nebula::fs_path(nebula::path_join(optifine_root, "mods")), optifine_ignored);
+    const std::string optifine_mod =
+        nebula::path_join(nebula::path_join(optifine_root, "mods"), "OptiFine_1.8.9_HD_U_M5.jar");
+    {
+      std::ofstream stream(nebula::fs_path(optifine_mod), std::ios::binary | std::ios::trunc);
+      stream << "optifine jar";
+    }
+    const std::string optifine_mod_digest =
+        nebula::file_digest(optifine_mod, nebula::DigestKind::Sha256);
+    const std::string optifine_record_text =
+        "{\"minecraftVersion\":\"1.8.9\",\"version\":\"M5\","
+        "\"file\":\"OptiFine_1.8.9_HD_U_M5.jar\",\"sha256\":" +
+        nebula::json_quote(optifine_mod_digest) + ",\"size\":12}";
+    JsonValue optifine_state;
+    note(optifine_record_verified(optifine_root, optifine_record_text, optifine_state) &&
+             optifine_reusable(optifine_state) &&
+             optifine_state.string_or("version") == "M5",
+         "optifine-installed");
+    // A record whose digest is not the file's is not an installation: the launch
+    // installs the file again rather than running a jar nobody verified.
+    const std::string optifine_tampered =
+        "{\"minecraftVersion\":\"1.8.9\",\"version\":\"M5\","
+        "\"file\":\"OptiFine_1.8.9_HD_U_M5.jar\",\"sha256\":" +
+        nebula::json_quote(std::string(64, '0')) + ",\"size\":12}";
+    JsonValue optifine_bad;
+    note(!optifine_record_verified(optifine_root, optifine_tampered, optifine_bad),
+         "optifine-record-mismatch");
+    // The same file with a record for another game is not reused: 1.8.9 is the
+    // only version this launcher runs.
+    const std::string optifine_other_record =
+        "{\"minecraftVersion\":\"1.12.2\",\"version\":\"G5\","
+        "\"file\":\"OptiFine_1.8.9_HD_U_M5.jar\",\"sha256\":" +
+        nebula::json_quote(optifine_mod_digest) + ",\"size\":12}";
+    JsonValue optifine_other_value;
+    note(optifine_record_verified(optifine_root, optifine_other_record, optifine_other_value) &&
+             !optifine_reusable(optifine_other_value),
+         "optifine-other-game");
+    std::filesystem::remove_all(nebula::fs_path(optifine_root), optifine_ignored);
+
+    // A 32-bit Java 8 cannot take the heap this launcher starts the game with.
+    const bool java64 =
+        java_is_64bit("java version \"1.8.0_391\"\nJava HotSpot(TM) 64-Bit Server VM") &&
+        !java_is_64bit("java version \"1.8.0_391\"\nJava HotSpot(TM) Client VM");
+    note(java64, "java-64bit");
+
     // The client package's own manifest: a clean installation, a changed file, a
     // missing file, a Nebula jar the manifest does not name, a manifest that is
     // not JSON and one that names a path outside the game folder. Every case is
@@ -2498,6 +3416,31 @@ class Minecraft final : public nebula::Module {
     FilesReport escaping;
     const bool files_escape = check_files(root, escaping, files_error) == NEBULA_OK &&
                               escaping.status == "mismatch" && escaping.mismatched == 1;
+    // The client update removes the previous jar, and only that one: a file
+    // that merely lives in mods/ is the player's.
+    const auto stale = stale_client_jars(nebula::path_join(root, "mods"),
+                                          "NebulaClient-1.0.0.jar");
+    const bool stale_ok =
+        stale.size() == 1 && nebula::ends_with(stale[0], "NebulaClient-0.9.0.jar");
+    // A removal trusts a record only when the jar still matches it: a record
+    // that names a file whose digest changed is not an installation to delete.
+    const std::string optifine_jar =
+        nebula::path_join(nebula::path_join(root, "mods"), "OptiFine_1.8.9_HD_U_M5.jar");
+    write_file(optifine_jar, "optifine jar");
+    const std::string optifine_digest =
+        nebula::file_digest(optifine_jar, nebula::DigestKind::Sha256);
+    const auto optifine_record = nebula::parse_json(
+        "{\"file\":\"OptiFine_1.8.9_HD_U_M5.jar\",\"sha256\":" +
+            nebula::json_quote(optifine_digest) + ",\"size\":12}",
+        nullptr);
+    std::string verified_jar;
+    const bool optifine_verified =
+        optifine_record && optifine_jar_path(root, *optifine_record, verified_jar) &&
+        verified_jar == optifine_jar;
+    write_file(optifine_jar, "changed bytes");
+    std::string rejected_jar;
+    const bool optifine_rejected =
+        optifine_record && !optifine_jar_path(root, *optifine_record, rejected_jar);
     std::filesystem::remove_all(nebula::fs_path(root), ignored);
     note(files_clean, "files-clean");
     note(files_changed, "files-changed");
@@ -2505,6 +3448,179 @@ class Minecraft final : public nebula::Module {
     note(files_extra, "files-extra");
     note(files_broken, "files-broken");
     note(files_escape, "files-escape");
+    note(stale_ok, "client-stale");
+
+    // A jar package is the mod itself: entry point, metadata, no Minecraft
+    // classes. A package that carries `nebula-files.json` or a `mods/` entry is
+    // the older shape and is not a jar, whatever the manifest calls it; a jar
+    // without the entry point is not this client.
+    const auto jar_entries = nebula::parse_json(
+        "[{\"name\":\"com/nebula/client/Nebula.class\"},{\"name\":\"mcmod.info\"},"
+        "{\"name\":\"com/nebula/client/core/Brand.class\"}]",
+        nullptr);
+    const auto package_entries = nebula::parse_json(
+        "[{\"name\":\"nebula-files.json\"},{\"name\":\"mods/NebulaClient-1.0.0.jar\"}]",
+        nullptr);
+    const auto game_entries = nebula::parse_json(
+        "[{\"name\":\"com/nebula/client/Nebula.class\"},{\"name\":\"mcmod.info\"},"
+        "{\"name\":\"net/minecraft/client/Minecraft.class\"}]",
+        nullptr);
+    const auto stub_entries = nebula::parse_json("[{\"name\":\"mcmod.info\"}]", nullptr);
+    std::string shape_reason;
+    note(jar_entries && client_jar_shape(*jar_entries, shape_reason), "client-jar-shape");
+    note(package_entries && !client_jar_shape(*package_entries, shape_reason) &&
+             shape_reason.find("client package") != std::string::npos,
+         "client-jar-refuses-package");
+    note(game_entries && !client_jar_shape(*game_entries, shape_reason) &&
+             shape_reason.find("Minecraft") != std::string::npos,
+         "client-jar-refuses-game");
+    note(stub_entries && !client_jar_shape(*stub_entries, shape_reason),
+         "client-jar-refuses-stub");
+
+    // The installed client is one file in the launcher's own folder, never a mod
+    // in `mods/`: a reinstall of the same release downloads nothing (the file
+    // on disk is the published jar), and a different byte, another size or no
+    // file at all is not that file and is installed again.
+    const std::string client_root =
+        nebula::path_join(temp_root, "nebula-minecraft-client-selftest");
+    std::filesystem::remove_all(nebula::fs_path(client_root), ignored);
+    std::filesystem::create_directories(nebula::fs_path(nebula::path_join(client_root, "mods")),
+                                        ignored);
+    std::filesystem::create_directories(
+        nebula::fs_path(nebula::path_join(client_root, ".nebula/client")), ignored);
+    const std::string installed_jar = nebula::path_join(client_root, kClientJarPath);
+    write_file(installed_jar, "the client jar");
+    const std::string installed_digest =
+        nebula::file_digest(installed_jar, nebula::DigestKind::Sha256);
+    const bool client_reinstall =
+        installed_jar_matches(installed_jar, installed_digest, 14) &&
+        installed_jar_matches(installed_jar, installed_digest, 0) &&
+        !installed_jar_matches(installed_jar, std::string(64, '0'), 14) &&
+        !installed_jar_matches(installed_jar, installed_digest, 15) &&
+        !installed_jar_matches(nebula::path_join(client_root, "absent.jar"), installed_digest, 14);
+    note(client_reinstall, "client-reinstall");
+    // An update from the first jar layout leaves `<version>.jar` in the
+    // launcher's own folder; it is removed, and the file it installs is not.
+    write_file(nebula::path_join(client_root, ".nebula/client/1.0.0.jar"), "older version");
+    const auto older_client_jars =
+        stale_client_jars_in(nebula::path_join(client_root, ".nebula/client"), kClientJarName);
+    note(older_client_jars.size() == 1 &&
+             nebula::ends_with(older_client_jars[0], "1.0.0.jar"),
+         "client-stale-folder");
+
+    // The launch command attaches the installed jar to the class path, after the
+    // profile's own entries, and refuses a client that is empty, that is a mod
+    // in `mods/` or that the class path already names — the game would load
+    // that one twice, or start without a client at all.
+    const std::string game_jar = nebula::path_join(client_root, "versions/1.8.9/1.8.9.jar");
+    std::filesystem::create_directories(
+        nebula::fs_path(nebula::path_join(client_root, "versions/1.8.9")), ignored);
+    write_file(game_jar, "minecraft");
+    write_file(nebula::path_join(client_root, "mods/NebulaClient-0.9.0.jar"), "older client");
+    auto launch_document = [&client_root, &game_jar](const std::vector<std::string>& entries,
+                                                    const std::string& client) {
+      JsonValue classpath_entries;
+      classpath_entries.kind = JsonValue::Kind::Array;
+      classpath_entries.array.push_back(string_value(game_jar));
+      for (const std::string& entry : entries) {
+        classpath_entries.array.push_back(string_value(entry));
+      }
+      JsonValue document;
+      document.kind = JsonValue::Kind::Object;
+      document.object.emplace_back("java", string_value("java"));
+      document.object.emplace_back("gameDir", string_value(client_root));
+      document.object.emplace_back("assetsDir",
+                                   string_value(nebula::path_join(client_root, "assets")));
+      document.object.emplace_back("classpath", std::move(classpath_entries));
+      if (!client.empty()) document.object.emplace_back("clientJar", string_value(client));
+      return document;
+    };
+    std::string launched;
+    std::string launch_error;
+    const bool launch_attached =
+        launch_command(launch_document({}, installed_jar), launched, launch_error) == NEBULA_OK;
+    // The one `-cp` value carries the game's own jar first and the client jar
+    // after it: launchwrapper starts from the first entry, and Forge then finds
+    // the mod on the last one. Searching the JSON text for a quoted path would
+    // find neither, because the class path is one argument, not one per jar.
+    const auto launched_document = nebula::parse_json(launched, nullptr);
+    const JsonValue* argv = launched_document && launched_document->is_object()
+                                ? launched_document->get("argv")
+                                : nullptr;
+    std::string launch_classpath;
+    if (argv != nullptr && argv->is_array()) {
+      for (size_t i = 0; i + 1 < argv->array.size(); ++i) {
+        if (argv->array[i].is_string() && argv->array[i].text == "-cp" &&
+            argv->array[i + 1].is_string()) {
+          launch_classpath = argv->array[i + 1].text;
+          break;
+        }
+      }
+    }
+    const size_t game_in_classpath = launch_classpath.find(game_jar);
+    const size_t client_in_classpath = launch_classpath.find(installed_jar);
+    note(launch_attached && !launch_classpath.empty() &&
+             game_in_classpath != std::string::npos &&
+             client_in_classpath != std::string::npos &&
+             game_in_classpath < client_in_classpath &&
+             nebula::ends_with(launch_classpath, installed_jar),
+         "launch-client-jar");
+    std::string refused_launch;
+    const bool launch_refusals =
+        launch_command(launch_document({}, nebula::path_join(client_root,
+                                                            "mods/NebulaClient-0.9.0.jar")),
+                       refused_launch, launch_error) == NEBULA_E_STATE &&
+        launch_command(launch_document({installed_jar}, installed_jar), refused_launch,
+                       launch_error) == NEBULA_E_STATE &&
+        launch_command(launch_document({}, nebula::path_join(client_root, "absent.jar")),
+                       refused_launch, launch_error) == NEBULA_E_STATE;
+    note(launch_refusals, "launch-client-jar-refusal");
+    // The format the signed manifest names decides which installer runs, and the
+    // two shapes are never taken for the other: `jar` is the released
+    // 1.8.9.jar downloaded and installed as it is, `zip` is the older package.
+    // An empty format is a package, which is what a manifest written before the
+    // field existed says, and any other value is refused rather than guessed.
+    ClientShape shape = ClientShape::Package;
+    note(client_shape_of("jar", shape) && shape == ClientShape::Jar, "client-format-jar");
+    note(client_shape_of("zip", shape) && shape == ClientShape::Package, "client-format-zip");
+    note(client_shape_of("", shape) && shape == ClientShape::Package &&
+             !client_shape_of("tar", shape) && !client_shape_of("JAR.gz", shape),
+         "client-format-refused");
+    // The request the downloader is given is the published one: the address of
+    // 1.8.9.jar, its size and its SHA-256 as the release measured them after
+    // uploading the asset, and the file the launcher installs — never a path in
+    // `mods/`, and never the older ZIP's address or digest.
+    const std::string published_url =
+        "https://installer.nebula.xyz.ci:39079/client/stable/1.8.9.jar";
+    const std::string published_digest =
+        "b7b72fae02f7a340f2ef77fa754c2640b790649f9d938c9401030ff9b385b4e0";
+    const std::string jar_destination = nebula::path_join(client_root, kClientJarPath);
+    const auto download_request = nebula::parse_json(
+        client_download_request(published_url, jar_destination, published_digest, 180489), nullptr);
+    note(download_request && download_request->string_or("url") == published_url &&
+             download_request->string_or("dest") == jar_destination &&
+             download_request->string_or("sha256") == published_digest &&
+             download_request->integer_or("size", 0) == 180489 &&
+             jar_destination.find("mods") == std::string::npos &&
+             nebula::ends_with(jar_destination, ".nebula/client/1.8.9.jar"),
+         "client-jar-download");
+    std::filesystem::remove_all(nebula::fs_path(client_root), ignored);
+    // A SHA-1 is 40 hex characters and a SHA-256 64. The preparation hashes
+    // Mojang's metadata with SHA-1, and checking that against the SHA-256 length
+    // is what reported "Nebula.Security answered without a digest".
+    note(digest_is_valid_for("sha1", std::string(40, 'a')) &&
+             !digest_is_valid_for("sha1", std::string(64, 'a')) &&
+             digest_is_valid_for("sha256", std::string(64, 'a')) &&
+             !digest_is_valid_for("sha256", std::string(40, 'a')),
+         "digest-length");
+    note(optifine_verified, "optifine-record");
+    note(optifine_rejected, "optifine-record-mismatch");
+    // The Adoptium archive's own name is the runtime folder: an install must
+    // never reuse one fixed name, or an update would overwrite the runtime a
+    // running game is using.
+    note(nebula::file_name_stem("jdk8u412-b08-jre.zip") == "jdk8u412-b08-jre" &&
+             nebula::file_name_stem("jdk8u412-b08-jre.tar.gz") == "jdk8u412-b08-jre.tar",
+         "java-folder");
     if (!failed.empty()) {
       error = "failed: " + failed;
       return NEBULA_E_INTEGRITY;

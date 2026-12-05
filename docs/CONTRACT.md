@@ -4,7 +4,7 @@ Three independent repositories, three jobs, one direction:
 
 ```
 Nebula Installer  ──installs──►  Nebula Launcher  ──installs──►  Nebula Client
-<install dir>                     <gamedir>                       <gamedir>/mods
+<install dir>                     <gamedir>                       <gamedir>/.nebula/client
 ```
 
 * **Installer** puts the launcher on disk. It does not install the client, Java,
@@ -45,7 +45,11 @@ field, so a client package can never be applied as a launcher update.
 ```
 
 A client manifest is the same document with `"component": "client"`, no
-`entrypoint` (a mod jar is not executable), and `key_id: "client-release-1"`.
+`entrypoint` (a mod jar is not executable), `key_id: "client-release-1"`, and
+`"format": "jar"` with a `package.url` that names the mod jar
+(`…/client/stable/1.8.9.jar`, with that jar's size and SHA-256). A client
+manifest with `"format": "zip"` is the older shape, and is installed as a packed
+tree.
 
 | Field | Launcher | Client |
 | --- | --- | --- |
@@ -115,48 +119,87 @@ existing installation without touching anything else.
 
 ```
 <gamedir>/                        %APPDATA%\.nebula by default, changeable in the launcher
-├── mods/
-│   └── NebulaClient-1.0.0.jar    installed and updated by the launcher
 ├── .nebula/
+│   ├── client/
+│   │   └── 1.8.9.jar             the Nebula Client — installed and updated by the launcher
 │   ├── client.json               the launcher's client record (version, jar, digest)
-│   └── client-files.json         the package's checksum manifest, kept
-├── libraries/ assets/ versions/  filled by the launcher from Mojang and Forge
+│   └── client-files.json         the checksum manifest of what was installed
+├── mods/                         the player's own mods — the launcher puts no client here
+├── libraries/ assets/            filled by the launcher from Mojang and Forge
+├── versions/
+│   ├── 1.8.9/1.8.9.jar           the vanilla Minecraft client, not the Nebula Client
+│   └── 1.8.9-forge/1.8.9-forge.json   Forge's own profile
 ├── config/nebula/                the client's settings and profiles — user data
-├── saves/ screenshots/ options.txt   the game's, and the player's
-└── versions/1.8.9-forge/1.8.9-forge.json   Forge's own profile
+└── saves/ screenshots/ options.txt   the game's, and the player's
 ```
 
 The game directory is deliberately not the install folder. The installer owns the
 install folder and replaces the launcher in it; the game directory belongs to the
 player and is never part of an installation transaction.
 
-## The client package
+## The client release
+
+A GitHub release publishes three assets, and one of them is signed:
 
 ```
-nebula-files.json                 checksums, written after the jar
-mods/NebulaClient-<version>.jar   the mod
+client-manifest.json                  the signed manifest (schema 2, component client)
+nebula-client-<version>.zip            the ZIP, carrying the jar at the path below
+1.8.9.jar                              the jar itself, the file the manifest names
 ```
 
-The launcher downloads it, verifies the archive's SHA-256 against the signed
-manifest, unpacks it into `<gamedir>/.nebula-client-staging`, verifies every entry
-against `nebula-files.json`, and only then moves the jar into `mods/` and writes
-the record. A package that fails any check installs nothing.
+The manifest names the jar, so the launcher installs that file; the ZIP is the
+other asset of the same release, it carries exactly
+`.nebula/client/1.8.9.jar` and `nebula-files.json` (never
+`mods/NebulaClient-<version>.jar`), and the jar inside it is byte-identical to
+the published `1.8.9.jar`. A ZIP that carries the older `mods/` entry is refused
+by `Nebula.Network` `zip.check` as "an entry is outside the release contract",
+which is what an install of a stale package reports.
 
-An installed client whose version and jar digest already match the manifest is not
-downloaded again: "do not download what is already verified" is a property of the
-installer, not a hope.
+The signed manifest's `package.format` says which shape a client release has, and
+the launcher installs by that statement — never by the file's name or extension:
+
+```
+format: jar                          format: zip
+1.8.9.jar                            nebula-files.json
+  the mod itself                     .nebula/client/1.8.9.jar
+```
+
+A jar is the mod itself: `com/nebula/client/Nebula.class`, `mcmod.info` that names
+Nebula, no `net/minecraft/` classes. A zip is the older package, which carries the
+jar inside it. Either way the file lands as
+`<gamedir>/.nebula/client/1.8.9.jar`. That file is the Nebula Client for
+Minecraft 1.8.9 and never a vanilla Minecraft jar — the game's own jar stays in
+`versions/1.8.9/1.8.9.jar`. It is not copied into `mods/` either: the launcher
+attaches it to the class path of the launch command (`clientJar`), and Forge 1.8.9
+discovers `@Mod` classes on every class path entry.
+
+The launcher downloads it, verifies the SHA-256 (and the size, when the manifest
+names one) against the signed manifest, checks a jar's shape and `mcmod.info`
+before a byte is copied, unpacks a zip into `<gamedir>/.nebula-client-staging` and
+verifies every entry against its `nebula-files.json`, and only then writes
+`.nebula/client/1.8.9.jar`, the record and `.nebula/client-files.json`. A release
+that fails any check installs nothing.
+
+An installation that already holds the published jar is not downloaded again: its
+SHA-256 and size are compared with the manifest first, so a reinstall of the same
+release, and a Play on an installed client, transfer no bytes at all. An update
+also removes what an earlier layout left behind — `mods/NebulaClient-*.jar` and
+any other `.nebula/client/*.jar` — so one installation never holds two clients
+that Forge would both load.
 
 ## Updating
 
 | What | Who applies it | What it touches |
 | --- | --- | --- |
 | The launcher | the launcher itself (`launcher-manifest.json`) | files inside `<install dir>`; the running `Nebula.exe` is renamed aside and swept next start |
-| The client | the launcher (`client-manifest.json`) | `mods/NebulaClient-*.jar`, `.nebula/client.json`, `.nebula/client-files.json` |
+| The client | the launcher (`client-manifest.json`) | `.nebula/client/1.8.9.jar`, `.nebula/client.json`, `.nebula/client-files.json` |
 | Minecraft / Forge / assets | the launcher, from Mojang's and Forge's own metadata | `libraries/`, `assets/`, `versions/` |
 
 Nothing else is a target. `config/`, `saves/`, `screenshots/`, `options.txt` and
-any other mod in `mods/` are never touched by an update, because no package
-contains them and the launcher deletes only files matching `NebulaClient-*.jar`.
+any other mod in `mods/` are never touched by an update: no release contains
+them, and the only files the launcher deletes are a client jar an earlier layout
+left in `mods/` (matching `NebulaClient-*.jar`) and an older
+`.nebula/client/*.jar`.
 
 An update is refused when the signature, the key id, the component, the channel,
 the package size or the package digest does not match. A failed update leaves the

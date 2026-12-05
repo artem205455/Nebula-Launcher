@@ -67,9 +67,14 @@ belongs to the client's release and is a setting in the launcher
 
 | Path | Written by | Read by |
 | --- | --- | --- |
-| `nebula-client-<v>.zip` → `mods/NebulaClient-<v>.jar`, `nebula-files.json` | Client (`nebulaClientPackage`) | Launcher (`Nebula.Minecraft` `client.install`), Client (`IntegrityChecker`) |
+| `1.8.9.jar` (`format: jar`) or `nebula-client-<v>.zip` → `.nebula/client/1.8.9.jar`, `nebula-files.json` (`format: zip`) | Client (`nebulaClientJar`, `nebulaClientPackage`) | Launcher (`Nebula.Minecraft` `client.install`), Client (`IntegrityChecker`) |
+| `<gamedir>/.nebula/client/1.8.9.jar` | Launcher | Forge 1.8.9, from the class path the launcher builds |
 | `<gamedir>/.nebula/client.json` | Launcher | Client (`InstallRecord`) |
-| `<gamedir>/.nebula/client-files.json` | Launcher (a copy of the package's manifest) | Client (`IntegrityChecker`) |
+| `<gamedir>/.nebula/client-files.json` | Launcher (from the release, or from the installed jar) | Client (`IntegrityChecker`) |
+
+`1.8.9.jar` is the Nebula Client for Minecraft 1.8.9 and not a vanilla
+Minecraft jar: the game's own jar is `versions/1.8.9/1.8.9.jar`, which the
+preparation puts in the class path for launchwrapper.
 
 `client.json` fields, as the client reads them (`InstallRecord`):
 
@@ -92,10 +97,10 @@ and names exactly what the archive carries.
 
 ## 5. What an archive may carry
 
-A client package is two entries and nothing else:
+A client release is two entries and nothing else:
 
 ```
-mods/NebulaClient-<version>.jar
+.nebula/client/1.8.9.jar
 nebula-files.json
 ```
 
@@ -110,7 +115,7 @@ files, too many bytes). The client's preflight refuses the same things.
 | --- | --- | --- |
 | `<install>/Nebula.exe`, `NebulaUpdater.exe`, the modules | Installer | the installer's update (through `NebulaUpdater.exe`) |
 | `<install>/.nebula/install.json` | Installer | the installer's update |
-| `<gamedir>/mods/NebulaClient-*.jar`, `.nebula/client*.json` | Launcher | a client update |
+| `<gamedir>/.nebula/client/1.8.9.jar`, `.nebula/client*.json` | Launcher | a client update |
 | `<gamedir>/libraries`, `assets`, `versions` | Launcher | never (not in a package) |
 | `<gamedir>/config/nebula/**` | Client | never |
 | `<gamedir>/saves`, `screenshots`, `options.txt` | the game | never |
@@ -128,7 +133,7 @@ they are never written into a document:
 | --- | --- | --- |
 | `skinsBaseUrl` | `https://nebula.xyz.ci/api/skins` | the Skins API, on the product's main domain |
 | `clientReleaseUrl` | `https://installer.nebula.xyz.ci:39079/client/stable/client-manifest.json` | the client's release |
-| `clientKey` | empty | the public half of `client-release-1` (base64) |
+| `clientKey` | the public half the Client repository publishes as `CLIENT_PUBKEY` | the key a client release is verified with |
 | `launcherReleaseUrl` | `https://installer.nebula.xyz.ci:39079/launcher/stable/launcher-manifest.json` | the launcher's own release |
 | `launcherKey` | the public half of `launcher-release-1` | its key |
 
@@ -141,9 +146,22 @@ distribution host — a cosmetic image whose address names that host is refused,
 the client's own check says so.
 
 `clientKey` is the value of the Client repository's `CLIENT_PUBKEY` **variable**
-(not a secret): paste it, base64 as it is, into `launcher.json`. It is not in any
-source file, and nothing here invents one; a build without it refuses a client
-update with a sentence instead of trusting nothing.
+(not a secret). The launcher embeds that public key — it is the constant a
+published release is signed against, and `.gitleaks.toml` records it — so a build
+with no setting verifies a client release already. The setting exists to trust a
+different pair without a new build: paste the variable, base64 as it is, into
+`launcher.json`, and it wins over the embedded one.
+
+The product signs **both** components with one key pair today, so the embedded
+client key and the launcher key are the same 32 bytes; the manifests are told
+apart by their `component` field, which is inside the signed bytes, and `key_id`
+is only a label (`client-release-1` names the document, not another private key).
+The two constants stay separate because the day the client gets its own pair is a
+one-line change in `Nebula.Core` rather than a settings file every player would
+have to edit. An earlier revision of this page said the opposite, and a build made
+from it refused the published client release with "its signature does not
+verify"; `release-live` in the selftest now pins the published manifest against
+the embedded key, so a wrong key fails the build instead of a player's launcher.
 
 ## 8. What proves the agreement
 

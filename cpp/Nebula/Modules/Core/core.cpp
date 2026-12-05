@@ -30,6 +30,7 @@
 #include "hash.hpp"
 #include "text.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -37,6 +38,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <string>
@@ -96,10 +98,17 @@ const char kLauncherManifestURL[] =
 // carries. A public key is not a secret, and shipping it is what lets the
 // launcher verify its own update without a setting a player would have to find.
 const char kLauncherReleaseKey[] = "QRLwl4JbczGKMglqb0FinCIuM6VvGzaxt+k0jiac1zI=";
-// The public half of `client-release-1`, written by the client's release tool.
-// It is embedded for the same reason and is the default of `clientKey`: a build
-// that names no key still verifies a client release, and a build that names
-// another key in its settings still trusts that one instead.
+// The public key a client release is verified with: the value the Nebula-Client
+// repository publishes as its `CLIENT_PUBKEY` variable, and the one its own
+// release workflow verifies every published `client-manifest.json` with before
+// it uploads it.
+//
+// It is the same 32 bytes as `kLauncherReleaseKey` above, and that is the
+// product's arrangement, not a copy-paste: one key pair signs both components
+// today, and the manifests are told apart by their `component` field, which is
+// inside the signed bytes. `key_id` is a label, so `client-release-1` names the
+// document rather than a different private key. The two constants stay separate
+// so that the day the client gets its own pair is a one-line change here.
 const char kClientReleaseKey[] = "QRLwl4JbczGKMglqb0FinCIuM6VvGzaxt+k0jiac1zI=";
 // The manifest schema the installer writes and understands (`manifest.SupportedSchema`),
 // so a release of a newer format is refused here as well rather than verified
@@ -156,21 +165,97 @@ JsonValue text_value(std::string text) {
 // compiled where a process is started, so a Linux build has no dead helper.
 #ifdef _WIN32
 std::string quote_argument(std::string_view argument) {
-  if (!argument.empty() && argument.find_first_of(" \t\"") == std::string_view::npos) {
+  if (!argument.empty() && argument.find_first_of(" \t\"") == std::string_view::npos &&
+      argument.back() != '\\') {
     return std::string(argument);
   }
   std::string out = "\"";
+  size_t backslashes = 0;
   for (char c : argument) {
-    if (c == '"') {
-      out += "\\\"";
-    } else {
-      out += c;
+    if (c == '\\') {
+      ++backslashes;
+      continue;
     }
+    if (c == '"') {
+      // The backslashes before a quote are doubled, and the quote is escaped:
+      // this is the rule CreateProcess parses a command line with.
+      out.append(backslashes * 2 + 1, '\\');
+      out += '"';
+      backslashes = 0;
+      continue;
+    }
+    out.append(backslashes, '\\');
+    backslashes = 0;
+    out += c;
   }
-  out += "\"";
+  // A trailing backslash would escape the closing quote, so it is doubled.
+  out.append(backslashes * 2, '\\');
+  out += '"';
   return out;
 }
 #endif
+
+// The client a run starts from: the version the installed record names and the
+// digest of the jar itself.
+//
+// A client record carries two digests. `sha256` is the package's — the digest of
+// the whole zip the manifest signs — and `jarSha256` is the installed jar's. A
+// check hashes one file, so the jar's is the only one a step may hand it; an
+// older record that has `sha256` alone is read as the jar's, which is what
+// `discover_client` does with it too. A record that names neither is not an
+// installation: the run installs the release instead of working from it.
+bool installed_client_of(const JsonValue& client, std::string& version, std::string& digest) {
+  version = nebula::trim(client.string_or("version"));
+  digest = nebula::lower(nebula::trim(client.string_or("jarSha256")));
+  if (!nebula::is_hex_digest(digest)) {
+    digest = nebula::lower(nebula::trim(client.string_or("sha256")));
+  }
+  return !version.empty() && nebula::is_hex_digest(digest);
+}
+
+// The client jar a launch attaches to the class path: the record's own `jar`,
+// resolved inside the game folder. An older installation kept the client in
+// `mods/`, where Forge 1.8.9 discovers it itself — attaching that same file
+// again would load one mod twice — so that layout adds nothing here. A record
+// that names no jar is not an installation either.
+std::string launch_client_jar(const std::string& game_dir, const JsonValue& client) {
+  const std::string relative = nebula::trim(client.string_or("jar"));
+  if (relative.empty()) return std::string();
+  if (nebula::starts_with(relative, "mods/") || nebula::starts_with(relative, "mods\\")) {
+    return std::string();
+  }
+  const auto joined = nebula::safe_join(game_dir, relative);
+  return joined ? *joined : std::string();
+}
+
+// The launch command's `clientJar`, taken from the installed client's own
+// record: the one field `Nebula.Minecraft launch.command` appends to the class
+// path. A launch that did not set it started a game without the Nebula Client,
+// and one that named the game's own jar there handed Forge the vanilla file.
+bool attach_client_jar(JsonValue& document, const std::string& game_dir,
+                       const JsonValue& client) {
+  const std::string jar = launch_client_jar(game_dir, client);
+  if (jar.empty()) return false;
+  set_field(document, "clientJar", text_value(jar));
+  return true;
+}
+
+// The values a run needs from a checked release: the version the manifest names
+// and its package's address, digest, size and format. The state keeps the
+// manifest's own `package` object, so this is the one place that reads it, and an
+// entry without one means "no package" rather than a guess. The format is the
+// signed statement of the shape: `jar` is the mod itself, `zip` the older package.
+bool release_package_of(const JsonValue& info, std::string& version, std::string& url,
+                        std::string& digest, int64_t& size, std::string& format) {
+  version = nebula::trim(info.string_or("latest"));
+  const JsonValue* package = info.get("package");
+  if (package == nullptr || !package->is_object()) return false;
+  url = nebula::trim(package->string_or("url"));
+  digest = nebula::lower(nebula::trim(package->string_or("sha256")));
+  size = package->integer_or("size", 0);
+  format = nebula::lower(nebula::trim(package->string_or("format", "zip")));
+  return !version.empty() && !url.empty() && nebula::is_hex_digest(digest);
+}
 
 class Core final : public nebula::Module {
  public:
@@ -197,6 +282,22 @@ class Core final : public nebula::Module {
     return value;
   }
 
+  void start() override {
+    // The two progress streams the window draws: the bytes of a download and
+    // Minecraft's own preparation. The window polls the state, so these events
+    // only update it; they never draw anything themselves.
+    host().subscribe("net:progress", &Core::net_progress_event, this);
+    host().subscribe("mc:progress", &Core::mc_progress_event, this);
+  }
+
+  static void NEBULA_CALL net_progress_event(void* user, NebulaStr, NebulaStr json) {
+    if (user != nullptr) static_cast<Core*>(user)->on_net_progress(nebula::view(json));
+  }
+
+  static void NEBULA_CALL mc_progress_event(void* user, NebulaStr, NebulaStr json) {
+    if (user != nullptr) static_cast<Core*>(user)->on_mc_progress(nebula::view(json));
+  }
+
   int32_t handle(const std::string& command, const std::string& args, std::string& out,
                  std::string& error) override {
     if (command == "selftest") return selftest(out, error);
@@ -206,10 +307,11 @@ class Core final : public nebula::Module {
     }
     if (command == "run.cancel") {
       cancel_requested_ = true;
-      // The step that is running is Nebula.Minecraft's preparation: it stops
-      // between two files rather than finishing an installation nobody wants.
+      // Two things can be running: Nebula.Minecraft's preparation, which stops
+      // between two files, and a download, which now stops inside the transfer.
       std::string answer;
       host().call("Nebula.Minecraft", "mc.cancel", "{}", answer);
+      host().call("Nebula.Network", "net.cancel", "{}", answer);
       out = status_json();
       return NEBULA_OK;
     }
@@ -314,6 +416,28 @@ class Core final : public nebula::Module {
   }
   static JsonValue integer_value(long long amount) {
     return number_value(static_cast<double>(amount));
+  }
+
+  // The request `client.install` sends for a verified release: the game folder
+  // and the values the signed manifest states — the version, the address, the
+  // digest, the size and the format. Nothing is invented here: the address is the
+  // one the signed document names, and the format is what decides whether the
+  // launcher downloads the jar itself or unpacks a package. A release that names
+  // `jar` is downloaded as `1.8.9.jar` and installed at
+  // `.nebula/client/1.8.9.jar`; one that names `zip` is unpacked into the same
+  // path.
+  static std::string client_install_request(const std::string& game_dir,
+                                            const std::string& version, const std::string& url,
+                                            const std::string& digest, int64_t size,
+                                            const std::string& format) {
+    JsonValue request = object_value();
+    set_field(request, "gameDir", text_value(game_dir));
+    set_field(request, "url", text_value(url));
+    set_field(request, "sha256", text_value(digest));
+    set_field(request, "version", text_value(version));
+    if (!format.empty()) set_field(request, "format", text_value(format));
+    if (size > 0) set_field(request, "size", integer_value(size));
+    return nebula::json_write(request);
   }
 
   // The settings with the defaults and the clamps this launcher states, from
@@ -441,22 +565,38 @@ class Core final : public nebula::Module {
     return refresh_locked(error);
   }
 
-  // The Java this machine has: the one the player pinned, the runtime the
-  // launcher installed, then JAVA_HOME. Every candidate is started, so a Java
-  // 17 on the machine is refused with its own version rather than used.
+  // The Java this machine has: the one the player pinned, the runtimes the
+  // launcher installed itself, then JAVA_HOME. Every candidate is started, so a
+  // Java 17 on the machine is refused with its own version rather than used.
   JsonValue discover_java() const {
     JsonValue java = object_value();
     std::string candidate = nebula::trim(settings_.string_or("javaPath"));
-    const std::string install = host().path("install");
-    if (candidate.empty() && !install.empty()) {
-      candidate = nebula::path_join(nebula::path_join(install, "runtime"), "jre-8");
-    }
+    const std::string data = host().path("data");
     std::string problem;
     std::string path;
     std::string version;
     bool found = false;
     std::vector<std::string> candidates;
     if (!candidate.empty()) candidates.push_back(candidate);
+    // Every managed runtime, newest folder name first: an install is its own
+    // versioned folder, so a recorded javaPath that no longer exists is not the
+    // end of discovery.
+    if (!data.empty()) {
+      const std::string runtime = nebula::path_join(data, "runtime");
+      std::vector<std::string> managed;
+      std::error_code listing;
+      for (const auto& entry :
+           std::filesystem::directory_iterator(nebula::fs_path(runtime), listing)) {
+        if (listing) break;
+        std::error_code kind_error;
+        if (!entry.is_directory(kind_error)) continue;
+        managed.push_back(nebula::utf8_path(entry.path()));
+      }
+      // Reversed lexical order: jdk8u412 sorts after jdk8u402, and `jre-8` from
+      // an older build is still a candidate when nothing else is there.
+      std::sort(managed.begin(), managed.end());
+      for (auto it = managed.rbegin(); it != managed.rend(); ++it) candidates.push_back(*it);
+    }
     if (const char* home = std::getenv("JAVA_HOME")) {
       const std::string text = nebula::trim(home);
       if (!text.empty()) candidates.push_back(text);
@@ -616,9 +756,9 @@ class Core final : public nebula::Module {
     const std::string known_file = known != nullptr ? known->string_or("file") : std::string();
     std::string detail;
     if (mode == "forge-optifine" && !installed) {
-      detail = "OptiFine is not installed: open the official page, download " +
-               (known_file.empty() ? std::string("the file") : known_file) +
-               " and choose it here";
+      detail = "OptiFine is not installed yet: the launcher downloads " +
+               (known_file.empty() ? std::string("the official file") : known_file) +
+               " from optifine.net when a Forge + OptiFine launch starts";
     } else if (mode == "forge-optifine") {
       detail = "OptiFine " + document->string_or("version") + " is installed and verified";
     } else if (installed) {
@@ -773,6 +913,11 @@ class Core final : public nebula::Module {
     set_field(document, "lastLaunch", last_launch_);
     set_field(document, "servers", servers_view());
     set_field(document, "update", update_);
+    // The updater waits for this process: once it has been started, the window
+    // closes so the files it has loaded are free to be replaced. It was emitted
+    // as an event and nothing in the window path listened, so an update never
+    // took effect while the launcher stayed open.
+    set_field(document, "quit", bool_value(quit_requested_));
     set_field(document, "account", account_view_locked());
     set_field(document, "accounts", accounts_);
     set_field(document, "signIn", sign_in_document_locked());
@@ -866,21 +1011,23 @@ class Core final : public nebula::Module {
   }
 
   // One Java 8 install, shared by the Java 8 button and by the run's java step.
-  // The runtime lands in this launcher's own folder — never in the game folder —
-  // and the path Adoptium's archive answered with is saved as the player's Java,
-  // so a restart of the launcher finds it without asking the network again.
+  // The runtime lands in the launcher's own data folder — the place the Go
+  // launcher used, and never the install folder the installer owns — and the
+  // path Adoptium's archive answered with is saved as the player's Java, so a
+  // restart finds it without asking the network again. Every install is its own
+  // versioned folder, and an older managed runtime is removed once the new one
+  // is in use.
   std::string install_java(std::string& failure) {
-    const std::string install = host().path("install");
-    if (install.empty()) {
-      failure = "the launcher's own folder is not known: Java 8 cannot be installed";
+    const std::string data = host().path("data");
+    if (data.empty()) {
+      failure = "the launcher's data folder is not known: Java 8 cannot be installed";
       return {};
     }
-    const std::string target =
-        nebula::path_join(nebula::path_join(install, "runtime"), "jre-8");
+    const std::string runtime = nebula::path_join(data, "runtime");
     std::string answer;
     std::string error;
     if (module_call("Nebula.Minecraft", "java.install",
-                    "{\"dir\":" + nebula::json_quote(target) + "}", answer, error) !=
+                    "{\"dir\":" + nebula::json_quote(runtime) + "}", answer, error) !=
         NEBULA_OK) {
       failure = error;
       return {};
@@ -905,7 +1052,50 @@ class Core final : public nebula::Module {
                 settings_error;
       return {};
     }
+    prune_runtimes(runtime, path);
     return path;
+  }
+
+  // Removes the managed runtimes the new one replaced. Only a folder under the
+  // launcher's own runtime root that holds a java.exe is a target, the runtime
+  // just installed is never one, and a folder a running game has open is left
+  // with a warning rather than failing the install.
+  void prune_runtimes(const std::string& root, const std::string& keep) const {
+    const std::string home = nebula::parent_path(nebula::parent_path(keep));
+    if (home.empty() || home == root || !nebula::path_is_inside(root, home)) return;
+    auto looks_like_runtime = [](const std::string& dir) {
+      std::error_code stat_error;
+      const std::string exe = nebula::path_join(nebula::path_join(dir, "bin"), "java.exe");
+      if (std::filesystem::is_regular_file(nebula::fs_path(exe), stat_error)) return true;
+      std::error_code listing;
+      for (const auto& child :
+           std::filesystem::directory_iterator(nebula::fs_path(dir), listing)) {
+        if (listing) break;
+        std::error_code kind_error;
+        if (!child.is_directory(kind_error)) continue;
+        const std::string nested = nebula::path_join(
+            nebula::path_join(nebula::utf8_path(child.path()), "bin"), "java.exe");
+        std::error_code nested_error;
+        if (std::filesystem::is_regular_file(nebula::fs_path(nested), nested_error)) return true;
+      }
+      return false;
+    };
+    std::error_code error;
+    for (const auto& entry : std::filesystem::directory_iterator(nebula::fs_path(root), error)) {
+      if (error) break;
+      std::error_code kind_error;
+      if (!entry.is_directory(kind_error)) continue;
+      const std::string candidate = nebula::utf8_path(entry.path());
+      if (nebula::equal_fold(candidate, home)) continue;
+      if (nebula::path_is_inside(candidate, home)) continue;
+      if (!looks_like_runtime(candidate)) continue;
+      std::error_code remove_error;
+      std::filesystem::remove_all(nebula::fs_path(candidate), remove_error);
+      if (remove_error) {
+        host().warn("java: an older runtime could not be removed: " + candidate + " (" +
+                    remove_error.message() + ")");
+      }
+    }
   }
 
   int32_t java_install(std::string& out, std::string& error) {
@@ -1093,7 +1283,6 @@ class Core final : public nebula::Module {
       }
       sign_in_state_ = "waiting";
       sign_in_detail_ = "the browser is open: finish the sign-in there";
-      sign_in_cancel_ = false;
     }
     void* task = host().post("core:signin", &Core::sign_in_task, this);
     {
@@ -1134,9 +1323,14 @@ class Core final : public nebula::Module {
         failure = "the verifier cannot be generated";
         break;
       }
-      // The state is drawn from the verifier's own random bytes: it is
-      // unguessable, one per attempt, and never reused.
-      const std::string state = challenge.substr(0, challenge.size() < 24 ? challenge.size() : 24);
+      // The state is its own unguessable value, generated with the verifier and
+      // never shown beside the code challenge: a callback is trusted only when
+      // the state this attempt holds is the one Microsoft echoed back.
+      const std::string state = pkce_document ? pkce_document->string_or("state") : std::string();
+      if (state.empty()) {
+        failure = "the sign-in state cannot be generated";
+        break;
+      }
       std::string listener;
       if (call_auth("loopback.start", "{\"port\":0}", listener, failure) != NEBULA_OK) break;
       const auto listener_document = nebula::parse_json(listener, nullptr);
@@ -1250,17 +1444,17 @@ class Core final : public nebula::Module {
     {
       std::lock_guard<std::mutex> lock(state_mutex_);
       waiting = sign_in_state_ == "waiting";
-      sign_in_cancel_ = true;
+      if (waiting) {
+        sign_in_detail_ = "cancelling the sign-in";
+      }
     }
     if (waiting) {
       // The listener is closed, so a code that arrives afterwards has nowhere
-      // to come back to, and the attempt ends on its own sentence.
+      // to come back to. The state stays "waiting" until the worker's wait
+      // returns, so a second sign-in cannot start on top of the first one.
       std::string answer;
       std::string stop_error;
       call_auth("loopback.stop", "{}", answer, stop_error);
-      std::lock_guard<std::mutex> lock(state_mutex_);
-      sign_in_state_ = "idle";
-      sign_in_detail_ = "the sign-in was cancelled";
     }
     out = state_json();
     host().emit("core:state", out);
@@ -2400,7 +2594,8 @@ class Core final : public nebula::Module {
   }
 
   // The mode decides what is in mods/ before the game starts: plain Forge must
-  // not run a patched game, and Forge + OptiFine must have the file.
+  // not run a patched game, and Forge + OptiFine must have the file — installed
+  // by this launcher from the official site, not fetched by the player by hand.
   bool sync_optifine(std::string& failure) {
     std::string mode;
     {
@@ -2418,7 +2613,12 @@ class Core final : public nebula::Module {
       }
       return true;
     }
-    if (module_call("Nebula.Minecraft", "optifine.info",
+    // One command for both cases: it answers at once from a verified record, and
+    // otherwise takes the file from optifine.net, checks it and installs it. What
+    // it refuses with is the reason — a page that cannot be read, a build the
+    // page does not list, a download that is not an OptiFine jar — and never a
+    // sentence telling the player to go and find a file.
+    if (module_call("Nebula.Minecraft", "optifine.ensure",
                     "{\"gameDir\":" + nebula::json_quote(game_dir_lockfree()) + "}", answer,
                     error) != NEBULA_OK) {
       failure = error;
@@ -2426,10 +2626,16 @@ class Core final : public nebula::Module {
     }
     const auto document = nebula::parse_json(answer, nullptr);
     if (!document || !document->bool_or("installed", false)) {
-      failure =
-          "OptiFine is not installed: open the official page, download the file and choose it on "
-          "the Versions page";
+      failure = "OptiFine could not be installed: the launcher's own answer named no installation";
       return false;
+    }
+    // The OptiFine card reads this state: a launch that has just installed the
+    // file must not leave it saying "not installed" until something else
+    // refreshes. An answer that says it was already there changes nothing.
+    if (document->bool_or("downloaded", false)) {
+      std::string ignored;
+      refresh_locked(ignored);
+      host().emit("core:state", state_json());
     }
     return true;
   }
@@ -2554,7 +2760,10 @@ class Core final : public nebula::Module {
     }
     JsonValue request = object_value();
     set_field(request, "gameDir", text_value(game_dir_lockfree()));
-    for (const char* field : {"url", "sha256", "version"}) {
+    // Every value the window sent is passed on, `format` included: the signed
+    // manifest decides how the release is installed, and a jar release sent
+    // without it is installed through the package path and refused.
+    for (const char* field : {"url", "sha256", "version", "format"}) {
       const JsonValue* value = args.get(field);
       if (value != nullptr) set_field(request, field, *value);
     }
@@ -2746,6 +2955,26 @@ class Core final : public nebula::Module {
     return out;
   }
 
+  // What a release document is, and what was checked against it, in one line
+  // that is safe to log and to carry in the state: the schema, component and
+  // version it names, the length and the SHA-256 of the canonical bytes this
+  // launcher built from it, how long the signature is, and which public key was
+  // used. Nothing secret is in it — the document is published, and the key is a
+  // public half this repository carries on purpose — and it is what tells "the
+  // signature does not verify" apart from "this is not the document it should
+  // be" without a debugger.
+  std::string release_diagnostic(const JsonValue& document, const std::string& key,
+                                 const std::string& signature) const {
+    const std::string payload = release_payload(document);
+    std::string text = "schema=" + std::to_string(document.integer_or("schema", 0));
+    text += " component=" + nebula::lower(nebula::trim(document.string_or("component")));
+    text += " version=" + nebula::trim(document.string_or("version"));
+    text += " payload=" + std::to_string(payload.size()) + "B/" + nebula::Sha256::hex(payload);
+    text += " signature=" + std::to_string(release_hex(signature).size() / 2) + "B";
+    text += " key=" + nebula::trim(key);
+    return text;
+  }
+
   // A release check is a network round trip, so it runs on a posted worker and
   // answers at once: the window keeps drawing while the manifest is fetched, and
   // the state it polls carries the answer when the check is done. Fetching on the
@@ -2886,7 +3115,15 @@ class Core final : public nebula::Module {
                                 ",\"message\":" + nebula::json_quote(release_payload(*document)) +
                                 "}";
     if (module_call("Nebula.Security", "verify", request, verified, verify_error) != NEBULA_OK) {
+      // What was checked, in one line that is safe to log: a "does not verify"
+      // with no facts is a sentence nobody can act on, and the facts are all
+      // public — the document's own fields, the length and hash of the bytes
+      // this launcher built from them, and the public key it used.
+      const std::string diagnostic = release_diagnostic(*document, key, signature);
+      host().warn("release: the " + component + " manifest's signature does not verify (" +
+                  diagnostic + ")");
       set_field(info, "message", text_value("the release manifest's signature does not verify"));
+      set_field(info, "diagnostic", text_value(diagnostic));
       set_update(component, info);
       error = "the release manifest's signature does not verify";
       return NEBULA_E_INTEGRITY;
@@ -2924,9 +3161,22 @@ class Core final : public nebula::Module {
     return NEBULA_OK;
   }
 
+  // Writes one component's section into the state's release document.
+  //
+  // The document has to be an object *before* the first write: `set_field` fills
+  // `.object` and never sets the kind, so a default `JsonValue` kept `Kind::Null`
+  // while holding entries — and `JsonValue::get` returns nullptr for anything
+  // that is not an object, while `json_write` writes it as `null`. That is how a
+  // release that was checked and verified still looked like one with no package,
+  // both to this module and to the window.
+  static void put_update(JsonValue& update, const std::string& component, JsonValue info) {
+    if (!update.is_object()) update = object_value();
+    set_field(update, component, std::move(info));
+  }
+
   void set_update(const std::string& component, JsonValue info) {
     std::lock_guard<std::mutex> lock(state_mutex_);
-    set_field(update_, component, std::move(info));
+    put_update(update_, component, std::move(info));
   }
 
   int32_t http_get(const std::string& url, int64_t max_bytes, std::string& body,
@@ -2947,16 +3197,31 @@ class Core final : public nebula::Module {
     return NEBULA_OK;
   }
 
-  // Apply downloads the package, checks the SHA-256 the signed manifest states,
-  // and hands the replacement to NebulaUpdater.exe: the files that are running
-  // cannot be replaced from inside the launcher itself, and the updater waits
-  // for this process to exit before it swaps them.
+  // A version becomes part of a file name in the cache, so it is restricted to
+  // the characters a release number has: a value carrying a separator or ".."
+  // would be a path, and a path from a window has no business being one.
+  static bool safe_version(std::string_view version) {
+    if (version.empty() || version.size() > 64) return false;
+    for (char c : version) {
+      const bool allowed = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
+                           (c >= 'A' && c <= 'Z') || c == '.' || c == '-' || c == '_';
+      if (!allowed) return false;
+    }
+    return version != "." && version != "..";
+  }
+
+  // Apply downloads the package on a worker, checks the SHA-256 the signed
+  // manifest states, and hands the replacement to NebulaUpdater.exe: the files
+  // that are running cannot be replaced from inside the launcher itself, and
+  // the updater waits for this process to exit before it swaps them. The
+  // download used to run on the thread that asked for it, which froze the
+  // window for its whole duration; the progress card shows it now.
   int32_t update_apply(const JsonValue& args, std::string& out, std::string& error) {
     if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
     const std::string url = nebula::trim(args.string_or("url"));
     const std::string digest = nebula::lower(nebula::trim(args.string_or("sha256")));
     const std::string version = nebula::trim(args.string_or("version"));
-    if (url.empty() || version.empty() || !nebula::is_hex_digest(digest)) {
+    if (url.empty() || !nebula::is_hex_digest(digest) || !safe_version(version)) {
       error = "update.apply needs the package's address, its SHA-256 and its version";
       return NEBULA_E_ARGUMENT;
     }
@@ -2967,8 +3232,58 @@ class Core final : public nebula::Module {
       error = "NebulaUpdater.exe is not in the installation folder";
       return NEBULA_E_STATE;
     }
-    std::string package = nebula::path_join(host().path("cache"), "nebula-launcher-" + version + ".zip");
+    {
+      std::lock_guard<std::mutex> lock(run_mutex_);
+      if (job_busy_ || running_) {
+        error = "the launcher is busy";
+        return NEBULA_E_STATE;
+      }
+    }
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      job_args_ = args;
+    }
     begin_job("launcher", "downloading launcher " + version);
+    if (host().post("core:launcher-update", &Core::launcher_update_task, this) == nullptr) {
+      end_job(false, "the launcher update cannot be started");
+      error = "the launcher update cannot be started";
+      return NEBULA_E_STATE;
+    }
+    out = state_json();
+    return NEBULA_OK;
+  }
+
+  static void NEBULA_CALL launcher_update_task(void* user) {
+    if (user == nullptr) return;
+    static_cast<Core*>(user)->run_launcher_update();
+  }
+
+  void run_launcher_update() {
+    JsonValue args;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      args = job_args_;
+    }
+    const std::string url = nebula::trim(args.string_or("url"));
+    const std::string digest = nebula::lower(nebula::trim(args.string_or("sha256")));
+    const std::string version = nebula::trim(args.string_or("version"));
+    if (url.empty() || !nebula::is_hex_digest(digest) || !safe_version(version)) {
+      const std::string message = "the launcher package's address, digest or version is not usable";
+      end_job(false, message);
+      host().emit("core:error",
+                  "{\"code\":\"update\",\"message\":" + nebula::json_quote(message) + "}");
+      return;
+    }
+    const std::string install = host().path("install");
+    const std::string cache = host().path("cache");
+    if (install.empty() || cache.empty()) {
+      const std::string message = "the launcher's folders are not known";
+      end_job(false, message);
+      host().emit("core:error",
+                  "{\"code\":\"update\",\"message\":" + nebula::json_quote(message) + "}");
+      return;
+    }
+    const std::string package = nebula::path_join(cache, "nebula-launcher-" + version + ".zip");
     std::string download_args = "{\"url\":" + nebula::json_quote(url) +
                                 ",\"dest\":" + nebula::json_quote(package) +
                                 ",\"sha256\":" + nebula::json_quote(digest);
@@ -2982,31 +3297,44 @@ class Core final : public nebula::Module {
     if (module_call("Nebula.Network", "download", download_args, answer, download_error) !=
         NEBULA_OK) {
       end_job(false, download_error);
-      error = "the launcher package cannot be downloaded: " + download_error;
-      return NEBULA_E_NETWORK;
+      host().emit("core:error",
+                  "{\"code\":\"update\",\"message\":" + nebula::json_quote(download_error) + "}");
+      return;
     }
     end_job(true, "the launcher package is downloaded");
 #ifdef _WIN32
-    const std::string command_line = "\"" + updater + "\" --package \"" + package +
-                                     "\" --install \"" + install + "\" --version \"" + version +
-                                     "\" --wait-pid " + std::to_string(GetCurrentProcessId());
-    STARTUPINFOA startup{};
+    const std::string command_line =
+        "\"" + nebula::path_join(install, "NebulaUpdater.exe") + "\" --package \"" + package +
+        "\" --install \"" + install + "\" --version \"" + version + "\" --sha256 \"" + digest +
+        "\" --backup --wait-pid " + std::to_string(GetCurrentProcessId());
+    // CreateProcessW may write into the command line buffer, so it is a mutable
+    // wide string here and not a const one.
+    std::wstring wide_command = to_wide(command_line);
+    STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
-    if (!CreateProcessA(nullptr, const_cast<char*>(command_line.c_str()), nullptr, nullptr, FALSE, 0,
-                        nullptr, nullptr, &startup, &process)) {
-      error = "NebulaUpdater.exe cannot be started (error " +
-              std::to_string(GetLastError()) + ")";
-      return NEBULA_E_STATE;
+    if (wide_command.empty() ||
+        !CreateProcessW(nullptr, wide_command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr,
+                        &startup, &process)) {
+      const std::string message =
+          "NebulaUpdater.exe cannot be started (error " + std::to_string(GetLastError()) + ")";
+      end_job(false, message);
+      host().emit("core:error",
+                  "{\"code\":\"update\",\"message\":" + nebula::json_quote(message) + "}");
+      return;
     }
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
-    out = "{\"started\":true,\"version\":" + nebula::json_quote(version) + "}";
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      quit_requested_ = true;
+    }
     host().emit("core:quit", "{\"restart\":true}");
-    return NEBULA_OK;
 #else
-    error = "the update replaces files with CreateProcessW; this build is not Windows";
-    return NEBULA_E_UNSUPPORTED;
+    const std::string message = "the update replaces files with CreateProcessW; this build is not Windows";
+    end_job(false, message);
+    host().emit("core:error",
+                "{\"code\":\"update\",\"message\":" + nebula::json_quote(message) + "}");
 #endif
   }
 
@@ -3118,6 +3446,70 @@ class Core final : public nebula::Module {
     host().emit("core:progress", status_json());
   }
 
+  // Maps one job's own percentage onto the bar. A run's step owns a share of
+  // the five-step bar; a job started from a button owns the whole bar. The steps
+  // that download (Java 8 and the client package) report their own bytes; a step
+  // with nothing to report simply leaves the bar where the previous one put it.
+  void apply_progress(int percent, std::string detail, bool preparation) {
+    if (percent < 0) percent = 0;
+    if (percent > 100) percent = 100;
+    double target = -1.0;
+    {
+      std::lock_guard<std::mutex> lock(run_mutex_);
+      if (running_) {
+        // A download belongs to the step that started it: Java 8, the client
+        // package and OptiFine (which the preparation installs) are different
+        // shares of the bar, and a preparation reports its own percentage
+        // through another event.
+        const bool step_matches = preparation
+                                      ? step_name_ == "prepare"
+                                      : (step_name_ == "java" || step_name_ == "client" ||
+                                         step_name_ == "prepare");
+        if (step_matches) {
+          target = step_base_ + (step_share_ * percent / 100.0);
+        }
+      } else if (job_busy_) {
+        const bool stage_matches =
+            preparation ? stage_ == "prepare"
+                        : (stage_ == "java" || stage_ == "client" || stage_ == "launcher");
+        if (stage_matches) target = 1.0 + (97.0 * percent / 100.0);
+      }
+      if (target < 0.0) return;
+      if (target > 100.0) target = 100.0;
+      if (target < percent_) target = percent_;
+      percent_ = target;
+      detail_ = std::move(detail);
+    }
+    host().emit("core:progress", status_json());
+  }
+
+  // The bytes of a download, from Nebula.Network.
+  void on_net_progress(std::string_view json) {
+    const auto document = nebula::parse_json(json, nullptr);
+    if (!document || !document->is_object()) return;
+    const int percent = static_cast<int>(document->integer_or("percent", -1));
+    if (percent < 0) return;
+    const std::string destination = document->string_or("destination");
+    std::string detail = "downloading";
+    if (!destination.empty()) detail += " " + nebula::base_name(destination);
+    detail += " — " + std::to_string(percent) + "%";
+    apply_progress(percent, std::move(detail), false);
+  }
+
+  // The stages of Minecraft's own preparation, from Nebula.Minecraft.
+  void on_mc_progress(std::string_view json) {
+    const auto document = nebula::parse_json(json, nullptr);
+    if (!document || !document->is_object()) return;
+    const double value = document->number_or("percent", -1.0);
+    if (value < 0.0) return;
+    const std::string stage = document->string_or("stage");
+    const std::string what = document->string_or("detail");
+    std::string detail = "preparing ";
+    detail += stage.empty() ? "Minecraft" : stage;
+    if (!what.empty()) detail += " — " + what;
+    apply_progress(static_cast<int>(value), std::move(detail), true);
+  }
+
   // The arguments the five steps work from: the window may name them, and
   // anything it does not is the launcher's own — the settings, the account and
   // the installed client. The Minecraft token is read from the vault here, kept
@@ -3144,8 +3536,7 @@ class Core final : public nebula::Module {
       token = nebula::trim(account_.string_or("minecraft"));
       uuid = nebula::trim(account_.string_or("uuid"));
       account_type = nebula::lower(nebula::trim(account_.string_or("accountType")));
-      client_version = nebula::trim(client_.string_or("version"));
-      client_digest = nebula::trim(client_.string_or("sha256"));
+      installed_client_of(client_, client_version, client_digest);
       memory = settings_.integer_or("memoryMB", 2048);
       width = settings_.integer_or("windowWidth", 854);
       height = settings_.integer_or("windowHeight", 480);
@@ -3212,13 +3603,12 @@ class Core final : public nebula::Module {
 
   int32_t run_start(const JsonValue& args, std::string& out, std::string& error) {
     if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
-    if (needs_renewal()) run_refresh();
     // A launch asks nothing of any service beyond the account: the product is
     // free, a Nebula Account and a Microsoft account both start here, and no
-    // ticket stands between the button and the game.
-    // The arguments are built before the slot is taken: the account and the
-    // settings are read under their own lock, and the run slot is a short one.
-    const JsonValue launch = launch_arguments(args);
+    // ticket stands between the button and the game. The account and the
+    // settings are read on the worker, after a renewal if one is needed: a
+    // token refresh on this thread would freeze the window for as long as
+    // Microsoft takes to answer.
     {
       std::lock_guard<std::mutex> lock(run_mutex_);
       if (running_) {
@@ -3229,7 +3619,7 @@ class Core final : public nebula::Module {
         error = "the launcher is busy with another job";
         return NEBULA_E_STATE;
       }
-      launch_args_ = launch;
+      run_args_ = args;
       running_ = true;
       failed_ = false;
       job_busy_ = false;
@@ -3262,16 +3652,36 @@ class Core final : public nebula::Module {
     double percent = 0;
     std::string failure;
     bool ok = true;
+    // The session is renewed before the command line is built, on this worker:
+    // a dead Microsoft token would be a game that cannot join a server, and the
+    // refresh is a network round trip the window must not wait for.
+    if (needs_renewal()) run_refresh();
+    JsonValue given;
+    {
+      std::lock_guard<std::mutex> lock(run_mutex_);
+      given = run_args_;
+    }
+    launch_args_ = launch_arguments(given);
     for (const Step& step : kSteps) {
       if (cancel_requested_) {
         failure = "the run was cancelled";
         ok = false;
         break;
       }
+      {
+        std::lock_guard<std::mutex> lock(run_mutex_);
+        step_name_ = step.name;
+        step_base_ = percent;
+        step_share_ = step.share;
+      }
       publish(step.name, percent, "starting");
       const std::string result = run_step(step.name, failure);
       if (!result.empty()) {
-        failure = result;
+        // A step that stopped because Cancel was pressed is a cancellation, not
+        // a failed step: the player is told what happened, and Play is offered
+        // again with the work that was already done.
+        const bool cancelled = cancel_requested_.load();
+        failure = cancelled ? std::string("the run was cancelled") : result;
         ok = false;
         break;
       }
@@ -3302,6 +3712,73 @@ class Core final : public nebula::Module {
                   "{\"message\":" + nebula::json_quote(failure) + ",\"run\":" + status_json() +
                       "}");
     }
+  }
+
+  // The published client release, as the verified manifest states it: the
+  // version, the address, the digest and the size of the package. The check is
+  // run here when this session has not read the manifest yet — a step never
+  // invents a version, a digest or an address, and it never downloads a package
+  // whose signature was not verified.
+  bool client_release(std::string& version, std::string& url, std::string& digest, int64_t& size,
+                      std::string& format, std::string& failure) {
+    auto read = [&]() -> bool {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      const JsonValue* info = update_.get("client");
+      return info != nullptr && info->is_object() &&
+             release_package_of(*info, version, url, digest, size, format);
+    };
+    if (read()) return true;
+    JsonValue args = object_value();
+    set_field(args, "component", text_value("client"));
+    std::string answer;
+    std::string error;
+    if (update_check_now(args, answer, error) != NEBULA_OK) {
+      failure = error.empty() ? std::string("the Nebula Client release cannot be read") : error;
+      return false;
+    }
+    if (read()) return true;
+    // The check ran and produced no package: the state carries the sentence for
+    // it — a signature that does not verify, a newer schema, a build with no
+    // release key — and that sentence is what the player is told.
+    std::string message;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      const JsonValue* info = update_.get("client");
+      if (info != nullptr && info->is_object()) message = info->string_or("message");
+    }
+    failure = message.empty() ? std::string("the Nebula Client release names no package to install")
+                              : "the Nebula Client release cannot be installed: " + message;
+    return false;
+  }
+
+  // The client package of that release, installed by the same command the
+  // window's own Install button sends. The manifest is what decides the three
+  // values, and `Nebula.Minecraft` checks the size and the SHA-256 of the bytes
+  // it downloaded against them before anything is unpacked.
+  bool install_client_release(std::string& failure) {
+    std::string version;
+    std::string url;
+    std::string digest;
+    std::string format;
+    int64_t size = 0;
+    if (!client_release(version, url, digest, size, format, failure)) return false;
+    const std::string request =
+        client_install_request(game_dir_lockfree(), version, url, digest, size, format);
+    std::string answer;
+    std::string error;
+    if (module_call("Nebula.Minecraft", "client.install", request, answer, error) != NEBULA_OK) {
+      failure = "Nebula Client " + version + " cannot be installed: " + error;
+      return false;
+    }
+    // The record, the jar on disk and the profile now describe the installation
+    // this run works from, not the one that was there before it. The window is
+    // told: the client tile, the integrity row and the game folder all read this
+    // state, and a tile that still says "Missing" after a launch installed the
+    // client would be a screen disagreeing with the disk.
+    std::string ignored;
+    refresh_locked(ignored);
+    host().emit("core:state", state_json());
+    return true;
   }
 
   // One step, answering its own failure sentence or an empty string.
@@ -3340,25 +3817,82 @@ class Core final : public nebula::Module {
       return {};
     }
     if (step == "client") {
-      const std::string version = nebula::trim(launch_args_.string_or("clientVersion"));
-      const std::string digest = nebula::lower(nebula::trim(launch_args_.string_or("clientSha256")));
-      if (version.empty() || digest.empty()) {
-        failure = "the client's version and digest are not known";
+      // The second step installs or verifies the client, which is what it did in
+      // the Go launcher and what the window's own Install button sends. A
+      // machine with no client has no record either, so this step is the first
+      // thing a new player's Play runs — it is not a refusal about a version
+      // nobody wrote down.
+      std::string version = nebula::trim(launch_args_.string_or("clientVersion"));
+      std::string digest = nebula::lower(nebula::trim(launch_args_.string_or("clientSha256")));
+      auto check_client = [&](JsonValue& document, std::string& check_failure) -> bool {
+        std::string error;
+        if (module_call("Nebula.Minecraft", "client.check",
+                        "{\"gameDir\":" + nebula::json_quote(game_dir) +
+                            ",\"version\":" + nebula::json_quote(version) +
+                            ",\"sha256\":" + nebula::json_quote(digest) + "}",
+                        answer, error) != NEBULA_OK) {
+          check_failure = error;
+          return false;
+        }
+        const auto parsed = nebula::parse_json(answer, nullptr);
+        document = parsed && parsed->is_object() ? *parsed : object_value();
+        return true;
+      };
+      JsonValue check = object_value();
+      bool installed = false;
+      if (!version.empty() && nebula::is_hex_digest(digest)) {
+        std::string check_failure;
+        if (!check_client(check, check_failure)) {
+          failure = check_failure;
+          return failure;
+        }
+        installed = check.bool_or("installed", false);
+      }
+      if (!installed) {
+        // Either nothing is installed, or the record names a jar the folder no
+        // longer holds. Neither is a reason to stop a launch: the signed release
+        // is installed here, and the step then checks what it installed.
+        publish("client", 0, "installing Nebula Client");
+        std::string install_failure;
+        if (!install_client_release(install_failure)) {
+          failure = install_failure;
+          return failure;
+        }
+        {
+          std::lock_guard<std::mutex> lock(state_mutex_);
+          installed_client_of(client_, version, digest);
+        }
+        {
+          std::lock_guard<std::mutex> lock(run_mutex_);
+          set_field(launch_args_, "clientVersion", text_value(version));
+          set_field(launch_args_, "clientSha256", text_value(digest));
+        }
+        std::string check_failure;
+        if (!check_client(check, check_failure)) {
+          failure = check_failure;
+          return failure;
+        }
+        installed = check.bool_or("installed", false);
+      }
+      if (!installed) {
+        failure = "the client package is installed, but its jar is not in the game folder";
         return failure;
       }
-      std::string error;
-      if (module_call("Nebula.Minecraft", "client.check",
-                       "{\"gameDir\":" + nebula::json_quote(game_dir) +
-                           ",\"version\":" + nebula::json_quote(version) +
-                           ",\"sha256\":" + nebula::json_quote(digest) + "}",
-                       answer, error) != NEBULA_OK) {
-        failure = error;
-        return failure;
-      }
-      const auto document = nebula::parse_json(answer, nullptr);
-      if (!document || !document->bool_or("healthy", false)) {
-        failure = "the installed client does not match its digest";
-        return failure;
+      const bool healthy = check.bool_or("healthy", false);
+      if (!healthy) {
+        // "Start anyway" is a setting the window offers after a mismatch: it
+        // means the jar is there and the player chose to run it, not that a
+        // missing installation may start.
+        bool skip = false;
+        {
+          std::lock_guard<std::mutex> lock(state_mutex_);
+          skip = settings_.bool_or("skipIntegrity", false);
+        }
+        if (!skip) {
+          failure = "the installed client does not match its digest";
+          return failure;
+        }
+        host().warn("client: the integrity mismatch is ignored because Start anyway is on");
       }
       return {};
     }
@@ -3410,6 +3944,17 @@ class Core final : public nebula::Module {
         const std::string id = prepared->string_or("id");
         if (!id.empty()) set_field(merged, "versionId", text_value(id));
       }
+      // The Nebula Client is not a mod in `mods/`: Forge 1.8.9 discovers
+      // `@Mod` classes on every class path entry, so the installed jar is
+      // attached here from the client's own record — the file `client.check`
+      // has just verified, not the game's own jar the preparation names as
+      // `gameJar`. A record that names no jar (an older installation, which
+      // kept it in `mods/`) adds nothing, and Forge loads that file from
+      // `mods/` as it always did.
+      {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        attach_client_jar(merged, game_dir, client_);
+      }
       std::string error;
       if (module_call("Nebula.Minecraft", "launch.command", nebula::json_write(merged), answer,
                        error) != NEBULA_OK) {
@@ -3447,10 +3992,20 @@ class Core final : public nebula::Module {
       return failure;
     }
     std::string command = line;
-    STARTUPINFOA startup{};
+    // The command line is UTF-8 until this call and UTF-16 inside it: the
+    // narrow entry point would read it in the machine's ANSI code page, and a
+    // game folder whose name is not in that page would start nothing.
+    // CreateProcessW may write into the command line buffer, so the wide string
+    // has to stay mutable.
+    std::wstring wide_command = to_wide(command);
+    if (wide_command.empty()) {
+      failure = "the command line cannot be represented on this machine";
+      return failure;
+    }
+    STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
-    if (!CreateProcessA(nullptr, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr,
+    if (!CreateProcessW(nullptr, wide_command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr,
                         &startup, &process)) {
       failure = "the game cannot be started (error " + std::to_string(GetLastError()) + ")";
       return failure;
@@ -3465,6 +4020,10 @@ class Core final : public nebula::Module {
     if (host().post("core:watch", &Core::watch_task, this) == nullptr) {
       CloseHandle(process.hProcess);
       game_process_ = 0;
+      // There is no task to wait on, so the run must not keep the slot for a
+      // game nobody is watching: the launcher would stay busy forever.
+      std::lock_guard<std::mutex> lock(run_mutex_);
+      game_started_ = false;
     }
     return {};
 #else
@@ -3515,6 +4074,21 @@ class Core final : public nebula::Module {
     out += ",\"skipIntegrity\":";
     out += settings.bool_or("skipIntegrity", false) ? "true" : "false";
     out += ",\"accountUUID\":" + nebula::json_quote(settings.string_or("accountUUID"));
+    // The Microsoft application a build signs in with, when one is configured:
+    // it was dropped by this document, so a build that named its own
+    // registration silently signed in with the embedded one.
+    out += ",\"microsoftClientId\":" +
+           nebula::json_quote(settings.string_or("microsoftClientId"));
+    // The launch history the home page states. It was dropped by this document
+    // too, so "last launch" was always empty however many times a game started.
+    out += ",\"lastLaunchAt\":" + nebula::json_quote(settings.string_or("lastLaunchAt"));
+    out += ",\"lastLaunchMode\":" + nebula::json_quote(settings.string_or("lastLaunchMode"));
+    out += ",\"lastLaunchVersion\":" +
+           nebula::json_quote(settings.string_or("lastLaunchVersion"));
+    out += ",\"lastExitCode\":" + std::to_string(settings.integer_or("lastExitCode", 0));
+    out += ",\"lastUptimeMs\":" + std::to_string(settings.integer_or("lastUptimeMs", 0));
+    out += ",\"lastExited\":";
+    out += settings.bool_or("lastExited", false) ? "true" : "false";
     out += ",\"clientReleaseUrl\":" + nebula::json_quote(settings.string_or("clientReleaseUrl"));
     out += ",\"clientKey\":" + nebula::json_quote(settings.string_or("clientKey"));
     out += ",\"launcherReleaseUrl\":" + nebula::json_quote(settings.string_or("launcherReleaseUrl"));
@@ -3599,6 +4173,18 @@ class Core final : public nebula::Module {
                  "\"size\":123,\"sha256\":\"ab\",\"format\":\"zip\","
                  "\"key_id\":\"client-release-1\"}}",
          "release-payload");
+    // The signed bytes are Go's, and Go escapes <, > and & in a string. A note
+    // carrying one of them must produce the same document here, or a genuine
+    // signature over that release would never verify.
+    const auto escaped = nebula::parse_json(
+        "{\"schema\":2,\"component\":\"client\",\"channel\":\"stable\","
+        "\"version\":\"1.0.0\",\"released_at\":\"2026-01-02T03:04:05Z\","
+        "\"notes\":\"a&b<c>\",\"package\":{\"url\":\"https://example.invalid/x.zip\","
+        "\"size\":1,\"sha256\":\"AB\",\"format\":\"zip\"}}",
+        nullptr);
+    note(escaped && release_payload(*escaped).find("\"notes\":\"a\\u0026b\\u003cc\\u003e\"") !=
+                       std::string::npos,
+         "release-escaping");
     // A key and a signature are written in base64 and verified in hex: the same
     // bytes are meant, so the conversion is part of reading them. A value that is
     // already hex is left exactly as it was written.
@@ -3612,6 +4198,145 @@ class Core final : public nebula::Module {
     note(release_hex(kLauncherReleaseKey).size() == 64 &&
              release_hex(kClientReleaseKey).size() == 64,
          "release-keys");
+    // The key a client release is verified with is the one the Client repository
+    // publishes as `CLIENT_PUBKEY`, and the bytes it is checked against are the
+    // ones this launcher builds from the document itself. Both are pinned here
+    // with the last release that was signed for a packed tree: this manifest,
+    // with this signature, must verify, and one changed character in it must not.
+    // A manifest signed by a key this build does not carry would fail the first
+    // vector, which is the failure a player sees as "its signature does not
+    // verify". The jar release published after it is the one `release-format-jar`
+    // and `client-install-jar` pin.
+    const auto live_manifest = nebula::parse_json(
+        "{\"schema\":2,\"component\":\"client\",\"channel\":\"stable\","
+        "\"version\":\"1.0.0\",\"released_at\":\"2026-12-02T11:15:13Z\","
+        "\"notes\":\"Nebula Client 1.0.0\",\"package\":{"
+        "\"url\":\"https://installer.nebula.xyz.ci:39079/client/stable/nebula-client-1.0.0.zip\","
+        "\"size\":163919,"
+        "\"sha256\":\"74935c1ed2d99a09c4c6b4daaac74c834bbd6238c3d3b7acf95fef3ce39b9891\","
+        "\"format\":\"zip\",\"compression\":\"deflate\"},"
+        "\"signature\":\"+BhDsbMNCHFgmMK1Mu1TLbDEIk5PA47stetwockUM24JPhEdLW4t+ekxoVZ6O6rhzYFjP3et"
+        "uGOTK91btVm+DA==\",\"key_id\":\"client-release-1\"}",
+        nullptr);
+    auto verifies = [](const JsonValue& document) {
+      return nebula::ed25519_verify_hex(release_hex(document.string_or("signature")),
+                                        release_hex(kClientReleaseKey),
+                                        release_payload(document));
+    };
+    note(live_manifest.has_value() && verifies(*live_manifest), "release-live");
+    if (live_manifest.has_value()) {
+      JsonValue tampered = *live_manifest;
+      set_field(tampered, "notes", text_value("Nebula Client 1.0.1"));
+      note(!verifies(tampered), "release-live-tampered");
+    }
+    // The state keeps the manifest's own `package` object, so the values a run
+    // reads are the published format itself: the version under `latest`, and the
+    // address, size and digest inside `package`. The store starts as a default
+    // `JsonValue` — `Kind::Null`, which is what the release document was before
+    // its first write — because that is exactly where the read used to come back
+    // empty: `get()` answers nullptr for anything that is not an object, however
+    // many entries `.object` holds.
+    std::string release_version;
+    std::string release_url;
+    std::string release_digest;
+    std::string release_format;
+    int64_t release_size = 0;
+    JsonValue release_state;
+    JsonValue release_entry = object_value();
+    if (live_manifest.has_value()) {
+      set_field(release_entry, "latest", text_value(live_manifest->string_or("version")));
+      const JsonValue* package = live_manifest->get("package");
+      if (package != nullptr) set_field(release_entry, "package", *package);
+    }
+    put_update(release_state, "client", release_entry);
+    const JsonValue* stored = release_state.get("client");
+    note(release_state.is_object() && stored != nullptr, "release-state");
+    note(stored != nullptr && release_package_of(*stored, release_version, release_url,
+                                                 release_digest, release_size, release_format) &&
+             release_version == "1.0.0" && release_size == 163919 &&
+             release_digest ==
+                 "74935c1ed2d99a09c4c6b4daaac74c834bbd6238c3d3b7acf95fef3ce39b9891" &&
+             release_format == "zip" &&
+             release_url ==
+                 "https://installer.nebula.xyz.ci:39079/client/stable/nebula-client-1.0.0.zip",
+         "release-format");
+    // The release the server answers now is a jar: the signed manifest's own
+    // `package` says `format: jar`, its address is the asset itself and its size
+    // and digest are that file's. The values are the published ones — 180489
+    // bytes and the digest the release job measured after uploading it — so a
+    // launcher that invented an address or read the ZIP's digest fails here.
+    const auto jar_manifest = nebula::parse_json(
+        "{\"schema\":2,\"component\":\"client\",\"channel\":\"stable\","
+        "\"version\":\"1.0.0\",\"released_at\":\"2026-12-05T00:00:00Z\","
+        "\"notes\":\"Nebula Client 1.0.0\",\"package\":{"
+        "\"url\":\"https://installer.nebula.xyz.ci:39079/client/stable/1.8.9.jar\","
+        "\"size\":180489,"
+        "\"sha256\":\"b7b72fae02f7a340f2ef77fa754c2640b790649f9d938c9401030ff9b385b4e0\","
+        "\"format\":\"jar\"}}",
+        nullptr);
+    JsonValue jar_entry = object_value();
+    if (jar_manifest) {
+      set_field(jar_entry, "latest", text_value(jar_manifest->string_or("version")));
+      const JsonValue* package = jar_manifest->get("package");
+      if (package != nullptr) set_field(jar_entry, "package", *package);
+    }
+    JsonValue jar_state;
+    put_update(jar_state, "client", jar_entry);
+    const JsonValue* jar_stored = jar_state.get("client");
+    note(jar_stored != nullptr &&
+             release_package_of(*jar_stored, release_version, release_url, release_digest,
+                                release_size, release_format) &&
+             release_format == "jar" && release_size == 180489 &&
+             release_digest ==
+                 "b7b72fae02f7a340f2ef77fa754c2640b790649f9d938c9401030ff9b385b4e0" &&
+             release_url ==
+                 "https://installer.nebula.xyz.ci:39079/client/stable/1.8.9.jar",
+         "release-format-jar");
+    // The request `client.install` is sent is the manifest's own, never a
+    // hard-coded link: the format it names, its address, its size and its digest
+    // all come from the signed document, and `Nebula.Minecraft` then downloads
+    // exactly that address, checks exactly that digest and installs the file at
+    // `.nebula/client/1.8.9.jar`.
+    const auto jar_request = nebula::parse_json(
+        client_install_request("/games/mc", release_version, release_url, release_digest,
+                                release_size, release_format),
+        nullptr);
+    note(jar_request && jar_request->string_or("format") == "jar" &&
+             jar_request->string_or("url") == release_url &&
+             jar_request->string_or("sha256") ==
+                 "b7b72fae02f7a340f2ef77fa754c2640b790649f9d938c9401030ff9b385b4e0" &&
+             jar_request->integer_or("size", 0) == 180489 &&
+             jar_request->string_or("gameDir") == "/games/mc" &&
+             jar_request->string_or("version") == "1.0.0",
+         "client-install-jar");
+    // The older ZIP release travels the same path with the values it states: a
+    // package, its own size and digest, and `format: zip`. Neither shape is ever
+    // taken for the other, and the window's own Install button sends the same
+    // request because it reads the same package object.
+    const std::string zip_release_url =
+        "https://installer.nebula.xyz.ci:39079/client/stable/nebula-client-1.0.0.zip";
+    const std::string zip_release_digest =
+        "74935c1ed2d99a09c4c6b4daaac74c834bbd6238c3d3b7acf95fef3ce39b9891";
+    const auto zip_request = nebula::parse_json(
+        client_install_request("/games/mc", "1.0.0", zip_release_url, zip_release_digest, 163919,
+                                "zip"),
+        nullptr);
+    note(zip_request && zip_request->string_or("format") == "zip" &&
+             zip_request->string_or("url") == zip_release_url &&
+             zip_request->string_or("sha256") == zip_release_digest &&
+             zip_request->integer_or("size", 0) == 163919,
+         "client-install-zip");
+    // A release that names no package is reported as one: nothing is invented,
+    // and the run stops with a sentence instead of downloading a guess.
+    JsonValue bare_entry = object_value();
+    set_field(bare_entry, "latest", text_value("1.0.0"));
+    JsonValue bare_state;
+    put_update(bare_state, "client", bare_entry);
+    const JsonValue* bare = bare_state.get("client");
+    note(bare != nullptr &&
+             !release_package_of(*bare, release_version, release_url, release_digest,
+                                 release_size, release_format),
+         "release-no-package");
     // A setting that survives a restart must survive normalization too: the
 
     // mode, start-anyway and the remembered accounts are part of that contract.
@@ -3628,6 +4353,62 @@ class Core final : public nebula::Module {
                list->is_array() && !list->array.empty(),
            "settings-kept");
     }
+    // The client a run starts is the one on disk: the version its record names
+    // and the digest of the jar. The record also carries the package's digest,
+    // which is the zip's and never a file's — reading that one as the jar's made
+    // a launch report a client that does not match its own digest.
+    std::string record_version;
+    std::string record_digest;
+    const std::string package_digest(64, '1');
+    const std::string jar_digest(64, '2');
+    const auto client_record = nebula::parse_json(
+        "{\"version\":\"1.0.0\",\"sha256\":\"" + package_digest + "\",\"jarSha256\":\"" +
+            jar_digest + "\"}",
+        nullptr);
+    note(client_record && installed_client_of(*client_record, record_version, record_digest) &&
+             record_version == "1.0.0" && record_digest == jar_digest,
+         "client-record");
+    // An older record has one digest, and it is the jar's: it is read as such.
+    const auto legacy_record =
+        nebula::parse_json("{\"version\":\"0.9.0\",\"sha256\":\"" + package_digest + "\"}", nullptr);
+    note(legacy_record && installed_client_of(*legacy_record, record_version, record_digest) &&
+             record_version == "0.9.0" && record_digest == package_digest,
+         "client-record-legacy");
+    // A machine with no client has no record, and that is the state a first Play
+    // starts from: the step installs the release instead of refusing with a
+    // sentence about a version nobody wrote down.
+    const auto no_record = nebula::parse_json("{}", nullptr);
+    note(!no_record || !installed_client_of(*no_record, record_version, record_digest),
+         "client-record-missing");
+    // The client jar a launch attaches is the record's own `jar`, resolved
+    // inside the game folder: `.nebula/client/1.8.9.jar`, the file the launcher
+    // installs, and not a mod in `mods/`, which Forge 1.8.9 loads by itself.
+    const auto jar_record = nebula::parse_json(
+        "{\"version\":\"1.0.0\",\"jar\":\".nebula/client/1.8.9.jar\",\"jarSha256\":\"" +
+            jar_digest + "\"}",
+        nullptr);
+    const std::string attached =
+        jar_record ? launch_client_jar("/games/mc", *jar_record) : std::string();
+    note(nebula::ends_with(attached, ".nebula/client/1.8.9.jar") &&
+             attached.find("mods") == std::string::npos,
+         "client-relative");
+    // The field the launch command reads carries that file: a run that handed
+    // the game nothing started it without the client, and one that handed it the
+    // game's own jar started it without the client too.
+    JsonValue launch_document = object_value();
+    const bool attached_field =
+        jar_record && attach_client_jar(launch_document, "/games/mc", *jar_record) &&
+        launch_document.string_or("clientJar") == attached && !attached.empty();
+    note(attached_field, "launch-clientjar");
+    // An installation that keeps the client in `mods/` is left to Forge: adding
+    // that file to the class path as well would load one mod twice.
+    const auto mods_record = nebula::parse_json(
+        "{\"version\":\"0.9.0\",\"jar\":\"mods/NebulaClient-0.9.0.jar\"}", nullptr);
+    JsonValue mods_document = object_value();
+    note(mods_record && launch_client_jar("/games/mc", *mods_record).empty() &&
+             !attach_client_jar(mods_document, "/games/mc", *mods_record) &&
+             mods_document.get("clientJar") == nullptr,
+         "client-relative-mods");
     note(refused_jvm_argument("-cp") && refused_jvm_argument("--module") &&
              !refused_jvm_argument("-Xmx2G"),
          "jvm");
@@ -3663,6 +4444,14 @@ class Core final : public nebula::Module {
 
   mutable std::mutex run_mutex_;
   std::atomic<bool> cancel_requested_{false};
+  // The step whose progress events are mapped onto the bar, and the share of
+  // the bar it owns. Guarded by run_mutex_.
+  std::string step_name_;
+  double step_base_ = 0;
+  double step_share_ = 0;
+  // What the window asked the run for, and the arguments built from it on the
+  // worker once a renewal, if any, has finished.
+  JsonValue run_args_;
   JsonValue launch_args_;
   // What the preparation answered: the class path, the folders and the main
   // class the launch command line is built from.
@@ -3703,7 +4492,6 @@ class Core final : public nebula::Module {
   std::string named_password_;
   std::string named_state_ = "idle";
   std::string named_detail_;
-  std::atomic<bool> sign_in_cancel_{false};
   bool skins_linking_ = false;
   void* skins_task_ = nullptr;
   std::atomic<bool> skins_cancel_{false};
@@ -3720,6 +4508,9 @@ class Core final : public nebula::Module {
   std::string detail_;
   bool running_ = false;
   bool failed_ = false;
+  // Set when the updater has been started and this process has to exit for it
+  // to replace the files it has loaded. The window reads it from the state.
+  bool quit_requested_ = false;
 };
 
 }  // namespace

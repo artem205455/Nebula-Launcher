@@ -15,6 +15,7 @@
 #include "text.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -147,12 +148,15 @@ class Engine {
     void* user = nullptr;
     std::atomic<bool> cancelled{false};
     std::atomic<bool> finished{false};
+    // When the task finished, so a handle a module still holds can be retired
+    // after a grace period instead of living for the whole session.
+    std::chrono::steady_clock::time_point finished_at{};
   };
   void* post_task(std::string_view name, NebulaTaskFn fn, void* user);
   void cancel_task(void* handle);
   bool task_cancelled(void* handle);
   void worker_loop();
-  void reap_tasks();
+  void reap_tasks_locked(std::chrono::steady_clock::time_point now);
 
   // --- loaded modules -----------------------------------------------------
   struct Loaded {
@@ -168,7 +172,6 @@ class Engine {
   std::vector<ModuleEntry> modules_;
   std::vector<ComponentProblem> problems_;
   std::map<std::string, std::string> settings_;
-  std::vector<void*> retired_tasks_;
 
   std::string install_dir_;
   std::string data_dir_;
@@ -196,6 +199,11 @@ class Engine {
   mutable std::mutex task_mutex_;
   std::condition_variable task_wake_;
   std::deque<std::shared_ptr<Task>> task_queue_;
+  // Every handle a module holds, keyed by the pointer it was given. A handle
+  // stays valid after its task finishes — a module may ask whether it was
+  // cancelled — and is retired once it has been finished long enough that no
+  // caller can still be waiting on it.
+  std::map<void*, std::shared_ptr<Task>> task_handles_;
   std::vector<std::thread> workers_;
   bool stopping_ = false;
 };

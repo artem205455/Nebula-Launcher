@@ -189,7 +189,10 @@ bool Engine::start(const std::string& install_dir, std::string& failure) {
   }
 
   // Dependency order: a module is loaded only after every module it names.
-  // A cycle is refused rather than loaded in an arbitrary order.
+  // A module whose dependency has not been loaded *yet* is retried on the next
+  // pass instead of being marked failed: the manifest does not have to list a
+  // dependency before the module that needs it, and a cycle is what no progress
+  // in a whole pass means.
   size_t guard = 0;
   size_t loaded_count = 0;
   while (loaded_count < modules_.size() && guard++ < modules_.size() + 1) {
@@ -197,28 +200,45 @@ bool Engine::start(const std::string& install_dir, std::string& failure) {
     for (ModuleEntry& entry : modules_) {
       if (entry.loaded || !entry.present || !entry.problem.empty()) continue;
       bool ready = true;
+      bool failed = false;
       std::string why_dep;
       for (const auto& dependency : entry.dependencies) {
         bool found = false;
         for (const ModuleEntry& other : modules_) {
-          if (other.name == dependency.first) {
-            if (!other.loaded || !version_at_least(other.version, dependency.second)) {
+          if (other.name != dependency.first) continue;
+          found = true;
+          if (!other.loaded) {
+            // A dependency that is missing or already known to be broken is a
+            // failure of this module; one that is merely later in the manifest
+            // is not, and the next pass will find it loaded.
+            if (!other.present || !other.problem.empty()) {
               ready = false;
+              failed = true;
               why_dep = "it needs " + dependency.first + " " + dependency.second;
+            } else {
+              ready = false;
             }
-            found = true;
-            break;
+          } else if (!version_at_least(other.version, dependency.second)) {
+            ready = false;
+            failed = true;
+            why_dep = "it needs " + dependency.first + " " + dependency.second;
           }
+          break;
         }
         if (!found) {
           ready = false;
+          failed = true;
           why_dep = "the manifest does not carry " + dependency.first;
         }
+        if (failed) break;
       }
       if (!ready) {
-        entry.problem = why_dep;
-        if (entry.required) {
-          report(ComponentProblem{entry.name, why_dep, path_join(install_dir_, entry.file), true, false});
+        if (failed) {
+          entry.problem = why_dep;
+          if (entry.required) {
+            report(ComponentProblem{entry.name, why_dep, path_join(install_dir_, entry.file), true,
+                                    false});
+          }
         }
         continue;
       }
@@ -702,6 +722,7 @@ void Engine::stop() {
     stopping_ = true;
     for (auto& task : task_queue_) task->cancelled = true;
     task_queue_.clear();
+    task_handles_.clear();
   }
   task_wake_.notify_all();
   for (std::thread& worker : workers_) {
@@ -844,10 +865,17 @@ void* Engine::post_task(std::string_view name, NebulaTaskFn fn, void* user) {
   auto task = std::make_shared<Task>();
   task->fn = fn;
   task->user = user;
+  void* handle = nullptr;
   {
     std::lock_guard<std::mutex> lock(task_mutex_);
+    if (stopping_) return nullptr;
+    // Retire the handles of tasks that finished long ago before adding one, so
+    // a session that posts many short tasks does not grow a map forever.
+    reap_tasks_locked(std::chrono::steady_clock::now());
     task_queue_.push_back(task);
-    if (workers_.empty() && !stopping_) {
+    handle = task.get();
+    task_handles_[handle] = task;
+    if (workers_.empty()) {
       const unsigned hardware = std::thread::hardware_concurrency();
       const unsigned count = hardware == 0 ? 2u : (hardware > 4 ? 4u : hardware);
       for (unsigned i = 0; i < count; ++i) workers_.emplace_back([this] { worker_loop(); });
@@ -855,9 +883,10 @@ void* Engine::post_task(std::string_view name, NebulaTaskFn fn, void* user) {
   }
   task_wake_.notify_one();
   log(NEBULA_LOG_DEBUG, "task queued: " + std::string(name));
-  // The caller keeps the pointer; it is valid until the task finishes, which
-  // the module that posted it knows because it is the one that waits.
-  return new std::shared_ptr<Task>(task);
+  // The handle stays valid while the task runs and for a grace period after it
+  // finishes; the engine retires it then, and a module that asks about a
+  // retired handle is told the task is no longer cancellable.
+  return handle;
 }
 
 void Engine::worker_loop() {
@@ -870,31 +899,53 @@ void Engine::worker_loop() {
       task = task_queue_.front();
       task_queue_.pop_front();
     }
-    if (task->cancelled) continue;
+    if (task->cancelled) {
+      std::lock_guard<std::mutex> lock(task_mutex_);
+      task->finished = true;
+      task->finished_at = std::chrono::steady_clock::now();
+      continue;
+    }
     try {
       task->fn(task->user);
     } catch (...) {
       log(NEBULA_LOG_ERROR, "a background task threw an exception");
     }
+    std::lock_guard<std::mutex> lock(task_mutex_);
     task->finished = true;
+    task->finished_at = std::chrono::steady_clock::now();
+    reap_tasks_locked(task->finished_at);
   }
 }
 
 void Engine::cancel_task(void* handle) {
   if (handle == nullptr) return;
-  auto* holder = static_cast<std::shared_ptr<Task>*>(handle);
-  if (holder->get() != nullptr) (*holder)->cancelled = true;
+  std::lock_guard<std::mutex> lock(task_mutex_);
+  const auto found = task_handles_.find(handle);
+  if (found != task_handles_.end() && found->second != nullptr) {
+    found->second->cancelled = true;
+  }
 }
 
 bool Engine::task_cancelled(void* handle) {
   if (handle == nullptr) return true;
-  auto* holder = static_cast<std::shared_ptr<Task>*>(handle);
-  return holder->get() == nullptr || (*holder)->cancelled;
+  std::lock_guard<std::mutex> lock(task_mutex_);
+  const auto found = task_handles_.find(handle);
+  // A handle the engine no longer holds is a task that has finished and been
+  // retired: there is nothing left to cancel, which is the honest answer.
+  if (found == task_handles_.end() || found->second == nullptr) return true;
+  return found->second->cancelled;
 }
 
-void Engine::reap_tasks() {
-  std::lock_guard<std::mutex> lock(task_mutex_);
-  (void)retired_tasks_;
+void Engine::reap_tasks_locked(std::chrono::steady_clock::time_point now) {
+  for (auto it = task_handles_.begin(); it != task_handles_.end();) {
+    const std::shared_ptr<Task>& task = it->second;
+    if (task != nullptr && task->finished &&
+        now - task->finished_at > std::chrono::minutes(5)) {
+      it = task_handles_.erase(it);
+    } else {
+      ++it;
+    }
+  }
 }
 
 }  // namespace nebula

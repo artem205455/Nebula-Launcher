@@ -392,7 +392,12 @@ std::string record_text(const Record& record, const std::string& installed_at) {
 bool wait_for(unsigned long pid, int seconds) {
 #ifdef _WIN32
   HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, pid);
-  if (process == nullptr) return true;
+  if (process == nullptr) {
+    // The process is gone (a stale pid), or it is one this process may not
+    // open. Only the first case means the files are free: replacing a running
+    // launcher's DLLs is what this wait exists to prevent.
+    return GetLastError() == ERROR_INVALID_PARAMETER;
+  }
   const DWORD result = WaitForSingleObject(process, static_cast<DWORD>(seconds) * 1000u);
   CloseHandle(process);
   return result == WAIT_OBJECT_0;
@@ -638,13 +643,42 @@ int apply(const Options& options) {
     }
   }
 
+  // A failure after this point leaves a mixed installation unless the files
+  // that were already replaced are put back. The header of this file promises
+  // exactly that, and a half-applied update is a launcher that starts none of
+  // its modules.
+  auto undo = [&]() {
+    for (const std::string& file : staged) {
+      bool replaced = false;
+      for (const std::string& saved : backup_record.files) {
+        if (nebula::equal_fold(saved, file)) {
+          replaced = true;
+          break;
+        }
+      }
+      if (replaced) continue;
+      // A file this package created had no previous version: it is removed.
+      const auto target = nebula::safe_join(options.install, file);
+      if (!target) continue;
+      std::error_code ignored;
+      std::filesystem::remove(nebula::fs_path(*target), ignored);
+    }
+    if (!backup_record.files.empty()) restore(options.install, backup_record);
+    std::error_code ignored;
+    std::filesystem::remove_all(nebula::fs_path(backup), ignored);
+  };
+
   // 4. The replacement itself: one file at a time, and every one of them has
   //    a copy on disk before the next one is touched.
   for (const std::string& file : staged) {
     const auto source = nebula::safe_join(staging, file);
     const auto target = nebula::safe_join(options.install, file);
     if (!source || !target) return fail("a staged file cannot be read: " + file);
-    if (!move_file(*source, *target, error)) return fail(error);
+    if (!move_file(*source, *target, error)) {
+      const std::string why = error;
+      undo();
+      return fail(why + " (the previous installation was restored)");
+    }
   }
   std::printf("nebula-updater: %d file(s) replaced\n", static_cast<int>(staged.size()));
 
@@ -678,9 +712,17 @@ int apply(const Options& options) {
   current.files = staged;
   if (!write_text(nebula::path_join(options.install, kRecordFile),
                   record_text(current, "installed"), error)) {
-    return fail(error);
+    const std::string why = error;
+    undo();
+    return fail(why + " (the previous installation was restored)");
   }
   std::filesystem::remove_all(nebula::fs_path(staging), ignored);
+  // A caller that did not ask for a backup gets the install folder back the way
+  // it was, without a copy of every replaced file beside it. `--backup` keeps
+  // the copy so `--rollback` can use it later.
+  if (!options.backup) {
+    std::filesystem::remove_all(nebula::fs_path(backup), ignored);
+  }
   std::printf("nebula-updater: %s is installed in %s\n", options.version.c_str(),
               options.install.c_str());
   return 0;

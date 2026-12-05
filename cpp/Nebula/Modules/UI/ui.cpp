@@ -40,6 +40,7 @@
 #endif
 
 #include <QtCore/QAbstractAnimation>
+#include <QtCore/QCoreApplication>
 #include <QtCore/QEasingCurve>
 #include <QtCore/QEvent>
 #include <QtCore/QFile>
@@ -609,6 +610,13 @@ class LauncherWindow final : public QMainWindow {
 
   void apply_state(const JsonValue& state) {
     state_ = state;
+    if (flag(state_, "quit", false)) {
+      // The launcher update is downloaded and its updater waits for this
+      // process to exit: closing the window releases the files it has loaded.
+      // Core published this in the state because the window polls the state and
+      // had no listener for the event the update used to rely on.
+      QCoreApplication::quit();
+    }
     const JsonValue& account = node("account");
     const JsonValue& client = node("client");
     const JsonValue& java = node("java");
@@ -957,6 +965,14 @@ class LauncherWindow final : public QMainWindow {
                                                              Qt::FastTransformation));
         top_face_->setVisible(true);
       });
+    } else if (field(account, "skin").isEmpty() && !account_skin_url_.isEmpty()) {
+      // Signing out leaves no skin: the face of the player who was signed in is
+      // not the face of the account the window now shows.
+      account_skin_url_.clear();
+      hero_face_->clear();
+      hero_face_->setVisible(false);
+      top_face_->clear();
+      top_face_->setVisible(false);
     }
 
     // --- settings ---------------------------------------------------------
@@ -1235,11 +1251,18 @@ class LauncherWindow final : public QMainWindow {
           8000);
       return false;
     }
-    return act("client.install",
-               "{\"url\":" + nebula::json_quote(package->string_or("url")) +
-                   ",\"sha256\":" + nebula::json_quote(package->string_or("sha256")) +
-                   ",\"size\":" + std::to_string(package->integer_or("size", 0)) +
-                   ",\"version\":" + nebula::json_quote(client->string_or("version")) + "}");
+    // The signed format decides how the release is installed: `jar` is the mod
+    // itself, which is installed into the launcher's own folder, and `zip` is
+    // the older package. A window that left it out installed a jar through the
+    // package path, and the launcher refused its own release.
+    std::string request = "{\"url\":" + nebula::json_quote(package->string_or("url")) +
+                          ",\"sha256\":" + nebula::json_quote(package->string_or("sha256")) +
+                          ",\"size\":" + std::to_string(package->integer_or("size", 0)) +
+                          ",\"version\":" + nebula::json_quote(client->string_or("version"));
+    const std::string format = nebula::lower(nebula::trim(package->string_or("format")));
+    if (!format.empty()) request += ",\"format\":" + nebula::json_quote(format);
+    request += "}";
+    return act("client.install", request);
   }
 
   // A Java runtime the player picked themselves. It is checked by starting it:
@@ -1715,7 +1738,13 @@ class LauncherWindow final : public QMainWindow {
     folder_layout->addWidget(folder_sub_);
     folder_layout->addStretch(1);
     auto* change = button("Change");
-    QObject::connect(change, &QPushButton::clicked, this, [this] { set_page(4); });
+    // The game folder lives on the Settings page, in its Launcher tab: a button
+    // that switched to a fifth page did nothing at all, because the rail has
+    // four pages and set_page refuses an index past the last one.
+    QObject::connect(change, &QPushButton::clicked, this, [this] {
+      set_page(3);
+      set_settings_tab(0);
+    });
     folder_layout->addWidget(change, 0, Qt::AlignLeft);
     tile_grid_->add(folder_tile);
 
@@ -2487,7 +2516,8 @@ class LauncherWindow final : public QMainWindow {
       memory_combo_->addItem(qt(entry.second), entry.first);
     }
     QObject::connect(memory_combo_, &QComboBox::currentIndexChanged, this, [this](int) {
-      if (editing_memory_) return;
+      // The index the state sets is blocked by apply_state, so a change here is
+      // the player's own and is saved at once.
       const int value = memory_combo_->currentData().toInt();
       act("settings.set", "{\"memoryMB\":" + std::to_string(value) + "}");
     });
@@ -2843,7 +2873,8 @@ class LauncherWindow final : public QMainWindow {
   QPushButton* menu_sign_out_ = nullptr;
   QComboBox* account_switch_ = nullptr;
 
-  bool editing_memory_ = false;
+  // Set while the player is typing the arguments, so the poll never rewrites
+  // the box under the cursor; cleared by Apply.
   bool editing_jvm_ = false;
 };
 

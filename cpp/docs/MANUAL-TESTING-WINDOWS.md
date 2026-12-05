@@ -88,8 +88,11 @@ explainable, so keep it with any report.
 | Step | Expected |
 | --- | --- |
 | A machine with no Java at all: Home | The Java 8 tile says "Java 8 is not installed" with the sentence Core gave, and both **Install Java 8** and **Choose…** are offered |
-| Home → **Install Java 8** | The bar names the java step while Adoptium's Windows x64 JRE is downloaded, its SHA-256 is checked and the archive is unpacked into `<install>\runtime\jre-8`; the tile then names the runtime and its path |
+| Home → **Install Java 8** | The bar names the java step and moves with the bytes actually transferred while Adoptium's Windows x64 JRE is downloaded; its SHA-256 is checked and the archive is unpacked into its own versioned folder under `%LOCALAPPDATA%\Nebula\runtime` (for example `jdk8u412-b08-jre`, named after the package); the tile then names the runtime and its path |
 | Look at `launcher.json` after that | `javaPath` names the `java.exe` of that runtime, and starting the launcher again finds Java without a download |
+| Press **Cancel** while Adoptium's JRE is being downloaded | The transfer stops within a moment rather than when the archive finishes; the partial `%LOCALAPPDATA%\Nebula\cache\<package>` stays on disk and the state says the run was cancelled |
+| Press **Install Java 8** again after that cancel | The download resumes from the bytes already on disk, and the bar does not start again from 0 |
+| Install Java 8 again once a newer Adoptium package exists | The new runtime lands in its own versioned folder, and the older `runtime\<package>` folder is removed unless a game is still using it |
 | Home → Java 8 → **Choose…**, pick a Java 8 `java.exe` | The path is checked by starting it, saved, and the tile shows its version; picking a Java 17 says "Minecraft 1.8.9 needs Java 8, this is Java 17 (…)" and saves nothing |
 | Settings → Java 8 → **Find again** | The state is recomputed without a download |
 | Watch the bar during a run | Stage names and a per-cent that never moves backwards; **Cancel** stops it between two files |
@@ -105,7 +108,7 @@ explainable, so keep it with any report.
 
 | Step | Expected |
 | --- | --- |
-| The game starts | Minecraft 1.8.9 with Forge 11.15.1.2318, the Nebula main menu and the mod's own entry in `mods/NebulaClient-<version>.jar` |
+| The game starts | Minecraft 1.8.9 with Forge 11.15.1.2318, the Nebula main menu, and the mod's own file at `.nebula/client/1.8.9.jar` — with nothing of it in `mods/` |
 | Close the launcher while the game runs | Minecraft keeps running |
 | Quit the game, look at Home | "Last launch" shows the time, the mode, the client version, the exit code and the duration |
 | Set the game window to 1280 × 720 in Settings and launch | The game's window is that size |
@@ -118,12 +121,16 @@ explainable, so keep it with any report.
 
 | Step | Expected |
 | --- | --- |
-| Settings nothing; Versions → installation **Forge + OptiFine** | The OptiFine card says it is not installed and names the file the official page offers |
+| Settings nothing; Versions → installation **Forge + OptiFine** | The OptiFine card says it is not installed yet, and that the launcher downloads it from optifine.net when a Forge + OptiFine launch starts |
+| Press **Play** in Forge + OptiFine mode with no OptiFine installed | The launcher reads optifine.net's own downloads page, takes the newest 1.8.9 release whose Forge is not newer than the installed one, opens that file's own download page, downloads the jar (the bar moves with the bytes) and installs it; the game starts with it in `mods/` |
+| Press **Cancel** while that download runs | The transfer stops within a moment, the run says it was cancelled, and nothing half-written is left in `mods/` |
+| Press **Play** again with OptiFine installed | Nothing is downloaded: the record and the jar are checked, and the game starts |
+| Delete `mods/OptiFine_*.jar` and press **Play** | The jar is installed again from optifine.net before the launch |
+| Stop optifine.net (or run offline) with no OptiFine installed, then **Play** | The run stops at the reason it could not install ("the official OptiFine page cannot be read: …"), Play is available again, and the manual path below still works |
 | **Official page** | The browser opens `optifine.net/downloads` |
 | Download `OptiFine_1.8.9_HD_U_M5.jar` from that page, then **Choose the file** | The file is checked (it is an OptiFine jar, not a patched game, and it is for 1.8.9), copied into `mods/` and the card says "installed and verified" |
 | Choose a patched Minecraft jar instead | The launcher refuses it with a sentence about Minecraft's own classes |
 | Choose an OptiFine file for 1.12.2 | The launcher refuses it and names the version it is for |
-| Press **Play** in Forge + OptiFine mode | The game starts with OptiFine in `mods/` |
 | Switch back to plain **Forge** and press **Play** | The OptiFine jar **this launcher installed** is removed before the game starts; a jar put there by hand is left alone |
 | **Remove OptiFine** | The jar and its record are gone; the mode is unchanged |
 
@@ -131,10 +138,16 @@ explainable, so keep it with any report.
 
 | Step | Expected |
 | --- | --- |
+| A machine with no client at all: press **Play** | The second step installs the published release (stage `client`, the bar moves with the bytes actually transferred), checks what it installed, and the game starts with `.nebula/client/1.8.9.jar` attached to the class path — the run does not stop with a sentence about an unknown version |
+| Delete `.nebula/client/1.8.9.jar` and press **Play** | The release is installed again from the signed manifest before the launch, and the file is back in the same place |
+| Press **Play** again with nothing changed | Nothing is downloaded: the installed jar's SHA-256 and size match the manifest, and the run goes to the launch |
+| Look in `mods/` after any row above | There is no `NebulaClient-*.jar` there: the launcher never puts the client in `mods/`, and an update removes what an older layout left |
+| Press **Play** with no client release reachable | The run stops at the client step with the release's own sentence (an address that names nothing, a signature that does not verify); nothing is downloaded and no version is invented |
 | Home → Client → **Install client** with no release configured | The status bar says no client release is configured; nothing is downloaded and nothing is invented |
-| With a client manifest and key configured (a release build) | The package is downloaded, its SHA-256 checked, unpacked into the game folder, and `mods/NebulaClient-<version>.jar` plus `<gamedir>/.nebula/client.json` appear |
+| With a client manifest and key configured (a release build) | The release is downloaded, its SHA-256 checked, installed as `.nebula/client/1.8.9.jar`, and `.nebula/client.json` (with `format`, `jar`, `jarSize`, `jarSha256`) and `.nebula/client-files.json` appear |
 | Corrupt the installed jar by hand | Home says the client is broken, the integrity row shows the mismatch, and Play refuses with that sentence |
 | **Start anyway** on the banner | The override is remembered, the integrity pass is skipped for that launch, and it is cleared again once the files match |
+| **Start anyway** with the client deleted from the game folder | The launch still installs the client: the override covers a file that does not match, never an installation that is absent |
 
 ## 7. Servers
 

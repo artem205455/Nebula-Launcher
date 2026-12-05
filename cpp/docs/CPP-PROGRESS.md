@@ -236,10 +236,17 @@ publishes and starts it once to prove it is Java 8; nothing ever called it, so
 a machine that never had a runtime stopped at the run's java step with "no Java
 8 runtime is configured", which the window showed on every page. Core now owns
 one install path — used by a new `java.install` command and by the run's java
-step — the runtime lands under the launcher's own folder, and the path it
-answers with is saved as `javaPath`, so a restart and the next launch find it.
-`java.find` searches one level down in a runtime folder, because the Adoptium
-archive unpacks into a folder of its own.
+step — the runtime lands in the launcher's own **data** folder, which is
+`%LOCALAPPDATA%\Nebula\runtime` on Windows, and never in the install folder the
+installer owns and later removes. Each install is its own versioned folder,
+`runtime\jdk8u412-b08-jre`, named after the Adoptium archive, so an update never
+overwrites the runtime a running game is using; once the new one is in use Core
+removes the older managed folders that hold a `bin\java.exe` and leaves a locked
+one behind with a warning. The path it answers with is saved as `javaPath`, so a
+restart and the next launch find it. `java.find` searches every versioned folder
+under `runtime`, newest name first, so a recorded `javaPath` that no longer exists
+is not the end of discovery; it looks one level down inside a runtime folder too,
+because the Adoptium archive unpacks into a folder of its own.
 
 The four jobs of the run for `dd35122`
 ([run 46658671118](https://github.com/artem205455/Nebula-Launcher/actions/runs/46658671118)):
@@ -347,3 +354,253 @@ What is still open in this contract:
   (DPAPI, WinHTTP, Winsock, `CreateProcessW`, Qt) the command returns
   `NEBULA_E_UNSUPPORTED` with a sentence.
 * **Nebula Account stays `not_configured`** until the panel endpoints exist.
+
+
+## The client a run installs
+
+The first real Windows launch stopped at 20% with "the client's version and
+digest are not known", on a machine where the client tile said **Not installed**
+while the published `client-manifest.json` answered normally. Three defects met
+in that one step.
+
+* **The step only checked.** `run_step("client")` took the version and the digest
+  from the installed record and stopped when they were empty — which is exactly
+  the state a machine with no client is in. It had nothing to check and nothing
+  to install. The Go launcher's second step was "install or update the Nebula
+  client mod" (`internal/play/play.go`), and the window's own tile sends
+  `client.install`; the run now does the same: it verifies the release when the
+  session has not read it, installs the package, re-reads the record and checks
+  what it installed. The step downloads, so its share of the bar moves with the
+  bytes actually transferred (`net:progress` → `apply_progress`).
+* **The digest was the package's.** A client record holds two: `sha256` of the
+  zip the manifest signs and `jarSha256` of the file on disk. The step compared
+  the jar against the zip's digest, so a machine that *did* have the client
+  installed would have refused it as "does not match its digest" — the next
+  failure waiting behind the first. `installed_client_of` reads `jarSha256` and
+  falls back to `sha256` only for a record an older build wrote, which is what
+  `discover_client` does too.
+* **The sentence was about the wrong thing.** "Version and digest are not known"
+  described the launcher's bookkeeping, not the player's machine, and **Start
+  anyway** cannot help with an installation that does not exist: the override
+  still covers only a file that does not match.
+
+The selftest pins the record side of it: `client-record` (the jar's digest wins
+over the package's), `client-record-legacy` (a one-digest record is read as the
+jar's) and `client-record-missing` (a machine with no record has no client,
+which is the state a first Play starts from).
+
+
+## The key a client release is verified with
+
+The run reached the release check and stopped with "the release manifest's
+signature does not verify". The cause was the constant, not the document: an
+earlier fix in this branch had "corrected" `kClientReleaseKey` from the launcher's
+public key to `vsrlW7…`, on the reading that `docs/RELEASE.md` generates two key
+pairs and `.gitleaks.toml` lists both. The Client repository's own `CLIENT_PUBKEY`
+variable holds `QRLwl4…` — the same 32 bytes as the launcher's key — and that is
+what its release workflow verifies every published manifest with before upload
+(`Nebula-Client/.github/workflows/release.yml`, "Verify what we produced"). The
+product signs both components with one pair; `key_id` is a label and `component`
+is the field inside the signed bytes that tells the documents apart. The constant
+is back to the published value, and the comment now says why the two constants are
+equal instead of claiming they must differ.
+
+Two things keep it from happening again:
+
+* **`release-live` / `release-live-tampered`** in the Core selftest pin the
+  manifest the server answers today — its bytes, its signature and the embedded
+  key — and require that one changed character in `notes` fails. The vector runs
+  in the `test` job, so a wrong key or a changed canonical form fails the build.
+* **A diagnostic on the failure path**: `release_diagnostic` writes one line to
+  the log (and to the state as `update.<component>.diagnostic`) with the schema,
+  component and version the document names, the length and SHA-256 of the
+  canonical bytes this launcher built, the signature's length and the public key
+  in use. Every field is public, and the four together say whether the key is
+  wrong, the document is not the one expected, or the canonicalisation drifted —
+  without a debugger and without printing anything secret.
+
+
+## The release document the state never held
+
+With the key fixed, the run stopped one step later with "the Nebula Client
+release names no package to install", while the manifest answered and its
+signature verified. The manifest was never the problem: the **container** was.
+
+`update_` is a `JsonValue`, and a default one is `Kind::Null`. `set_field` only
+fills `.object`; it never sets the kind. So every check wrote its answer into a
+value that stayed `null`: `JsonValue::get` returns nullptr unless the value
+`is_object()` (`text.cpp`), and `json_write` prints `null`. The release check had
+therefore never been readable — not by `Nebula.Core` itself, and not by the
+window, which is why no release notes or versions ever appeared. The new client
+step is simply the first code that read it and said so.
+
+`put_update` makes the document an object before the first write, and `set_field`
+is no longer called on a bare member; `release_package_of` is the one place that
+reads a version and a package out of it, and `client_release` uses it. The
+selftest says the same three things: `release-state` (a store that starts as a
+default value is readable after the write), `release-format` (the published
+manifest's own `package` yields `1.0.0`, `163919`,
+`74935c1e…b9891`, `https://installer.nebula.xyz.ci:39079/client/stable/nebula-client-1.0.0.zip`)
+and `release-no-package` (an answer without one is refused rather than guessed).
+
+
+## OptiFine, from its own site
+
+OptiFine used to be a manual step: a Forge + OptiFine launch refused with "open the
+official page, download the file and choose it on the Versions page". The site does
+serve the file to a program, through two pages of its own, and the launcher now
+walks them.
+
+* **What exists** is decided by `optifine.net/downloads` and nothing else.
+  `optifine_builds` reads every row — the `adloadx?f=<file>` link and the Forge
+  build the row names — and the name parser rejects `preview_` files, so a preview
+  is never offered as the version to install. `optifine_choose` takes the newest
+  release for 1.8.9 whose Forge is not *newer* than the installed one: the last
+  1.8.9 release names #1902 and Forge went on to #2318, which is the pair this
+  launcher installs. A release naming a newer Forge than this installation has is
+  skipped rather than guessed at.
+* **The file** comes from `adloadx?f=<file>`, whose only link is
+  `downloadx?f=<file>&x=<token>` on the same host; `optifine_download_link` reads
+  it and `Nebula.Network` downloads it with the progress and the cancel a run
+  already has.
+* **The check** is what the site allows. It publishes no checksum, so the bytes
+  have to prove themselves: the exact name the page gave, a non-empty file, and
+  `looks_like_optifine` (OptiFine's own classes, none of Minecraft's). The SHA-256
+  computed from those bytes is written to `.nebula/optifine.json`, so every later
+  launch verifies the installation exactly.
+* **The install** is the manual path: `optifine.install` checks the name, the
+  Minecraft version and the jar again, copies it into `mods/` and writes the
+  record; `optifine.ensure` then re-reads the record and refuses if the file does
+  not verify.
+* **A verified installation is not fetched again**: `optifine.ensure` answers from
+  the record without a single request, so a Forge + OptiFine launch works offline
+  and the file is downloaded once.
+* **A refusal names the reason** — a page that cannot be read, no build for 1.8.9,
+  every build naming a newer Forge, an ad page without a link, a download that is
+  not an OptiFine jar — and the manual **Choose the file** path is unchanged.
+
+Selftest: `optifine-builds`, `optifine-select`, `optifine-order`,
+`optifine-forge`, `optifine-vanilla`, `optifine-missing`, `optifine-link`,
+`optifine-no-link`, `optifine-installed`, `optifine-record-mismatch` and
+`optifine-other-game`.
+
+
+## The client is a jar, and the digest length a file really has
+
+Nebula Client is a mod, so it is published as the mod jar the game loads, not as a
+tree packed around it. The signed manifest says which shape it is with
+`package.format`, and the launcher installs by that statement:
+
+* **`jar`** — `client_install_jar` compares the installed file's SHA-256 and size
+  with the manifest first (`installed_jar_matches`), downloads only when they
+  differ, then checks the download's *shape* before a byte is copied
+  (`client_jar_shape`): `com/nebula/client/Nebula.class`, `mcmod.info` that names
+  Nebula, no `net/minecraft/` classes — and no `nebula-files.json` and no `mods/`
+  entry, because that is the older package and not a jar. The jar is installed as
+  `.nebula/client/1.8.9.jar`, hashed again after the copy, and the record and the
+  checksum manifest an integrity pass reads are written from the file that is on
+  disk. The same install removes `mods/NebulaClient-*.jar` (the older package's
+  layout) and any other `.nebula/client/*.jar` (the first jar layout).
+* **`zip`** — `client_install_package` keeps the path an older release published:
+  the package's own entries are checked as a list, it is unpacked, and its
+  `nebula-files.json` is kept beside the record. A machine that has not updated yet
+  installs exactly as before.
+
+A format the build does not know is refused, and neither shape is ever taken for
+the other: a jar that carries a package inside it is refused with that sentence.
+
+The two "Nebula.Security answered without a digest" lines had one cause, and it was
+not the client format: `digest_file` checked every answer against the SHA-256
+length, so a SHA-1 — which is what Mojang's metadata and the client jar of 1.8.9 are
+hashed with — was reported as no digest at all. `digest_is_valid_for` uses the
+length of the algorithm that was asked for (20 bytes for SHA-1, 32 for SHA-256, 64
+for SHA-512), and `digest-length` in the selftest pins it in both directions.
+
+
+## The client on the class path, and the vanilla jar under its own name
+
+`mods/` was the wrong place for the client, and `clientJar` was the wrong name
+for two different files. Both are fixed:
+
+* `mc.prepare` names the game's own jar `gameJar`
+  (`versions/1.8.9/1.8.9.jar`, also the last entry of the class path it
+  assembles). The launch step used to copy a `clientJar` field, so a launch
+  handed Forge the vanilla jar as the client and attached no mod at all.
+* `Nebula.Core` now reads the client's own record and sets `clientJar` to
+  `<gamedir>/.nebula/client/1.8.9.jar` (`attach_client_jar`), which
+  `launch.command` appends to the class path after the profile's own entries. A
+  record whose `jar` is in `mods/` adds nothing: Forge discovers that file by
+  itself, and one mod on two entries is a game that stops on the duplicate.
+* `launch.command` refuses a client jar that is absent, empty, inside `mods/` or
+  already listed in the profile's class path.
+* The window's **Install client** sends the signed `format`, so a jar release is
+  installed as a jar rather than through the package path.
+
+Selftest: `client-relative`, `launch-clientjar` and `client-relative-mods`
+(`Nebula.Core`), `client-reinstall`, `client-stale-folder`, `launch-client-jar`
+and `launch-client-jar-refusal` (`Nebula.Minecraft`).
+
+What none of that proves: that a real game starts with it. The mechanism is
+FML 1.8.9's own, read in its source at the `1.8.9` branch of
+`MinecraftForge/MinecraftForge`:
+
+* `Loader.identifyMods()` calls `ModDiscoverer.findClasspathMods(modClassLoader)`
+  ("Attempting to load mods contained in the minecraft jar file and associated
+  classes") and then `findModDirMods(mods/)`, so `mods/` is one place it looks
+  and the class path is the other.
+* `findClasspathMods` takes `modClassLoader.getParentSources()` — every class
+  path entry — and adds each jar it does not know as a library or a coremod as a
+  mod candidate; `identifyMods` then explores each candidate for `@Mod`. A jar
+  on `-cp` is therefore discovered exactly like a jar in `mods/`.
+* `Loader.identifyDuplicates` throws `DuplicateModsFoundException` when one mod
+  id comes from two files, which is why the client is attached only from its own
+  folder and never also from `mods/`.
+
+That is a reading of the loader, not a run of it. `MANUAL-TESTING-WINDOWS.md` §6
+is the run: a Windows machine, a real 1.8.9 Forge client, the main menu,
+`RSHIFT` for the ClickGUI, and a `mods/` folder that holds none of the client.
+No run of it is claimed here.
+
+
+## The published jar, from the manifest to the class path
+
+The release server now publishes `1.8.9.jar` beside the ZIP and the signed
+manifest, and the launcher's whole path was traced and pinned:
+
+* `Nebula.Core` `client_release` is the only place the release is read: the
+  document is fetched from `settings.url.clientReleaseUrl` (default
+  `https://installer.nebula.xyz.ci:39079/client/stable/client-manifest.json`),
+  its Ed25519 signature is verified by `Nebula.Security` with
+  `kClientReleaseKey`, and its own `package` object is kept in the state.
+* `release_package_of` reads the version, the address, the digest, the size and
+  the format out of that object, so the address a run downloads from is the
+  signed one and never a hard-coded link.
+* `client_install_request` builds the `client.install` request from exactly those
+  five values — a bug that dropped `format` here was what installed a jar
+  release through the package path.
+* `Nebula.Minecraft` `client_shape_of` decides the installer: `jar` is the mod
+  itself, `zip` is the older package, an empty format is a package, and any other
+  value is refused.
+* `client_install_jar` downloads through `client_download_request` — the address,
+  the destination in the cache, the SHA-256 and the size of the manifest — then
+  `Nebula.Network` `download` checks the size and the digest of the bytes it
+  received, removes a file that does not match, and puts the file in place.
+* the jar is copied to `.nebula/client/1.8.9.jar`, hashed again from disk, and
+  the record is written from that file; `client.check` hashes the same file, and
+  `launch.command` appends it to the class path.
+* a reinstall of the same release compares the installed file's size and SHA-256
+  with the manifest first, so nothing is downloaded when it already matches.
+
+Selftest, all in the `test` job: `release-format-jar` (the published manifest's
+`package` gives `1.0.0`, `180489`, `b7b72fae…b4e0`, `1.8.9.jar` and `jar`),
+`client-install-jar` (the request `client.install` is sent carries those same
+five values), `client-install-zip` (the older package keeps `zip`, `163919` and
+its own digest), `client-format-jar`, `client-format-zip`,
+`client-format-refused` and `client-jar-download` (the downloader is given the
+published address, size and digest, and the destination is
+`.nebula/client/1.8.9.jar`, not a path in `mods/`).
+
+What none of that proves: the transfer itself. `Nebula.Network` `download` uses
+WinHTTP and is compiled out on Linux, so no CI run fetches a byte; the release
+job downloaded the published asset and measured `180489` bytes and
+`b7b72fae…b4e0`, and the file on a player's disk is the one that job verified.

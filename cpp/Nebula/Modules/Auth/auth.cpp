@@ -28,7 +28,9 @@
 #include "hash.hpp"
 #include "text.hpp"
 
+#include <atomic>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <string_view>
@@ -379,6 +381,28 @@ bool uuid_text(std::string_view text) {
   return normalise_uuid(text, uuid);
 }
 
+// The redirect a loopback sign-in may name: http on the loopback name and a
+// port, and nothing else. "http://localhost.example/cb" starts with the same
+// letters and is somebody else's host, so the host is read rather than a prefix
+// being trusted.
+bool loopback_redirect(std::string_view redirect) {
+  std::string prefix;
+  if (nebula::starts_with(redirect, "http://localhost:")) {
+    prefix = "http://localhost:";
+  } else if (nebula::starts_with(redirect, "http://127.0.0.1:")) {
+    prefix = "http://127.0.0.1:";
+  } else {
+    return false;
+  }
+  const std::string port = std::string(redirect.substr(prefix.size()));
+  if (port.empty() || port.size() > 5) return false;
+  for (char c : port) {
+    if (c < '0' || c > '9') return false;
+  }
+  const int number = std::atoi(port.c_str());
+  return number >= 1 && number <= 65535;
+}
+
 class Auth final : public nebula::Module {
  public:
   using Module::Module;
@@ -494,6 +518,14 @@ class Auth final : public nebula::Module {
       error = "Windows refused to generate random bytes";
       return NEBULA_E_STATE;
     }
+    // The OAuth state is its own unguessable value, not a slice of the public
+    // code challenge: the challenge is in the URL the browser opens, and a
+    // callback can only be trusted when the state was never shown with it.
+    unsigned char state_raw[24] = {0};
+    if (BCryptGenRandom(nullptr, state_raw, sizeof(state_raw), BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) {
+      error = "Windows refused to generate random bytes";
+      return NEBULA_E_STATE;
+    }
     const std::string verifier = base64url_encode(
         std::string_view(reinterpret_cast<const char*>(raw), sizeof(raw)));
     uint8_t digest[32];
@@ -502,8 +534,11 @@ class Auth final : public nebula::Module {
     hash.final(digest);
     const std::string challenge =
         base64url_encode(std::string_view(reinterpret_cast<const char*>(digest), sizeof(digest)));
+    const std::string state =
+        base64url_encode(std::string_view(reinterpret_cast<const char*>(state_raw), sizeof(state_raw)));
     out = "{\"verifier\":" + nebula::json_quote(verifier) +
-          ",\"challenge\":" + nebula::json_quote(challenge) + "}";
+          ",\"challenge\":" + nebula::json_quote(challenge) +
+          ",\"state\":" + nebula::json_quote(state) + "}";
     return NEBULA_OK;
 #else
     error = "generating a verifier needs Windows' random source; this build is not Windows";
@@ -520,8 +555,8 @@ class Auth final : public nebula::Module {
       error = "the client id is not an application id: " + client_id;
       return NEBULA_E_ARGUMENT;
     }
-    if (!nebula::starts_with(redirect, "http://localhost")) {
-      error = "the redirect must be the registered http://localhost loopback: " + redirect;
+    if (!loopback_redirect(redirect)) {
+      error = "the redirect must be the registered http://localhost:<port> loopback: " + redirect;
       return NEBULA_E_ARGUMENT;
     }
     if (state.empty() || challenge.empty()) {
@@ -698,6 +733,15 @@ class Auth final : public nebula::Module {
       error = "the port is not a port";
       return NEBULA_E_ARGUMENT;
     }
+    // One listener at a time: a second attempt replaces the first, and the
+    // caller's wait belongs to the attempt it started.
+    if (active_server != INVALID_SOCKET) {
+      ::closesocket(active_server);
+      active_server = INVALID_SOCKET;
+      WSACleanup();
+    }
+    loopback_cancel = false;
+    loopback_waiting = false;
     WSADATA data{};
     if (WSAStartup(MAKEWORD(2, 2), &data) != 0) {
       error = "Winsock did not start";
@@ -751,7 +795,11 @@ class Auth final : public nebula::Module {
     if (timeout < 1000) timeout = 1000;
     if (timeout > kMaxTimeoutMs) timeout = kMaxTimeoutMs;
 #ifdef _WIN32
+    // The flag is set before the listener is read: a cancel arriving between
+    // the two must not close a socket this call is about to select on.
+    loopback_waiting = true;
     if (active_server == INVALID_SOCKET) {
+      loopback_waiting = false;
       error = "no loopback listener is open";
       return NEBULA_E_STATE;
     }
@@ -759,6 +807,7 @@ class Auth final : public nebula::Module {
     // never be read twice through it.
     struct Closer {
       ~Closer() {
+        loopback_waiting = false;
         if (active_server != INVALID_SOCKET) {
           ::closesocket(active_server);
           active_server = INVALID_SOCKET;
@@ -766,16 +815,31 @@ class Auth final : public nebula::Module {
         }
       }
     } closer;
-    fd_set set;
-    FD_ZERO(&set);
-    FD_SET(active_server, &set);
-    timeval wait{};
-    wait.tv_sec = static_cast<long>(timeout / 1000);
-    wait.tv_usec = static_cast<long>((timeout % 1000) * 1000);
-    const int ready = ::select(0, &set, nullptr, nullptr, &wait);
-    if (ready <= 0) {
-      error = "the browser did not answer within " + std::to_string(timeout) + " ms";
-      return NEBULA_E_CANCELLED;
+    // The wait is sliced so a cancel from the window is noticed: a single
+    // select() for ten minutes kept the worker (and the next sign-in) waiting
+    // long after the player had pressed Cancel.
+    const ULONGLONG deadline = GetTickCount64() + static_cast<ULONGLONG>(timeout);
+    for (;;) {
+      if (loopback_cancel) {
+        error = "the sign-in was cancelled";
+        return NEBULA_E_CANCELLED;
+      }
+      fd_set set;
+      FD_ZERO(&set);
+      FD_SET(active_server, &set);
+      timeval slice{};
+      slice.tv_sec = 0;
+      slice.tv_usec = 200 * 1000;
+      const int ready = ::select(0, &set, nullptr, nullptr, &slice);
+      if (ready > 0) break;
+      if (ready < 0) {
+        error = "the loopback listener stopped";
+        return NEBULA_E_STATE;
+      }
+      if (GetTickCount64() >= deadline) {
+        error = "the browser did not answer within " + std::to_string(timeout) + " ms";
+        return NEBULA_E_CANCELLED;
+      }
     }
     const SOCKET client = ::accept(active_server, nullptr, nullptr);
     if (client == INVALID_SOCKET) {
@@ -841,11 +905,9 @@ class Auth final : public nebula::Module {
 
   static int32_t loopback_stop(std::string& out) {
 #ifdef _WIN32
-    if (active_server != INVALID_SOCKET) {
-      ::closesocket(active_server);
-      active_server = INVALID_SOCKET;
-      WSACleanup();
-    }
+    // The wait owns the listener and closes it when it sees this flag; closing
+    // it from here would race with the select() that is using it.
+    loopback_cancel = true;
 #endif
     out = "{\"stopped\":true}";
     return NEBULA_OK;
@@ -947,6 +1009,15 @@ class Auth final : public nebula::Module {
          "profile-no-cosmetics");
     note(!normalise_uuid("not-a-uuid", uuid), "uuid");
     note(uuid_text("ff21113e-815a-4837-bd33-5b32978c4e19"), "uuid-dashed");
+    // The redirect is the loopback and nothing else: a lookalike host starts
+    // with the same letters and is somebody else's machine.
+    note(loopback_redirect("http://localhost:51234") &&
+             loopback_redirect("http://127.0.0.1:80") &&
+             !loopback_redirect("http://localhost.example:51234/cb") &&
+             !loopback_redirect("http://localhost") &&
+             !loopback_redirect("https://localhost:51234") &&
+             !loopback_redirect("http://localhost:70000"),
+         "redirect");
 
     if (!failed.empty()) {
       error = "failed: " + failed;
@@ -961,11 +1032,15 @@ class Auth final : public nebula::Module {
 #ifdef _WIN32
   // One listener per launcher: the sign-in opens it, waits once and closes it.
   static SOCKET active_server;
+  static std::atomic<bool> loopback_cancel;
+  static std::atomic<bool> loopback_waiting;
 #endif
 };
 
 #ifdef _WIN32
 SOCKET Auth::active_server = INVALID_SOCKET;
+std::atomic<bool> Auth::loopback_cancel{false};
+std::atomic<bool> Auth::loopback_waiting{false};
 #endif
 
 }  // namespace
