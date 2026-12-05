@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -38,6 +39,7 @@
 #include <functional>
 #include <iterator>
 #include <string>
+#include <thread>
 #include <vector>
 
 #ifdef _WIN32
@@ -614,6 +616,28 @@ bool ping_server(const std::string& address, int timeout_ms, std::string& out, s
 }
 #endif
 
+// What a download does with one answer from the host.
+//
+// It is a free function outside the WinHTTP block on purpose: the status
+// handling is the part a test can prove without a server, and it runs on every
+// platform in `selftest`. A 404 or a 403 is an answer and is not asked again; a
+// 429 or a 5xx is worth another attempt, within the fixed count; a full answer
+// to a ranged request means the bytes on disk are not the tail of the file and
+// the download restarts from zero; and a 416 means the partial file no longer
+// matches the file at all, so it is dropped and asked for again.
+enum class DownloadStep { Done, Restart, Retry, Fail };
+
+DownloadStep download_step(int status, bool ranged, int attempt, int attempts) {
+  const bool more = attempt + 1 < attempts;
+  if (status == 206) return DownloadStep::Done;
+  if (status == 200) return ranged ? DownloadStep::Restart : DownloadStep::Done;
+  if (status == 416) return ranged && more ? DownloadStep::Restart : DownloadStep::Fail;
+  if (status == 429 || (status >= 500 && status <= 599)) {
+    return more ? DownloadStep::Retry : DownloadStep::Fail;
+  }
+  return DownloadStep::Fail;
+}
+
 class Network final : public nebula::Module {
  public:
   using Module::Module;
@@ -680,8 +704,34 @@ class Network final : public nebula::Module {
       return NEBULA_E_INTEGRITY;
     }
     if (!check_contract(error)) return NEBULA_E_INTEGRITY;
+    // The status rule a download follows, proved without a server: 404 and 403
+    // are answers and are not asked again; 429 and 5xx are worth another attempt
+    // within the fixed count; a full answer to a ranged request restarts from
+    // zero; a 416 drops the partial file and starts again. It runs on the Linux
+    // runner as well, because it is not inside the WinHTTP block.
+    const bool steps =
+        download_step(404, false, 0, 3) == DownloadStep::Fail &&
+        download_step(403, true, 0, 3) == DownloadStep::Fail &&
+        download_step(429, false, 0, 3) == DownloadStep::Retry &&
+        download_step(429, true, 1, 3) == DownloadStep::Retry &&
+        download_step(429, false, 2, 3) == DownloadStep::Fail &&
+        download_step(500, false, 0, 3) == DownloadStep::Retry &&
+        download_step(503, true, 0, 3) == DownloadStep::Retry &&
+        download_step(503, false, 2, 3) == DownloadStep::Fail &&
+        download_step(200, false, 0, 3) == DownloadStep::Done &&
+        download_step(200, true, 0, 3) == DownloadStep::Restart &&
+        download_step(206, true, 0, 3) == DownloadStep::Done &&
+        download_step(416, true, 0, 3) == DownloadStep::Restart &&
+        download_step(416, true, 2, 3) == DownloadStep::Fail;
+    if (!steps) {
+      error =
+          "the download status rule is wrong: 404/403 must fail, 429/5xx must retry within the "
+          "limit, a full answer to a ranged request must restart, and a 416 must restart or fail";
+      return NEBULA_E_INTEGRITY;
+    }
     out = "{\"module\":\"Nebula.Network\",\"abi\":" + std::to_string(NEBULA_ABI_VERSION) +
-          ",\"zip\":true,\"contract\":true,\"bytes\":" + std::to_string(written) + "}";
+          ",\"zip\":true,\"contract\":true,\"download\":true,\"bytes\":" + std::to_string(written) +
+          "}";
     return NEBULA_OK;
   }
 
@@ -1125,6 +1175,13 @@ class Network final : public nebula::Module {
     // first, which produced a corrupt package that was then kept.
     const int attempts = 3;
     for (int attempt = 0; attempt < attempts; ++attempt) {
+      // A retry waits before it asks again: a server that answered 503 or a line
+      // that dropped is given a moment to recover, and a host that is down is
+      // three attempts with a growing pause rather than a burst. Nothing here
+      // can loop forever — the count is fixed.
+      if (attempt > 0) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(250 * attempt));
+      }
       uint64_t already = 0;
       {
         std::error_code filesystem_error;
@@ -1168,9 +1225,8 @@ class Network final : public nebula::Module {
         // bytes of its error page must not be resumed onto later.
         std::error_code filesystem_error;
         std::filesystem::remove(nebula::fs_path(partial), filesystem_error);
-        if (result.status >= 500 || result.status == 429) {
-          if (attempt + 1 < attempts) continue;
-        }
+        const DownloadStep step = download_step(result.status, already > 0, attempt, attempts);
+        if (step == DownloadStep::Retry || step == DownloadStep::Restart) continue;
         error = "the host answered " + std::to_string(result.status);
         return NEBULA_E_NETWORK;
       }
