@@ -70,26 +70,25 @@ cannot exist for a guest, and would mix two namespaces in one column. The Nebula
 UUID is ours, stable, and the Minecraft UUID is only a link that can be added,
 removed or (by the owner) transferred.
 
-### 2.2 Microsoft accounts: the proof stays where it is
+### 2.2 Microsoft accounts: the proof stays where it is, the token is verified once
 
-The launcher is the only component that runs the Microsoft chain today, and it
-keeps doing so. The server **never** receives a Microsoft access token, a
-Minecraft token or a refresh token from the launcher, and never stores one.
+The launcher is the only component that runs the Microsoft chain, and it keeps
+doing so. For a voluntary link it sends its Minecraft token in one `link.start`,
+and Nebula Skins verifies that token against
+`api.minecraftservices.com/minecraft/profile` itself: the UUID and the name in the
+answer are the ones an attempt is started for, so a UUID a client merely sends is
+never believed. The token is never stored and never logged, and a Microsoft access
+token or a refresh token never reaches this service at all.
 
-The Nebula identity of a Microsoft account is proven by **the website**, which is
-the only place a server-side OAuth flow is technically necessary:
+The site's chain remains the alternative for a deployment that prefers no token to
+reach Nebula Skins; it yields the same Minecraft UUID that Mojang issues for that
+account, and that is the proof of ownership Nebula Skins accepts.
 
-* a browser cannot use the desktop loopback redirect, so the site needs its own
-  redirect URI on its own domain, and its backend exchanges the code;
-* the site's backend uses the authorization code flow with **PKCE** and **no
-  client secret**;
-* the site's chain yields the same Minecraft UUID that Mojang issues for that
-  account, and that is the proof of ownership Nebula Skins accepts.
+The launcher's part is a **linking code**, not a stored token:
 
-The launcher's part is a **linking code**, not a token:
-
-1. the launcher calls `POST /v1/link/start` with the Minecraft UUID and name it
-   already holds (from its own chain) and its loopback `return` address;
+1. the launcher calls `POST /v1/link/start` with the Minecraft token of its own
+   chain, and with the Minecraft UUID and name it already holds so the service can
+   compare them with the verified profile;
 2. the user opens the returned `url` in the browser and signs in on the site;
 3. the site binds the found Minecraft UUID to a Nebula UUID — only if that
    Minecraft UUID is not linked to another Nebula UUID — and marks the code
@@ -113,17 +112,13 @@ every launcher computes the same way, and its cosmetics are the catalog's. It
 needs no Microsoft sign-in, no official Minecraft licence and no Nebula licence,
 and the two identities are never linked by the launcher.
 
-**Why this is not "auth moved to the server".** The launcher's login is
-untouched; the site has its own flow, on its own redirect URI, because a web app
-cannot use the launcher's loopback. The launcher never sends a Microsoft token
-anywhere. The proof of the Minecraft UUID is produced by the site's own chain, not
-by a token forwarded from the launcher.
-
-**Alternative, requiring the owner's decision.** A direct verification
-(`POST /v1/link/verify` with the Minecraft token, verified once against
-`api.minecraftservices.com/minecraft/profile`, never stored, never logged) would
-remove the site as a prerequisite, at the cost of one Microsoft token reaching
-Nebula Skins. It is described in §11 and is **not** the recommendation.
+**Why this is not "auth moved to the server".** The launcher's Microsoft login is
+untouched: it still runs in the launcher, on its loopback. The one token the
+service sees is the Minecraft token of a voluntary link, verified once against
+`api.minecraftservices.com/minecraft/profile`, never stored and never logged. The
+site's chain remains the alternative that keeps even that token out of Nebula
+Skins; the owner chose the direct verification so that a link does not depend on
+the site.
 
 ### 2.3 Guest accounts
 
@@ -607,7 +602,7 @@ with it.
 
 | # | Decision | Recommendation |
 | --- | --- | --- |
-| 1 | Linking mechanism: **site chain + code** (no Microsoft token reaches Nebula Skins) or **direct verification** (one token, no site needed) | site chain; direct verification only if the site is delayed |
+| 1 | Linking mechanism: site chain + code or **direct verification** (one token, no site needed) — **decided: direct verification** | the launcher sends its Minecraft token in one `link.start`; Nebula Skins verifies it against Mojang |
 | 2 | A **web redirect URI** `https://nebula.xyz.ci/v1/auth/callback` added to the `Nebula-Client` registration, or a second registration for the site | the same registration, one more redirect URI |
 | 3 | The site backend: **PKCE, no client secret**, or a secret | PKCE; no secret anywhere |
 | 4 | Minecraft Services approval for the client ID (still unknown) | confirm with a real sign-in before the linking flow is claimed to work |
