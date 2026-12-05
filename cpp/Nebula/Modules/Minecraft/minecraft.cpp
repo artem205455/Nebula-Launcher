@@ -2274,6 +2274,7 @@ class Minecraft final : public nebula::Module {
   };
 
   static constexpr size_t kProbeWorkers = 6;
+  static constexpr int kProbeAttempts = 3;
   static constexpr int64_t kCheckCacheSeconds = 3600;
   static constexpr size_t kMaxReportedProblems = 4;
   static constexpr size_t kMaxPlanEntries = 20000;
@@ -2425,35 +2426,55 @@ class Minecraft final : public nebula::Module {
   // One planned file, at the first address that has it. A 404 moves to the next
   // address the metadata earned; a 403 or a broken server is that address's
   // answer, and substituting another host there would be inventing a source.
+  //
+  // A busy or broken server (429, 5xx) and a connection that did not finish are
+  // asked again, within a fixed count and with a short pause: a check that gave
+  // up on one 503 would stop an installation that a retry would have let through.
   ProbedFile probe_file(const PlannedFile& file) const {
     ProbedFile result;
     for (const std::string& url : file.sources) {
       result.url = url;
       result.status = 0;
       result.method.clear();
+      result.reason.clear();
       if (file.check_path && !address_names(url, file.relative)) {
         // A defect here, not a 404 later: the plan knows the path the file must
         // have, and an address that does not end with it cannot be right.
         result.reason = "the address does not name " + file.relative;
         continue;
       }
-      int status = 0;
-      std::string method;
-      std::string why;
-      if (probe_address(url, status, method, why) != NEBULA_OK) {
-        result.reason = why.empty() ? std::string("the host did not answer") : why;
-        continue;
+      bool answered = false;
+      for (int attempt = 0; attempt < kProbeAttempts; ++attempt) {
+        if (attempt > 0) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(250 * attempt));
+        }
+        int status = 0;
+        std::string method;
+        std::string why;
+        if (probe_address(url, status, method, why) != NEBULA_OK) {
+          result.reason = why.empty() ? std::string("the host did not answer") : why;
+          result.status = 0;
+          continue;
+        }
+        result.status = status;
+        result.method = method;
+        if (status == 429 || (status >= 500 && status <= 599)) {
+          result.reason = "answered " + std::to_string(status) +
+                          (method.empty() ? std::string() : " (" + method + ")");
+          continue;
+        }
+        answered = true;
+        break;
       }
-      result.status = status;
-      result.method = method;
-      if (status == 200 || status == 204 || status == 206) {
+      if (!answered) continue;
+      if (result.status == 200 || result.status == 204 || result.status == 206) {
         result.available = true;
         result.reason.clear();
         return result;
       }
-      result.reason = "answered " + std::to_string(status) +
-                      (method.empty() ? std::string() : " (" + method + ")");
-      if (status == 404 || status == 410) continue;
+      result.reason = "answered " + std::to_string(result.status) +
+                      (result.method.empty() ? std::string() : " (" + result.method + ")");
+      if (result.status == 404 || result.status == 410) continue;
       return result;
     }
     result.tolerated = file.optional;
