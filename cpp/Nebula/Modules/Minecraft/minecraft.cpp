@@ -32,6 +32,7 @@
 #include "hash.hpp"
 #include "text.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cctype>
@@ -310,19 +311,49 @@ std::string repository_url(const std::string& base, const std::string& relative)
   return secure_url(trimmed + "/" + path);
 }
 
-// Whether an address really names the file its coordinate says it does: the path
-// must hold the file's relative path once, at its end. A prefix that repeats the
-// path's first segment — `…/net/net/minecraftforge/…` — is exactly what this
-// catches, and it is named as a defect instead of becoming a 404 half an hour
-// later. The first occurrence has to be the last one, which is what a mere
-// suffix comparison misses.
+// Whether an address really names the file its coordinate says it does: its path
+// must end with the file's relative path, and the part before it must not repeat
+// the path's beginning. `…/net/net/minecraftforge/…` is a base that already
+// carried `net/`, and it is named as a defect before the request is sent rather
+// than discovered as a 404 half an hour later.
 bool address_names(const std::string& url, const std::string& relative) {
   const size_t scheme = url.find("://");
   const size_t slash = url.find('/', scheme == std::string::npos ? 0 : scheme + 3);
   if (slash == std::string::npos || relative.empty()) return false;
   const std::string path = url.substr(slash + 1);
-  const size_t at = path.find(relative);
-  return at != std::string::npos && at + relative.size() == path.size();
+  if (path.size() < relative.size() ||
+      path.compare(path.size() - relative.size(), relative.size(), relative) != 0) {
+    return false;
+  }
+  auto segments = [](const std::string& text) {
+    std::vector<std::string> parts;
+    std::string part;
+    for (char c : text) {
+      if (c == '/') {
+        if (!part.empty()) parts.push_back(part);
+        part.clear();
+      } else {
+        part += c;
+      }
+    }
+    if (!part.empty()) parts.push_back(part);
+    return parts;
+  };
+  const std::string prefix = path.substr(0, path.size() - relative.size());
+  const std::vector<std::string> before = segments(prefix);
+  const std::vector<std::string> after = segments(relative);
+  const size_t limit = std::min(before.size(), after.size());
+  for (size_t count = 1; count <= limit; ++count) {
+    bool repeats = true;
+    for (size_t index = 0; index < count; ++index) {
+      if (before[before.size() - count + index] != after[index]) {
+        repeats = false;
+        break;
+      }
+    }
+    if (repeats) return false;
+  }
+  return true;
 }
 
 // The path one library's file has inside the repository: the metadata's own
@@ -4785,7 +4816,6 @@ class Minecraft final : public nebula::Module {
       bool forge_universal_entry = false;
       bool twitch_native = false;
       bool every_address_names_its_file = true;
-      bool doubled_segment = false;
       for (const PlannedFile& file : plan) {
         if (file.what == "net.minecraftforge:forge:1.8.9-11.15.1.2318-1.8.9" &&
             nebula::ends_with(file.relative, "-universal.jar")) {
@@ -4798,7 +4828,6 @@ class Minecraft final : public nebula::Module {
           if (file.check_path && !address_names(url, file.relative)) {
             every_address_names_its_file = false;
           }
-          if (url.find("net/net/") != std::string::npos) doubled_segment = true;
         }
       }
       note(planned, "plan-built");
@@ -4806,7 +4835,6 @@ class Minecraft final : public nebula::Module {
       note(forge_universal_entry, "plan-forge-universal");
       note(twitch_native, "plan-native-arch");
       note(every_address_names_its_file, "plan-addresses");
-      note(!doubled_segment, "plan-no-doubled-segment");
       note(plan_error.empty(), "plan-error");
     }
     // Which failures are asked again: a busy or broken server and a connection
