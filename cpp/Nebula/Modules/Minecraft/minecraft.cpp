@@ -400,10 +400,15 @@ std::string readiness_problem(const std::vector<std::string>& classpath,
     std::error_code kind_error;
     if (!entry.is_regular_file(kind_error)) continue;
     const std::string name = nebula::lower(nebula::utf8_path(entry.path().filename()));
-    if (nebula::ends_with(name, ".dll")) {
-      native = true;
-      break;
-    }
+    if (!nebula::ends_with(name, ".dll")) continue;
+    // A native that holds no bytes is a file the game cannot load either: the
+    // same rule as for a library, because an empty copy is what an interrupted
+    // write leaves behind.
+    std::error_code size_error;
+    const auto bytes = entry.file_size(size_error);
+    if (size_error || bytes == 0) continue;
+    native = true;
+    break;
   }
   if (!native) return "the natives folder holds no .dll, so the game cannot start: " + natives_dir;
   return {};
