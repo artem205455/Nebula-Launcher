@@ -3712,10 +3712,23 @@ class Core final : public nebula::Module {
   // the five-step bar; a job started from a button owns the whole bar. The steps
   // that download (Java 8 and the client package) report their own bytes; a step
   // with nothing to report simply leaves the bar where the previous one put it.
+  // A download's own percentage moves the bar only when that download IS the
+  // step: the Java runtime, the client package, the launcher's own update. While
+  // a run prepares Minecraft, the bar belongs to the preparation's stages, and
+  // one file's bytes only name the file — mapping them as the stage pinned the
+  // bar at the end of the preparation after the first finished file, which is
+  // how a library that failed later looked like a run that stopped at 94%.
+  static bool download_moves_the_bar(const std::string& step) { return step != "prepare"; }
+
+  // Maps one job's own percentage onto the bar. A run's step owns a share of
+  // the five-step bar; a job started from a button owns the whole bar. The steps
+  // that download (Java 8 and the client package) report their own bytes; a step
+  // with nothing to report simply leaves the bar where the previous one put it.
   void apply_progress(int percent, std::string detail, bool preparation) {
     if (percent < 0) percent = 0;
     if (percent > 100) percent = 100;
     double target = -1.0;
+    bool label_only = false;
     {
       std::lock_guard<std::mutex> lock(run_mutex_);
       if (running_) {
@@ -3728,7 +3741,12 @@ class Core final : public nebula::Module {
                                       : (step_name_ == "java" || step_name_ == "client" ||
                                          step_name_ == "prepare");
         if (step_matches) {
-          target = step_base_ + (step_share_ * percent / 100.0);
+          if (!preparation && !download_moves_the_bar(step_name_)) {
+            // The file being fetched is named, the bar stays with the stages.
+            label_only = true;
+          } else {
+            target = step_base_ + (step_share_ * percent / 100.0);
+          }
         }
       } else if (job_busy_) {
         const bool stage_matches =
@@ -3736,11 +3754,14 @@ class Core final : public nebula::Module {
                         : (stage_ == "java" || stage_ == "client" || stage_ == "launcher");
         if (stage_matches) target = 1.0 + (97.0 * percent / 100.0);
       }
-      if (target < 0.0) return;
-      if (target > 100.0) target = 100.0;
-      if (target < percent_) target = percent_;
-      percent_ = target;
-      detail_ = std::move(detail);
+      if (label_only) {
+        detail_ = std::move(detail);
+      } else if (target >= 0.0) {
+        if (target > 100.0) target = 100.0;
+        if (target < percent_) target = percent_;
+        percent_ = target;
+        detail_ = std::move(detail);
+      }
     }
     host().emit("core:progress", status_json());
   }
@@ -4415,6 +4436,12 @@ class Core final : public nebula::Module {
     double bar = 60;
     const double later = 20;
     note((later < bar ? bar : later) == 60, "progress");
+    // A file's own bytes never move the bar of a preparation: its stages do.
+    // Mapping them did, and one finished download put the bar at the end of the
+    // preparation while the installation was still fetching libraries.
+    note(!download_moves_the_bar("prepare") && download_moves_the_bar("java") &&
+             download_moves_the_bar("client") && download_moves_the_bar("launcher"),
+         "progress-download");
 
     // The settings are clamped, and the one argument list that would start
     // something other than the game is dropped.
