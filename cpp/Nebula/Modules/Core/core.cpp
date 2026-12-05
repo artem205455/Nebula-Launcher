@@ -429,7 +429,8 @@ class Core final : public nebula::Module {
   static std::string client_install_request(const std::string& game_dir,
                                             const std::string& version, const std::string& url,
                                             const std::string& digest, int64_t size,
-                                            const std::string& format) {
+                                            const std::string& format,
+                                            const JsonValue* files = nullptr) {
     JsonValue request = object_value();
     set_field(request, "gameDir", text_value(game_dir));
     set_field(request, "url", text_value(url));
@@ -437,6 +438,10 @@ class Core final : public nebula::Module {
     set_field(request, "version", text_value(version));
     if (!format.empty()) set_field(request, "format", text_value(format));
     if (size > 0) set_field(request, "size", integer_value(size));
+    // The release's own file list, when the check was given one: the module
+    // compares it with the package's description before it installs anything, so
+    // metadata that has drifted from the release is caught before a write.
+    if (files != nullptr && files->is_array()) set_field(request, "files", *files);
     return nebula::json_write(request);
   }
 
@@ -2933,6 +2938,15 @@ class Core final : public nebula::Module {
     }
     const JsonValue* size = args.get("size");
     if (size != nullptr) set_field(request, "size", *size);
+    // The release's own file list, unless the window sent one of its own: the
+    // module checks the package against it before it installs a byte.
+    if (args.get("files") == nullptr) {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      const JsonValue* info = update_.get("client");
+      const JsonValue* listed =
+          info != nullptr && info->is_object() ? info->get("files") : nullptr;
+      if (listed != nullptr && listed->is_array()) set_field(request, "files", *listed);
+    }
     std::string answer;
     std::string failure;
     if (module_call("Nebula.Minecraft", "client.install", nebula::json_write(request), answer,
@@ -3312,6 +3326,10 @@ class Core final : public nebula::Module {
     if (package != nullptr && package->is_object()) {
       set_field(info, "size", integer_value(package->integer_or("size", 0)));
       set_field(info, "package", *package);
+      // The release's own file list, from the versions document that sits beside
+      // the manifest. It is metadata, so a server that cannot answer costs the
+      // list and never the installation.
+      enrich_release(component, url, version, *document, info);
     }
     const bool available = nebula::is_newer(version, current);
     set_field(info, "available", bool_value(available));
@@ -3323,6 +3341,86 @@ class Core final : public nebula::Module {
     set_update(component, info);
     out = nebula::json_write(info);
     return NEBULA_OK;
+  }
+
+  // The versions document that sits beside a manifest: the same folder, one file
+  // name. A manifest address that is not a URL, or that names no document, has
+  // no list beside it, and that release is installed from the manifest alone.
+  static std::string versions_url_for(const std::string& manifest_url) {
+    const std::string trimmed = nebula::trim(manifest_url);
+    const std::string lowered = nebula::lower(trimmed);
+    if (!nebula::starts_with(lowered, "https://") && !nebula::starts_with(lowered, "http://")) {
+      return {};
+    }
+    const size_t slash = trimmed.find_last_of('/');
+    if (slash == std::string::npos || slash + 1 >= trimmed.size()) return {};
+    const std::string name = trimmed.substr(slash + 1);
+    if (!nebula::ends_with(nebula::lower(name), ".json")) return {};
+    return trimmed.substr(0, slash + 1) + "versions.json";
+  }
+
+  // The releases the server publishes: which versions exist, and which files each
+  // package is made of. The launcher installs by what the release publishes
+  // rather than by a layout it remembers, and this is where it reads that.
+  //
+  // It is metadata and never authority: what may be installed is decided by the
+  // signed manifest's package digest, and the package's own `nebula-files.json`
+  // is what its files are checked against. So an unreachable or silent server
+  // costs the list, and a server describing another upload than the signed one
+  // costs the list too — it is not believed and not refused.
+  void enrich_release(const std::string& component, const std::string& manifest_url,
+                      const std::string& version, const JsonValue& manifest, JsonValue& info) {
+    const std::string url = versions_url_for(manifest_url);
+    if (url.empty()) return;
+    std::string body;
+    std::string failure;
+    if (http_get(url, 1 << 20, body, failure) != NEBULA_OK) {
+      host().warn("release: the " + component + " versions document cannot be read (" + failure +
+                  "); the release is installed from its manifest alone");
+      return;
+    }
+    const auto document = nebula::parse_json(body, nullptr);
+    const JsonValue* versions =
+        document && document->is_object() ? document->get("versions") : nullptr;
+    if (versions == nullptr || !versions->is_array()) {
+      host().warn("release: " + url + " is not a versions document");
+      return;
+    }
+    JsonValue available;
+    available.kind = JsonValue::Kind::Array;
+    const JsonValue* chosen = nullptr;
+    for (const JsonValue& entry : versions->array) {
+      if (!entry.is_object()) continue;
+      const std::string listed = nebula::trim(entry.string_or("version"));
+      if (listed.empty()) continue;
+      available.array.push_back(text_value(listed));
+      if (chosen == nullptr && nebula::equal_fold(listed, version)) chosen = &entry;
+    }
+    if (available.array.empty()) return;
+    set_field(info, "availableVersions", std::move(available));
+    if (chosen == nullptr) return;
+    // The release the server describes and the release the signature covers have
+    // to be the same upload: another package digest means the metadata is about
+    // something else, and its file list is not used.
+    const JsonValue* listed_package = chosen->get("package");
+    const JsonValue* signed_package = manifest.get("package");
+    const std::string listed_digest = nebula::lower(
+        nebula::trim(listed_package != nullptr ? listed_package->string_or("sha256")
+                                               : std::string()));
+    const std::string signed_digest = nebula::lower(
+        nebula::trim(signed_package != nullptr ? signed_package->string_or("sha256")
+                                               : std::string()));
+    if (!listed_digest.empty() && !signed_digest.empty() && listed_digest != signed_digest) {
+      host().warn("release: the server lists another package for the " + component + " " + version +
+                  " (" + listed_digest + "), the signed manifest states " + signed_digest +
+                  "; its file list is not used");
+      set_field(info, "metadataMatches", bool_value(false));
+      return;
+    }
+    const JsonValue* files = chosen->get("files");
+    if (files == nullptr || !files->is_array()) return;
+    set_field(info, "files", *files);
+    set_field(info, "metadataMatches", bool_value(true));
   }
 
   // Writes one component's section into the state's release document.
@@ -3931,8 +4029,24 @@ class Core final : public nebula::Module {
     std::string format;
     int64_t size = 0;
     if (!client_release(version, url, digest, size, format, failure)) return false;
-    const std::string request =
-        client_install_request(game_dir_lockfree(), version, url, digest, size, format);
+    // The release's own file list, as the check that just verified the manifest
+    // recorded it. It is a copy: the module is given the list, not a pointer into
+    // state another thread may replace while the install runs.
+    JsonValue server_files;
+    bool have_server_files = false;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      const JsonValue* info = update_.get("client");
+      const JsonValue* listed =
+          info != nullptr && info->is_object() ? info->get("files") : nullptr;
+      if (listed != nullptr && listed->is_array()) {
+        server_files = *listed;
+        have_server_files = true;
+      }
+    }
+    const std::string request = client_install_request(game_dir_lockfree(), version, url, digest,
+                                                       size, format,
+                                                       have_server_files ? &server_files : nullptr);
     std::string answer;
     std::string error;
     if (module_call("Nebula.Minecraft", "client.install", request, answer, error) != NEBULA_OK) {
@@ -4367,6 +4481,17 @@ class Core final : public nebula::Module {
     note(release_hex(kLauncherReleaseKey).size() == 64 &&
              release_hex(kClientReleaseKey).size() == 64,
          "release-keys");
+    // The release list lives beside the manifest it describes, so the address is
+    // derived from the one the build already names: a manifest that is not a URL
+    // or names no document has no list, and nothing is fetched for it.
+    note(versions_url_for("https://host/client/stable/client-manifest.json") ==
+                 "https://host/client/stable/versions.json" &&
+             versions_url_for("http://127.0.0.1:8080/launcher/stable/launcher-manifest.json") ==
+                 "http://127.0.0.1:8080/launcher/stable/versions.json" &&
+             versions_url_for("client-manifest.json").empty() &&
+             versions_url_for("https://host/client/stable/").empty() &&
+             versions_url_for("").empty(),
+         "release-versions-url");
     // The key a client release is verified with is the one the Client repository
     // publishes as `CLIENT_PUBKEY`, and the bytes it is checked against are the
     // ones this launcher builds from the document itself. Both are pinned here

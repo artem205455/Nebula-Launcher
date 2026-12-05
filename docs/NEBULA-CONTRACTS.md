@@ -95,19 +95,60 @@ a record with no `jarSha256` falls back to `sha256`.
 `nebula-files.json` is `{"schema":1,"client":"<version>","files":[{"path","size","sha256"}]}`
 and names exactly what the archive carries.
 
-## 5. What an archive may carry
+## 5. What an archive may carry, and who says so
 
-A client release is two entries and nothing else:
+A client release's ZIP carries `nebula-files.json` and the files that document
+describes. It is **inside** the archive, so the package's digest — the one the
+signed manifest states, and the one the downloader checked against the bytes it
+received — covers it. That makes the package its own release contract:
 
+```json
+{"schema": 1, "client": "1.0.0",
+ "files": [{"path": "mods/NebulaClient-1.0.0.jar", "size": 180489, "sha256": "…"}]}
 ```
-.nebula/client/1.8.9.jar
-nebula-files.json
+
+| Rule | Where |
+| --- | --- |
+| every file in the archive is described, and every path described is in the archive | `Nebula.Minecraft` `client_package_contract` |
+| each described file is the size and the SHA-256 the package states | same, after the extraction into `<gamedir>/.nebula-client-staging` |
+| no absolute path, no `..`, no backslash, no duplicate that differs only in case, a bounded file count and total | `Nebula.Network` `zip.check` |
+| exactly one described file is a jar | `client_package_contract` |
+| the jar is a Nebula Client (`com/nebula/client/Nebula.class`, `mcmod.info` naming Nebula, no `net/minecraft/`) | `client_jar_shape` |
+| the release's file list, when the server publishes one, matches the package's | `client_package_matches_server` |
+
+The paths are the **release's**, never the launcher's idea of one. A package that
+puts the mod at `mods/NebulaClient-1.0.0.jar` (the published 1.0.0 package, built
+by the older `nebulaPayload` task) and one that puts it at
+`.nebula/client/1.8.9.jar` are both installed, each by what it says about itself.
+The launcher then puts that jar at `<gamedir>/.nebula/client/1.8.9.jar` — the path
+it owns, and the one it attaches to the class path — and removes what an earlier
+layout left in `mods/`, so one installation never holds two clients. An entry the
+package does not describe is refused before anything is written, with its name in
+the sentence.
+
+### The release list: `GET /{component}/versions.json`
+
+`nebula-server` publishes, beside each component's manifest, the releases it
+serves and the files each one is made of:
+
+```json
+{"schema": 1, "component": "client", "channel": "stable", "generatedAt": "…",
+ "versions": [{"version": "1.0.0", "releasedAt": "…", "manifest": "…/client/stable/client-manifest.json",
+   "package": {"name": "nebula-client-1.0.0.zip", "url": "…", "size": 165288, "sha256": "…", "format": "zip"},
+   "files": [{"path": "mods/NebulaClient-1.0.0.jar", "size": 180489, "sha256": "…"}],
+   "contract": {"manifest": "nebula-files.json", "complete": true}}]}
 ```
 
-The launcher checks the archive's digest **and** its entry list before it writes
-anything (`Nebula.Network` `zip.check`: absolute names, `..`, backslashes,
-folders, duplicates that differ only in case, entries outside the list, too many
-files, too many bytes). The client's preflight refuses the same things.
+The server reads that file list out of the published ZIP's own directory over
+HTTP Range requests (`internal/releaseserve/archive.go`), so the names are the
+archive's and nothing is renamed or guessed. The launcher reads the document from
+the folder its manifest URL names (`Nebula.Core` `versions_url_for`,
+`enrich_release`) and passes the list to `client.install`.
+
+It is metadata and never authority: a launcher that cannot reach it installs from
+the signed manifest and the package's own `nebula-files.json`, and a server whose
+package digest is not the one the signature covers has its file list ignored
+(`metadataMatches: false`) rather than believed.
 
 ## 6. Installation and update
 
@@ -172,6 +213,9 @@ the embedded key, so a wrong key fails the build instead of a player's launcher.
 | `TestSignatureRejectsEveryWrongPart` | Installer `go test` | every wrong signature is refused, digest case is not one |
 | `TestSigningPayloadIsCanonical` | Installer `go test` | the canonical document is stable |
 | `zip.check` vectors | `Nebula.Network` selftest (CTest) | every archive outside the contract is refused before writing |
+| `client-contract-*` vectors | `Nebula.Minecraft` selftest (CTest) | the contract is the package's own `nebula-files.json`: both published layouts install, an undescribed entry, a missing file, two jars, a path that escapes and a missing digest are refused |
+| `TestVersionsReports*`, `TestVersionsDescribes*` | Installer `go test ./internal/releaseserve` | the file list the server publishes is the archive's own, read from the ZIP |
+| `release-versions-url` | `Nebula.Core` selftest (CTest) | the release list is read from the folder the manifest URL names, and nowhere else |
 | `nebula-verify` | Client `test` | the jar and its manifest describe each other |
 | `nebula-icon-check` | Launcher `build` | both EXE carry the installer's own icon |
 

@@ -16,8 +16,12 @@
 //   arguments.expand {template,values} the game's own argument list
 //   profile.merge {version,install,id} 1.8.9 Forge profile, tweak class added
 //   client.check {gameDir,version,sha256} the installed jar, hashed by Security
-//   client.install {gameDir,url,sha256,version,format} the published client —
-//                                     a jar (the mod itself) or the older packed tree
+//   client.install {gameDir,url,sha256,version,format,files} the published client —
+//                                     a jar (the mod itself) or a packed tree,
+//                                     checked against the package's own
+//                                     nebula-files.json and, when the release
+//                                     check passed them on, against the file
+//                                     list the server publishes
 //   mc.prepare  {gameDir}             the whole 1.8.9 Forge installation
 //   mc.cancel                         stop a preparation between two files
 //   launch.command {...}              the command line the game is started with
@@ -1931,6 +1935,211 @@ class Minecraft final : public nebula::Module {
     return true;
   }
 
+  // One file a client package installs, at the path the package itself gives
+  // it. Nothing is renamed here: a release that puts the mod in `mods/` and says
+  // so is a release this launcher installs, and the path in this struct is the
+  // archive's own.
+  struct ClientPackageFile {
+    std::string path;
+    int64_t size = 0;
+    std::string sha256;
+  };
+
+  // What a client package is going to install, read from the package's own
+  // checksum manifest: every file it describes, and the one of them that is the
+  // mod jar.
+  struct ClientPackagePlan {
+    std::vector<ClientPackageFile> files;
+    std::string jar;
+    int64_t jar_size = 0;
+    std::string jar_sha256;
+  };
+
+  // A path a package may install to: relative, plain, and inside the folder it
+  // is unpacked into once joined to it. The same rule `zip.check` applies, and
+  // it is applied here first so a release is refused by its own description
+  // rather than after a write.
+  static bool valid_package_path(const std::string& path) {
+    if (path.empty() || path.size() > 240) return false;
+    if (path.find('\\') != std::string::npos) return false;
+    if (path.front() == '/') return false;
+    if (path.size() > 1 && path[1] == ':') return false;
+    for (char c : path) {
+      if (static_cast<unsigned char>(c) < 0x20) return false;
+    }
+    size_t start = 0;
+    while (start <= path.size()) {
+      const size_t end = path.find('/', start);
+      const std::string part =
+          path.substr(start, end == std::string::npos ? std::string::npos : end - start);
+      if (part.empty() || part == "." || part == "..") return false;
+      if (end == std::string::npos) break;
+      start = end + 1;
+    }
+    return true;
+  }
+
+  // The release contract, read from the release itself.
+  //
+  // A client package carries `nebula-files.json`: every file it installs, with
+  // its size and its SHA-256. That document is *inside* the archive, so the
+  // package's own digest — the one the signed manifest states, and the one
+  // `Nebula.Network download` checked against the bytes it received — covers it.
+  // The contract is therefore the release's, never this build's idea of a
+  // layout: the paths are the archive's, the jar is whichever described entry is
+  // a jar, and a package carrying a file it does not describe is refused.
+  static bool client_package_contract(const JsonValue& entries, const std::string& manifest_text,
+                                      ClientPackagePlan& plan, std::string& reason) {
+    const auto document = nebula::parse_json(manifest_text, nullptr);
+    const JsonValue* described =
+        document && document->is_object() ? document->get("files") : nullptr;
+    if (described == nullptr || !described->is_array() || described->array.empty()) {
+      reason = "the client package's nebula-files.json describes no files";
+      return false;
+    }
+    plan = ClientPackagePlan();
+    for (const JsonValue& entry : described->array) {
+      if (!entry.is_object()) {
+        reason = "nebula-files.json holds an entry that is not an object";
+        return false;
+      }
+      ClientPackageFile file;
+      file.path = nebula::trim(entry.string_or("path"));
+      file.size = entry.integer_or("size", -1);
+      file.sha256 = nebula::lower(nebula::trim(entry.string_or("sha256")));
+      if (!valid_package_path(file.path)) {
+        reason = "nebula-files.json names a path a package cannot install to: " + file.path;
+        return false;
+      }
+      if (file.path == "nebula-files.json") {
+        reason = "nebula-files.json describes itself";
+        return false;
+      }
+      if (file.size < 0) {
+        reason = "nebula-files.json names no size for " + file.path;
+        return false;
+      }
+      if (!nebula::is_hex_digest(file.sha256, 32)) {
+        reason = "nebula-files.json names no SHA-256 for " + file.path;
+        return false;
+      }
+      for (const ClientPackageFile& kept : plan.files) {
+        if (nebula::equal_fold(kept.path, file.path)) {
+          reason = "nebula-files.json describes " + file.path + " twice";
+          return false;
+        }
+      }
+      if (nebula::ends_with(nebula::lower(file.path), ".jar")) {
+        if (!plan.jar.empty()) {
+          reason = "the client package describes two jars: " + plan.jar + " and " + file.path;
+          return false;
+        }
+        plan.jar = file.path;
+        plan.jar_size = file.size;
+        plan.jar_sha256 = file.sha256;
+      }
+      plan.files.push_back(std::move(file));
+    }
+    if (plan.jar.empty()) {
+      reason = "the client package describes no jar, so it installs no client";
+      return false;
+    }
+    // A client release is one jar and its own checksum manifest: a described
+    // file that is not the jar is a file this launcher would not install, and
+    // an installation that silently skips what a release names is worse than a
+    // refusal that names it.
+    for (const ClientPackageFile& file : plan.files) {
+      if (file.path == plan.jar) continue;
+      reason = "the client package describes " + file.path +
+               ", which this launcher would not install; a client release is one jar";
+      return false;
+    }
+    // The archive and its own description have to agree, in both directions: a
+    // file the description does not name would be written without a checksum,
+    // and a file it names but the archive lacks is an installation that would
+    // report success and then fail a check.
+    for (const JsonValue& entry : entries.array) {
+      if (!entry.is_object()) continue;
+      if (entry.bool_or("dir", false)) continue;
+      const std::string name = entry.string_or("name");
+      bool found = name == "nebula-files.json";
+      for (const ClientPackageFile& file : plan.files) {
+        if (file.path == name) found = true;
+      }
+      if (!found) {
+        reason = "the client package carries " + name +
+                 ", which its nebula-files.json does not describe";
+        return false;
+      }
+    }
+    for (const ClientPackageFile& file : plan.files) {
+      bool found = false;
+      for (const JsonValue& entry : entries.array) {
+        if (!entry.is_object() || entry.bool_or("dir", false)) continue;
+        if (entry.string_or("name") == file.path) {
+          found = true;
+          break;
+        }
+      }
+      if (!found) {
+        reason = "nebula-files.json describes " + file.path +
+                 ", which the client package does not carry";
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // The release as the server lists it, against the package as it describes
+  // itself. It is a consistency check, not a trust anchor: the package's digest
+  // is what the signed manifest authenticates, and this catches metadata that
+  // has drifted from the release it claims to describe before an installation
+  // starts, instead of after it fails.
+  static bool client_package_matches_server(const ClientPackagePlan& plan,
+                                            const JsonValue& server_files,
+                                            std::string& reason) {
+    if (!server_files.is_array()) {
+      reason = "the release's file list is not a list";
+      return false;
+    }
+    size_t matched = 0;
+    for (const JsonValue& entry : server_files.array) {
+      if (!entry.is_object()) continue;
+      const std::string path = nebula::trim(entry.string_or("path"));
+      // The server lists every file of the archive, the checksum manifest
+      // included; that document is not something this launcher installs.
+      if (path == "nebula-files.json") continue;
+      const int64_t size = entry.integer_or("size", -1);
+      const std::string digest = nebula::lower(nebula::trim(entry.string_or("sha256")));
+      bool found = false;
+      for (const ClientPackageFile& file : plan.files) {
+        if (file.path != path) continue;
+        found = true;
+        ++matched;
+        if (size >= 0 && size != file.size) {
+          reason = "the release lists " + std::to_string(size) + " bytes for " + path +
+                   ", the package states " + std::to_string(file.size);
+          return false;
+        }
+        if (!digest.empty() && digest != file.sha256) {
+          reason = "the SHA-256 the release lists for " + path + " is not the package's";
+          return false;
+        }
+        break;
+      }
+      if (!found) {
+        reason = "the release lists " + path + ", which the client package does not carry";
+        return false;
+      }
+    }
+    if (matched < plan.files.size()) {
+      reason = "the release lists " + std::to_string(matched) + " of the " +
+               std::to_string(plan.files.size()) + " files the client package carries";
+      return false;
+    }
+    return true;
+  }
+
   // The one request both installers hand to Nebula.Network: the address the
   // signed manifest states, the destination in the cache, its SHA-256 and its size
   // when it states one. Neither installer invents an address, and neither hands
@@ -2112,11 +2321,19 @@ class Minecraft final : public nebula::Module {
     return client_install_package(args, out, error);
   }
 
-  // client.install, for the older published shape: a package that carries
-  // `.nebula/client/1.8.9.jar` and its own `nebula-files.json`. It is unpacked
-  // into the game folder, the file is installed where a jar release puts it, and
-  // the record the launcher and the mod share is written from the jar that is
-  // now on disk, never from the package's name.
+  // client.install, for a release published as a packed tree: the package
+  // carries the mod and its own `nebula-files.json`, and that document — which
+  // the package's signed SHA-256 covers — is the release contract. It names the
+  // paths the release used, so a package that puts the mod at
+  // `mods/NebulaClient-1.0.0.jar` and a package that puts it at
+  // `.nebula/client/1.8.9.jar` are both installed by what they say about
+  // themselves rather than by what this build expects.
+  //
+  // The package is unpacked into `<gamedir>/.nebula-client-staging`, never into
+  // the game folder: a file the contract refuses is a staging folder that is
+  // deleted, not a half-installed client a player has to find and remove. Only
+  // after every described file is present, the right size and the right digest
+  // is the jar copied to `.nebula/client/1.8.9.jar` and the record written.
   int32_t client_install_package(const JsonValue& args, std::string& out, std::string& error) const {
     const std::string game_dir = nebula::trim(args.string_or("gameDir"));
     const std::string url = nebula::trim(args.string_or("url"));
@@ -2145,50 +2362,161 @@ class Minecraft final : public nebula::Module {
       error = "the client package cannot be downloaded: " + error;
       return NEBULA_E_NETWORK;
     }
-    const std::string relative = kClientJarPath;
-    // The package is checked as a list before it is unpacked: exactly the two
-    // entries of the contract, each one inside the game folder, within limits.
-    // This is the only point at which the check still prevents the write —
-    // after `zip.extract` the world it named is already on the player's disk.
-    std::string entries_answer;
-    if (bridge("Nebula.Network", "zip.entries",
-               "{\"archive\":" + nebula::json_quote(archive) + "}", entries_answer,
-               error) != NEBULA_OK) {
-      return NEBULA_E_INTEGRITY;
+    // Every refusal below leaves the game folder as it was: the staging folder
+    // is removed, and the jar and the record are written only at the end.
+    const std::string staging = nebula::path_join(game_dir, ".nebula-client-staging");
+    auto abort_with = [&staging](std::string message) {
+      std::error_code cleanup_error;
+      std::filesystem::remove_all(nebula::fs_path(staging), cleanup_error);
+      return message;
+    };
+    {
+      std::error_code stale_error;
+      std::filesystem::remove_all(nebula::fs_path(staging), stale_error);
     }
-    const auto listing = nebula::parse_json(entries_answer, nullptr);
-    const JsonValue* entries = listing && listing->is_object() ? listing->get("entries") : nullptr;
-    if (entries == nullptr || !entries->is_array()) {
-      error = "the client package cannot be listed";
-      return NEBULA_E_INTEGRITY;
-    }
-    const std::string check_request =
-        "{\"entries\":" + nebula::json_write(*entries) + ",\"allow\":[" +
-        nebula::json_quote(relative) + ",\"nebula-files.json\"],\"maxFiles\":2,\"maxBytes\":" +
-        std::to_string(64 * 1024 * 1024) + "}";
-    std::string check_answer;
-    if (bridge("Nebula.Network", "zip.check", check_request, check_answer, error) != NEBULA_OK) {
-      return NEBULA_E_INTEGRITY;
-    }
+    if (make_dir(staging, error) != NEBULA_OK) return NEBULA_E_IO;
     std::string extract_error;
     if (bridge("Nebula.Network", "zip.extract",
                "{\"archive\":" + nebula::json_quote(archive) +
-                   ",\"dest\":" + nebula::json_quote(game_dir) + "}",
+                   ",\"dest\":" + nebula::json_quote(staging) + "}",
                answer, extract_error) != NEBULA_OK) {
-      error = "the client package cannot be unpacked: " + extract_error;
+      error = abort_with("the client package cannot be unpacked: " + extract_error);
       return NEBULA_E_IO;
     }
-    const auto directory = nebula::path_join(game_dir, ".nebula");
-    if (make_dir(directory, error) != NEBULA_OK) return NEBULA_E_IO;
+    // The package's own description of what it installs, read from the archive
+    // that was just verified against the signed digest.
+    std::string manifest_text;
+    if (!read_text(nebula::path_join(staging, "nebula-files.json"), manifest_text)) {
+      error = abort_with("the client package carries no nebula-files.json, "
+                         "so nothing describes what it installs");
+      return NEBULA_E_INTEGRITY;
+    }
+    JsonValue entries;
+    std::string listing_error;
+    if (zip_entries(archive, entries, listing_error) != NEBULA_OK) {
+      error = abort_with("the client package cannot be listed: " + listing_error);
+      return NEBULA_E_INTEGRITY;
+    }
+    ClientPackagePlan plan;
+    std::string reason;
+    if (!client_package_contract(entries, manifest_text, plan, reason)) {
+      error = abort_with(reason);
+      return NEBULA_E_INTEGRITY;
+    }
+    // The release as the server listed it, when the check passed one on: a
+    // server whose metadata no longer describes the package is caught here,
+    // before a byte is installed, rather than by a replay of the same mismatch.
+    if (const JsonValue* listed = args.get("files"); listed != nullptr) {
+      if (!client_package_matches_server(plan, *listed, reason)) {
+        error = abort_with(reason);
+        return NEBULA_E_INTEGRITY;
+      }
+    }
+    // `zip.check` states the same contract from the archive's side, and it is
+    // what enforces the size limits on an archive nothing has unpacked yet.
+    std::string allowed;
+    for (const ClientPackageFile& file : plan.files) {
+      if (!allowed.empty()) allowed += ",";
+      allowed += nebula::json_quote(file.path);
+    }
+    if (!allowed.empty()) allowed += ",";
+    allowed += nebula::json_quote("nebula-files.json");
+    const std::string check_request =
+        "{\"entries\":" + nebula::json_write(entries) + ",\"allow\":[" + allowed +
+        "],\"maxFiles\":" + std::to_string(plan.files.size() + 1) + ",\"maxBytes\":" +
+        std::to_string(64 * 1024 * 1024) + "}";
+    std::string check_answer;
+    std::string check_error;
+    if (bridge("Nebula.Network", "zip.check", check_request, check_answer, check_error) !=
+        NEBULA_OK) {
+      error = abort_with(check_error.empty()
+                             ? std::string("the client package is outside the release contract")
+                             : check_error);
+      return NEBULA_E_INTEGRITY;
+    }
+    // Every file the package describes, checked where it was unpacked: a
+    // package whose bytes do not match its own manifest installs nothing.
+    for (const ClientPackageFile& file : plan.files) {
+      const auto staged = nebula::safe_join(staging, file.path);
+      if (!staged) {
+        error = abort_with("the client package names a path that is not a file name: " + file.path);
+        return NEBULA_E_INTEGRITY;
+      }
+      uint64_t present = 0;
+      bool is_directory = false;
+      if (!stat_file(*staged, present, is_directory) || is_directory || present == 0) {
+        error = abort_with("the client package did not unpack " + file.path);
+        return NEBULA_E_INTEGRITY;
+      }
+      if (static_cast<int64_t>(present) != file.size) {
+        error = abort_with(file.path + " is " + std::to_string(present) +
+                           " bytes, the package describes " + std::to_string(file.size));
+        return NEBULA_E_INTEGRITY;
+      }
+      std::string actual;
+      std::string digest_error;
+      if (digest_file(*staged, "sha256", actual, digest_error) != NEBULA_OK) {
+        error = abort_with(digest_error);
+        return NEBULA_E_INTEGRITY;
+      }
+      if (!nebula::constant_time_equal(actual, file.sha256)) {
+        error = abort_with(file.path + " is not the file the package describes");
+        return NEBULA_E_INTEGRITY;
+      }
+    }
+    // The jar is a Nebula Client before its bytes go anywhere the game reads.
+    const auto staged_jar = nebula::safe_join(staging, plan.jar);
+    if (!staged_jar) {
+      error = abort_with("the client package's jar name is not a file name: " + plan.jar);
+      return NEBULA_E_INTEGRITY;
+    }
+    JsonValue jar_entries;
+    if (zip_entries(*staged_jar, jar_entries, reason) != NEBULA_OK) {
+      error = abort_with("the client package's " + plan.jar + " cannot be read: " + reason);
+      return NEBULA_E_INTEGRITY;
+    }
+    if (!client_jar_shape(jar_entries, reason)) {
+      error = abort_with(reason);
+      return NEBULA_E_INTEGRITY;
+    }
+    std::string mod_info;
+    if (zip_read(*staged_jar, "mcmod.info", mod_info, reason) != NEBULA_OK ||
+        mod_info.find("Nebula") == std::string::npos) {
+      error = abort_with("the client package's jar is not a Nebula Client: "
+                         "its mcmod.info does not name Nebula");
+      return NEBULA_E_INTEGRITY;
+    }
+    // The installed path is the launcher's, whichever folder the release used:
+    // one file, attached to the launch command's class path, never a mod in the
+    // player's `mods/` folder.
+    const std::string relative = kClientJarPath;
+    const std::string directory = nebula::path_join(game_dir, ".nebula/client");
+    if (make_dir(directory, error) != NEBULA_OK) {
+      error = abort_with(error);
+      return NEBULA_E_IO;
+    }
     const auto target = nebula::safe_join(game_dir, relative);
     if (!target) {
-      error = "the client jar name is not a file name";
+      error = abort_with("the client jar name is not a file name");
       return NEBULA_E_INTEGRITY;
+    }
+    if (!copy_file(*staged_jar, *target, error)) {
+      error = abort_with(error);
+      return NEBULA_E_IO;
     }
     uint64_t bytes = 0;
     bool is_directory = false;
     if (!stat_file(*target, bytes, is_directory) || is_directory || bytes == 0) {
-      error = "the client package holds no " + relative;
+      error = abort_with("the client jar was not written");
+      return NEBULA_E_IO;
+    }
+    std::string jar_digest;
+    if (digest_file(*target, "sha256", jar_digest, error) != NEBULA_OK) {
+      error = abort_with(error);
+      return NEBULA_E_INTEGRITY;
+    }
+    if (!nebula::constant_time_equal(jar_digest, plan.jar_sha256)) {
+      error = abort_with("the installed client jar is not the file the package describes");
       return NEBULA_E_INTEGRITY;
     }
     // A package replaces every layout that came before it: the older package
@@ -2198,44 +2526,30 @@ class Minecraft final : public nebula::Module {
          stale_client_jars(nebula::path_join(game_dir, "mods"), std::string())) {
       std::error_code remove_error;
       if (!std::filesystem::remove(nebula::fs_path(stale), remove_error) || remove_error) {
-        error = "an older client jar cannot be removed (close the game and try again): " + stale;
+        error = abort_with("an older client jar cannot be removed (close the game and try again): " +
+                           stale);
         return NEBULA_E_IO;
       }
     }
-    for (const std::string& stale :
-         stale_client_jars_in(nebula::path_join(directory, "client"), kClientJarName)) {
+    for (const std::string& stale : stale_client_jars_in(directory, kClientJarName)) {
       std::error_code remove_error;
       if (!std::filesystem::remove(nebula::fs_path(stale), remove_error) || remove_error) {
-        error = "an older client jar cannot be removed (close the game and try again): " + stale;
+        error = abort_with("an older client jar cannot be removed (close the game and try again): " +
+                           stale);
         return NEBULA_E_IO;
       }
     }
-    // The package ships its own checksum manifest. It is kept beside the record,
-    // where an integrity pass reads it, and the copy in the game folder's root
-    // is not left behind: the game folder belongs to the player. An install that
-    // could not keep it would report success and then refuse the next launch, so
-    // a package without one is not an installation this command accepts.
-    const std::string shipped = nebula::path_join(game_dir, "nebula-files.json");
-    std::string manifest_text;
-    if (!read_text(shipped, manifest_text)) {
-      error = "the client package carries no nebula-files.json";
-      return NEBULA_E_INTEGRITY;
-    }
-    const auto manifest = nebula::parse_json(manifest_text, nullptr);
-    if (!manifest || !manifest->is_object() || manifest->get("files") == nullptr) {
-      error = "the client package's nebula-files.json is not a checksum manifest";
-      return NEBULA_E_INTEGRITY;
-    }
+    // The checksum manifest the integrity pass reads, describing the file that
+    // was installed at the path it was installed to — not the path the package
+    // happened to use, which would leave the client reporting itself damaged.
+    const std::string files_json =
+        "{\"schema\":1,\"client\":" + nebula::json_quote(name) + ",\"files\":[{\"path\":" +
+        nebula::json_quote(relative) + ",\"size\":" + std::to_string(bytes) +
+        ",\"sha256\":" + nebula::json_quote(jar_digest) + "}]}";
     std::string manifest_error;
-    if (write_text(files_manifest_path(game_dir), manifest_text, manifest_error) != NEBULA_OK) {
-      error = "the client package's checksum manifest cannot be stored: " + manifest_error;
+    if (write_text(files_manifest_path(game_dir), files_json, manifest_error) != NEBULA_OK) {
+      error = abort_with("the client's checksum manifest cannot be stored: " + manifest_error);
       return NEBULA_E_IO;
-    }
-    std::error_code ignored_error;
-    std::filesystem::remove(nebula::fs_path(shipped), ignored_error);
-    std::string jar_digest;
-    if (digest_file(*target, "sha256", jar_digest, error) != NEBULA_OK) {
-      return NEBULA_E_INTEGRITY;
     }
     // The record the client reads (integrity/InstallRecord.java): `sha256` is the
     // package's digest and `jarSha256` is the jar's, which is what the client
@@ -2254,12 +2568,19 @@ class Minecraft final : public nebula::Module {
     if (bridge("Nebula.Storage", "record.save",
                "{\"name\":\"client\",\"json\":" + record + "}", record_answer,
                record_error) != NEBULA_OK) {
-      error = "the client record cannot be written: " + record_error;
+      error = abort_with("the client record cannot be written: " + record_error);
       return NEBULA_E_IO;
     }
-    out = "{\"version\":" + nebula::json_quote(name) + ",\"format\":\"zip\",\"jar\":" +
-          nebula::json_quote(*target) + ",\"sha256\":" + nebula::json_quote(jar_digest) +
-          ",\"record\":" + record + "}";
+    {
+      std::error_code cleanup_error;
+      std::filesystem::remove_all(nebula::fs_path(staging), cleanup_error);
+    }
+    // `source` is the path the release used inside its package: the record says
+    // where the file came from, and `jar` says where it is.
+    out = "{\"version\":" + nebula::json_quote(name) + ",\"format\":\"zip\",\"source\":" +
+          nebula::json_quote(plan.jar) + ",\"jar\":" + nebula::json_quote(*target) +
+          ",\"sha256\":" + nebula::json_quote(jar_digest) + ",\"files\":" +
+          std::to_string(plan.files.size()) + ",\"record\":" + record + "}";
     return NEBULA_OK;
   }
 
@@ -3586,6 +3907,127 @@ class Minecraft final : public nebula::Module {
     note(client_shape_of("", shape) && shape == ClientShape::Package &&
              !client_shape_of("tar", shape) && !client_shape_of("JAR.gz", shape),
          "client-format-refused");
+    // The release contract is the package's own checksum manifest, so the shapes
+    // this launcher installs are the shapes a release can have: the jar at the
+    // launcher's path, and the jar at the older `mods/` path. Both are accepted
+    // by the description the package carries, and neither is renamed here.
+    const std::string contract_sha(64, 'a');
+    auto contract_entries = [](const std::string& jar_path, int64_t bytes) {
+      return nebula::parse_json(
+          "[{\"name\":\"nebula-files.json\",\"bytes\":120,\"dir\":false}," "{\"name\":" +
+              nebula::json_quote(jar_path) + ",\"bytes\":" + std::to_string(bytes) +
+              ",\"dir\":false}]",
+          nullptr);
+    };
+    auto contract_text = [&contract_sha](const std::string& jar_path, int64_t bytes) {
+      return "{\"schema\":1,\"files\":[{\"path\":" + nebula::json_quote(jar_path) +
+             ",\"size\":" + std::to_string(bytes) +
+             ",\"sha256\":" + nebula::json_quote(contract_sha) + "}]}";
+    };
+    ClientPackagePlan client_plan;
+    std::string contract_reason;
+    {
+      const auto entries = contract_entries(kClientJarPath, 4096);
+      note(entries && client_package_contract(*entries, contract_text(kClientJarPath, 4096),
+                                              client_plan, contract_reason) &&
+               client_plan.jar == kClientJarPath && client_plan.files.size() == 1,
+           "client-contract-package");
+    }
+    {
+      // The published 1.0.0 package names the mod at `mods/NebulaClient-1.0.0.jar`.
+      // The contract accepts the path the release uses; the install command is
+      // what puts the jar at the launcher's own path afterwards.
+      const std::string legacy = "mods/NebulaClient-1.0.0.jar";
+      const auto entries = contract_entries(legacy, 2048);
+      note(entries && client_package_contract(*entries, contract_text(legacy, 2048), client_plan,
+                                              contract_reason) &&
+               client_plan.jar == legacy && client_plan.files.size() == 1,
+           "client-contract-legacy");
+    }
+    {
+      // A file the package does not describe, and a description the package does
+      // not carry: both are refused before anything is written.
+      const auto extra = nebula::parse_json(
+          "[{\"name\":\"nebula-files.json\",\"bytes\":120,\"dir\":false},"
+          "{\"name\":\".nebula/client/1.8.9.jar\",\"bytes\":4096,\"dir\":false},"
+          "{\"name\":\"saves/world/level.dat\",\"bytes\":10,\"dir\":false}]",
+          nullptr);
+      note(extra && !client_package_contract(*extra, contract_text(kClientJarPath, 4096),
+                                             client_plan, contract_reason) &&
+               contract_reason.find("saves/world/level.dat") != std::string::npos,
+           "client-contract-refuses-extra");
+      const auto empty =
+          nebula::parse_json("[{\"name\":\"nebula-files.json\",\"bytes\":120}]", nullptr);
+      note(empty && !client_package_contract(*empty, contract_text(kClientJarPath, 4096),
+                                             client_plan, contract_reason) &&
+               contract_reason.find("does not carry") != std::string::npos,
+           "client-contract-refuses-missing");
+    }
+    {
+      // Two jars, a path that leaves the folder it unpacks into, and a digest
+      // that is not one: each is its own refusal.
+      const auto two =
+          nebula::parse_json("[{\"name\":\"nebula-files.json\",\"bytes\":1},"
+                             "{\"name\":\"a.jar\",\"bytes\":1},{\"name\":\"b.jar\",\"bytes\":1}]",
+                             nullptr);
+      const std::string two_text =
+          "{\"files\":[{\"path\":\"a.jar\",\"size\":1,\"sha256\":\"" + contract_sha +
+          "\"},{\"path\":\"b.jar\",\"size\":1,\"sha256\":\"" + contract_sha + "\"}]}";
+      note(two && !client_package_contract(*two, two_text, client_plan, contract_reason) &&
+               contract_reason.find("two jars") != std::string::npos,
+           "client-contract-refuses-two-jars");
+      const auto escape = contract_entries("../client.jar", 1);
+      note(escape && !client_package_contract(*escape, contract_text("../client.jar", 1),
+                                              client_plan, contract_reason),
+           "client-contract-refuses-escape");
+      const auto digestless = contract_entries(kClientJarPath, 4096);
+      note(digestless && !client_package_contract(
+                              *digestless,
+                              "{\"files\":[{\"path\":\".nebula/client/1.8.9.jar\",\"size\":4096}]}",
+                              client_plan, contract_reason),
+           "client-contract-refuses-no-digest");
+      // A second described file is one this launcher would not install, so the
+      // release is refused rather than installed in part.
+      const auto second = nebula::parse_json(
+          "[{\"name\":\"nebula-files.json\",\"bytes\":1},"
+          "{\"name\":\".nebula/client/1.8.9.jar\",\"bytes\":4096},"
+          "{\"name\":\".nebula/client/extra.json\",\"bytes\":2}]",
+          nullptr);
+      const std::string second_text =
+          "{\"files\":[{\"path\":\".nebula/client/1.8.9.jar\",\"size\":4096,\"sha256\":\"" +
+          contract_sha + "\"},{\"path\":\".nebula/client/extra.json\",\"size\":2,\"sha256\":\"" +
+          contract_sha + "\"}]}";
+      note(second && !client_package_contract(*second, second_text, client_plan, contract_reason) &&
+               contract_reason.find("one jar") != std::string::npos,
+           "client-contract-refuses-second-file");
+    }
+    {
+      // The release the server lists, against the package: the same files pass;
+      // a size the server states differently, or a file the package does not
+      // carry, is a refusal — metadata and release have to agree before an
+      // installation starts.
+      const auto entries = contract_entries(kClientJarPath, 4096);
+      contract_reason.clear();
+      if (entries) {
+        client_package_contract(*entries, contract_text(kClientJarPath, 4096), client_plan,
+                                contract_reason);
+      }
+      const auto matching = nebula::parse_json(
+          "[{\"path\":\"nebula-files.json\",\"size\":120},{\"path\":\".nebula/client/1.8.9.jar\","
+          "\"size\":4096,\"sha256\":\"" +
+              contract_sha + "\"}]",
+          nullptr);
+      note(matching && client_package_matches_server(client_plan, *matching, contract_reason),
+           "client-contract-server-agrees");
+      const auto other_size =
+          nebula::parse_json("[{\"path\":\".nebula/client/1.8.9.jar\",\"size\":1}]", nullptr);
+      note(other_size && !client_package_matches_server(client_plan, *other_size, contract_reason),
+           "client-contract-server-size");
+      const auto stranger =
+          nebula::parse_json("[{\"path\":\"mods/x.jar\",\"size\":1}]", nullptr);
+      note(stranger && !client_package_matches_server(client_plan, *stranger, contract_reason),
+           "client-contract-server-stranger");
+    }
     // The request the downloader is given is the published one: the address of
     // 1.8.9.jar, its size and its SHA-256 as the release measured them after
     // uploading the asset, and the file the launcher installs — never a path in
