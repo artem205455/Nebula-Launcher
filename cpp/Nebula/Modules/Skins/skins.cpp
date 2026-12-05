@@ -1,14 +1,17 @@
 // Nebula.Skins: the launcher's own client of the Nebula Skins API.
 //
 // The API is the one `docs/CONTRACT-SKINS.md` describes and the Go launcher
-// already called: nothing here is a guessed endpoint. The launcher never sees a
-// Minecraft token here and never sends one: the only credential this module
-// carries is the Skins service's own pair, which its caller keeps in the vault.
+// already called: nothing here is a guessed endpoint. The only credential this
+// module stores is the Skins service's own pair, which its caller keeps in the
+// vault. A linking attempt also carries the Minecraft token of a Microsoft
+// session, because the service verifies that token itself instead of believing the
+// UUID it is handed: the token is passed on in one request, never stored here
+// and never written to the log.
 //
 // The commands, all JSON in and JSON out through the module ABI:
 //
 //   selftest                          the PNG checks and the base64 round trip
-//   link.start {baseUrl,minecraftUuid,name}
+//   link.start {baseUrl,minecraftUuid,name,minecraftToken}
 //                                     POST /v1/link/start
 //   link.poll  {baseUrl,state}         GET  /v1/link/{state}
 //   me         {baseUrl,accessToken}    GET  /v1/me
@@ -356,6 +359,18 @@ class Skins final : public nebula::Module {
     return "the Skins service answered " + std::to_string(status);
   }
 
+  // The sentence a player can act on: the service's own message when it wrote
+  // one, and the code behind it when it did not. The code stays what a refusal's
+  // state is read from, so it is never replaced by a sentence about the network.
+  static std::string refusal_message(const std::string& body, int64_t status) {
+    const auto document = nebula::parse_json(body, nullptr);
+    if (document && document->is_object()) {
+      const std::string message = nebula::trim(document->string_or("message"));
+      if (!message.empty()) return message;
+    }
+    return refusal_reason(body, status);
+  }
+
   // One request through Nebula.Network. `body` is sent as it is (a PNG is not
   // text), and every header the service needs is set here. A completed
   // exchange is an answer whatever its status: a 4xx is the service refusing,
@@ -400,7 +415,7 @@ class Skins final : public nebula::Module {
     answer = document->string_or("body");
     const int64_t code = document->integer_or("status", 0);
     if (code < 200 || code >= 300) {
-      error = refusal_reason(answer, code);
+      error = refusal_message(answer, code);
       return NEBULA_E_NETWORK;
     }
     return NEBULA_OK;
@@ -509,6 +524,7 @@ class Skins final : public nebula::Module {
     const std::string base = trim_base(args.string_or("baseUrl"));
     const std::string uuid = nebula::trim(args.string_or("minecraftUuid"));
     const std::string name = nebula::trim(args.string_or("name"));
+    const std::string token = nebula::trim(args.string_or("minecraftToken"));
     if (!check_base(base, error)) return NEBULA_E_ARGUMENT;
     if (!valid_uuid(uuid)) {
       error = "the Minecraft UUID is not a UUID: " + uuid;
@@ -518,12 +534,28 @@ class Skins final : public nebula::Module {
       error = "link.start needs the player's name";
       return NEBULA_E_ARGUMENT;
     }
-    std::string body = "{\"minecraftUuid\":" + quote(uuid) + ",\"name\":" + quote(name) + "}";
+    // The service verifies this token against Minecraft itself, so a launch
+    // without one cannot be linked: the UUID and the name are sent with it for
+    // the service to compare, never for it to believe.
+    if (token.empty()) {
+      error = "connect with a Microsoft account first: linking proves that account";
+      return NEBULA_E_ARGUMENT;
+    }
+    std::string body = "{\"minecraftUuid\":" + quote(uuid) + ",\"name\":" + quote(name) +
+                       ",\"minecraftToken\":" + quote(token) + "}";
     const std::string url = base + "/v1/link/start";
     std::string answer;
     const int32_t status =
         request("POST", url, "", body, "application/json", answer, error);
-    if (status != NEBULA_OK) return status;
+    if (status != NEBULA_OK) {
+      // A Minecraft profile that is already linked is not a network failure: the
+      // player can sign in to the Nebula account it belongs to instead.
+      if (nebula::lower(error).find("linked") != std::string::npos) {
+        error = "this Minecraft account is already linked to a Nebula account: "
+                "sign in to it, or disconnect it there first";
+      }
+      return status;
+    }
     JsonValue document;
     if (!parse_answer(answer, document, error)) return NEBULA_E_INTEGRITY;
     if (document.string_or("state").empty() || document.string_or("code").empty()) {
@@ -548,7 +580,15 @@ class Skins final : public nebula::Module {
     std::string answer;
     const int32_t status =         request("GET", base + "/v1/link/" + state, "", "", "",
                                             answer, error);
-    if (status != NEBULA_OK) return status;
+    if (status != NEBULA_OK) {
+      // The attempt is over, not unreachable: a 410 whose answer says so is an
+      // expiry the player starts again, and a transport blip stays a blip.
+      if (nebula::lower(error).find("expired") != std::string::npos) {
+        out = "{\"status\":\"expired\"}";
+        return NEBULA_OK;
+      }
+      return status;
+    }
     JsonValue document;
     if (!parse_answer(answer, document, error)) return NEBULA_E_INTEGRITY;
     const std::string link = document.string_or("status");

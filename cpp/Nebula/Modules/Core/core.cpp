@@ -841,7 +841,9 @@ class Core final : public nebula::Module {
   }
 
   // The active session's Minecraft token, and the identity the game is started
-  // as. It never leaves this module except into the game's command line.
+  // as. It leaves this module only into the game's command line and, for a
+  // voluntary link, into one `link.start` the service verifies itself; it is
+  // never stored anywhere else and never written to the log.
   JsonValue session_lockfree() const { return account_; }
 
   JsonValue account_view_locked() const {
@@ -1835,12 +1837,11 @@ class Core final : public nebula::Module {
       return NEBULA_E_STATE;
     }
     // A Nebula Account's token is the Skins service's, and the Microsoft
-    // chain knows nothing of it: the window renews it by connecting again, and
-    // this command says so instead of asking Auth for a token it never issued.
+    // chain knows nothing of it: its renewal is that service's refresh, and the
+    // pair it answers with is what the vault keeps.
     if (nebula::equal_fold(nebula::lower(nebula::trim(session.string_or("accountType"))),
                            "nebula")) {
-      error = "a Nebula Account's session is renewed by Nebula Skins";
-      return NEBULA_E_STATE;
+      return refresh_named_session(session, out, error);
     }
     void* task = host().post("core:refresh", &Core::refresh_task, this);
     if (task == nullptr) {
@@ -1848,6 +1849,50 @@ class Core final : public nebula::Module {
       return NEBULA_E_STATE;
     }
     out = state_json();
+    return NEBULA_OK;
+  }
+
+  // A Nebula Account's pair is the Skins service's own: its renewal is that
+  // service's refresh, and the account stays the same identity. The Microsoft
+  // chain knows nothing of it, so nothing is asked of Auth here.
+  int32_t refresh_named_session(const JsonValue& session, std::string& out,
+                                 std::string& error) {
+    const std::string uuid = nebula::trim(session.string_or("uuid"));
+    const std::string refresh = nebula::trim(session.string_or("refresh"));
+    if (uuid.empty() || refresh.empty()) {
+      error = "no account is signed in";
+      return NEBULA_E_STATE;
+    }
+    std::string answer;
+    if (module_call("Nebula.Skins", "session.refresh",
+                     "{\"baseUrl\":" + nebula::json_quote(skins_base_url()) +
+                         ",\"refreshToken\":" + nebula::json_quote(refresh) + "}",
+                     answer, error) != NEBULA_OK) {
+      return NEBULA_E_NETWORK;
+    }
+    const auto document = nebula::parse_json(answer, nullptr);
+    if (!document || !document->is_object() || document->string_or("access").empty()) {
+      error = "the renewed session cannot be read";
+      return NEBULA_E_INTEGRITY;
+    }
+    JsonValue renewed = session;
+    set_field(renewed, "access", text_value(document->string_or("access")));
+    const std::string next = document->string_or("refresh");
+    set_field(renewed, "refresh", text_value(next.empty() ? refresh : next));
+    set_field(renewed, "expiresAt",
+              text_value(iso_after(document->integer_or("expiresIn", 0))));
+    set_field(renewed, "signedInAt", text_value(iso_now()));
+    if (!vault_save("account-" + uuid, renewed)) {
+      error = "the renewed session cannot be stored";
+      return NEBULA_E_IO;
+    }
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      account_ = renewed;
+      remember_account_locked(renewed);
+    }
+    out = state_json();
+    publish_skins();
     return NEBULA_OK;
   }
 
@@ -1999,16 +2044,25 @@ class Core final : public nebula::Module {
     do {
       std::string uuid;
       std::string name;
+      std::string token;
       {
         std::lock_guard<std::mutex> lock(state_mutex_);
         uuid = nebula::trim(account_.string_or("uuid"));
         name = nebula::trim(account_.string_or("name"));
+        token = nebula::trim(account_.string_or("minecraft"));
+      }
+      // The service verifies the Minecraft token itself, so linking is only
+      // possible from a Microsoft session: a Nebula Account has no such token.
+      if (token.empty()) {
+        failure = "connect with a Microsoft account first: linking proves that account";
+        break;
       }
       std::string answer;
       const std::string request =
           "{\"baseUrl\":" + nebula::json_quote(skins_base_url()) +
           ",\"minecraftUuid\":" + nebula::json_quote(uuid) +
-          ",\"name\":" + nebula::json_quote(name) + "}";
+          ",\"name\":" + nebula::json_quote(name) +
+          ",\"minecraftToken\":" + nebula::json_quote(token) + "}";
       if (module_call("Nebula.Skins", "link.start", request, answer, failure) != NEBULA_OK) break;
       const auto start = nebula::parse_json(answer, nullptr);
       const std::string state = start ? start->string_or("state") : std::string();
@@ -2157,6 +2211,61 @@ class Core final : public nebula::Module {
     return NEBULA_OK;
   }
 
+  // The Skins service rotates the pair on every renewal: the vault keeps what it
+  // answered, and a refresh it refused drops the pair, so the window asks the
+  // player to connect again instead of drawing what is already stale.
+  bool renew_skins_pair(std::string& error) {
+    std::string refresh;
+    std::string uuid;
+    std::string name;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      refresh = nebula::trim(skins_pair_.string_or("refresh"));
+      uuid = nebula::trim(skins_pair_.string_or("uuid"));
+      name = nebula::trim(skins_pair_.string_or("name"));
+    }
+    if (refresh.empty()) {
+      error = "the Nebula Skins session has expired: connect again";
+      return false;
+    }
+    std::string answer;
+    if (module_call("Nebula.Skins", "session.refresh",
+                     "{\"baseUrl\":" + nebula::json_quote(skins_base_url()) +
+                         ",\"refreshToken\":" + nebula::json_quote(refresh) + "}",
+                     answer, error) != NEBULA_OK) {
+      vault_remove("skins");
+      {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        skins_pair_ = object_value();
+      }
+      return false;
+    }
+    const auto document = nebula::parse_json(answer, nullptr);
+    if (!document || !document->is_object() || document->string_or("access").empty()) {
+      error = "the renewed Nebula Skins session cannot be read";
+      return false;
+    }
+    JsonValue pair = object_value();
+    set_field(pair, "baseUrl", text_value(skins_base_url()));
+    set_field(pair, "access", text_value(document->string_or("access")));
+    const std::string next = document->string_or("refresh");
+    set_field(pair, "refresh", text_value(next.empty() ? refresh : next));
+    set_field(pair, "expiresAt",
+              text_value(iso_after(document->integer_or("expiresIn", 0))));
+    if (!uuid.empty()) set_field(pair, "uuid", text_value(uuid));
+    if (!name.empty()) set_field(pair, "name", text_value(name));
+    if (!vault_save("skins", pair)) {
+      error = "the renewed Nebula Skins session cannot be stored";
+      return false;
+    }
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      skins_pair_ = pair;
+    }
+    publish_skins();
+    return true;
+  }
+
   // The one file the mod reads, written from what this launcher knows now: the
   // Nebula identity, the API base, the Minecraft profile this launch plays as,
   // the type of the account, and the official skin and cape of a Microsoft
@@ -2197,11 +2306,22 @@ class Core final : public nebula::Module {
     }
     const std::string base = skins_base_url();
     std::string answer;
-    if (module_call("Nebula.Skins", "me",
-                    "{\"baseUrl\":" + nebula::json_quote(base) +
-                        ",\"accessToken\":" + nebula::json_quote(access) + "}",
-                    answer, error) != NEBULA_OK) {
-      return NEBULA_E_NETWORK;
+    // The pair lives an hour, so a launch that starts after it expired reads
+    // the profile with a renewed one: a failed refresh is the answer the window
+    // shows instead of a stale skin.
+    auto read_profile = [&](const std::string& token) {
+      return module_call("Nebula.Skins", "me",
+                         "{\"baseUrl\":" + nebula::json_quote(base) +
+                             ",\"accessToken\":" + nebula::json_quote(token) + "}",
+                         answer, error);
+    };
+    if (read_profile(access) != NEBULA_OK) {
+      std::string renewal;
+      if (!renew_skins_pair(renewal)) {
+        error = renewal;
+        return NEBULA_E_NETWORK;
+      }
+      if (read_profile(skins_access()) != NEBULA_OK) return NEBULA_E_NETWORK;
     }
     const auto profile = nebula::parse_json(answer, nullptr);
     const JsonValue* user = profile ? profile->get("user") : nullptr;
@@ -3513,7 +3633,8 @@ class Core final : public nebula::Module {
   // The arguments the five steps work from: the window may name them, and
   // anything it does not is the launcher's own — the settings, the account and
   // the installed client. The Minecraft token is read from the vault here, kept
-  // in memory, and used only in the game's own command line.
+  // in memory, and used only in the game's own command line — and in one
+  // `link.start` when the player links voluntarily, which the service verifies.
   JsonValue launch_arguments(const JsonValue& given) {
     JsonValue merged = given;
     std::string game_dir;
