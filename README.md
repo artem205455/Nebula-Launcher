@@ -27,6 +27,12 @@ rewrite. The two are independent: no file is shared and neither builds the other
 | `Nebula.UI.dll` | the window, on **Qt 6 Widgets**: one vertical rail of four painted glyphs — Play, Friends, News and Settings — the mark, the product's name, the version it installs and one Play button at the centre, grids that reflow with the window, the graphite palette and blue/cyan accents of `cpp/design`, and every control calling a `Nebula.Core` command — Java 8 has its own install button in the window. Settings holds the pages that used to have a button of their own: the launcher, the client and its versions, the skins, the servers and the account. |
 | `NebulaUpdater.exe` | the launcher's own replacement: SHA-256 of the package, staging, a copy of every replaced file, a restore when a write fails, the retired-file sweep, `--repair`, `--rollback`, `--uninstall`, `--selftest`. |
 
+The launcher checks every file's address before it downloads anything — the
+game jar, each library, each native jar, the asset index and every object — and
+stops with the coordinate, the address and the reason when one is not published.
+[cpp/docs/DEPENDENCIES.md](cpp/docs/DEPENDENCIES.md) has the sources it reads,
+the rules that turn a coordinate into an address, and what the check proves.
+
 The Go and Wails launcher this project replaces is kept, unchanged, in
 `Nebula-Launcher-Legacy`. The row-by-row comparison with it is
 [cpp/docs/GO-CPP-PARITY.md](cpp/docs/GO-CPP-PARITY.md), and what a person
