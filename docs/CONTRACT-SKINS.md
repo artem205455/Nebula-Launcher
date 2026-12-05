@@ -95,10 +95,12 @@ The launcher's part is a **linking code**, not a stored token:
    confirmed;
 4. the launcher polls `GET /v1/link/{state}`; it receives the Nebula UUID and a
    token pair **once**, and stores the pair with DPAPI as its own `skins` record;
-5. the launcher writes `<gamedir>/.nebula/nebula.json` with `nebulaUuid`, the API
-   base, the Minecraft profile and the type of the account, and — for a Microsoft
-   account — that profile's UUID and its official skin and cape; the mod reads
-   public data only, so it needs no token.
+5. the launcher writes `<gamedir>/.nebula/nebula.json` with the API base, the type
+   of the account and the identity of that launch: a Nebula Account is named by
+   its `nebulaUuid`, and a Microsoft account by the Minecraft profile UUID the
+   launcher proved — never by the profile's name — with that profile's official
+   skin and cape when it recorded them. The two identities are never written for
+   each other; the mod reads public data only, so it needs no token.
 
 The launcher sends those two official addresses to `POST /v1/me/official` with
 the account's own token after every Skins read of a Microsoft account, so a

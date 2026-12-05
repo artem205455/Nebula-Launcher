@@ -184,11 +184,14 @@ seat, no revocation and no expiry can refuse one; the only gate a launch
 passes is the Microsoft sign-in, and it is the game's own.
 
 `<gamedir>/.nebula/nebula.json` is the one file the launcher writes for the
-mod: the Nebula UUID, the type of the account (a Nebula Account or a
-Microsoft one), the Minecraft profile, the API base and, for a Microsoft
-account, the official skin and cape addresses the launcher recorded. The mod
-draws each player by their own type: the catalog's cosmetics for a Nebula
-Account, Mojang's own for a Microsoft one.
+mod, and it is one of two documents. A Nebula Account's document names its
+Nebula UUID; a Microsoft account's document names the Minecraft profile UUID
+the launcher proved — never its name — and, when the launcher recorded them,
+the official skin and cape addresses of that profile. Both documents carry the
+API base and the type of the account, and neither identity is written for the
+other. The mod draws each player by their own type: the catalog's cosmetics
+for a Nebula Account, Mojang's own for a Microsoft one, whose game draws that
+profile itself.
 
 Real OAuth, a real Minecraft launch, the HUD and ClickGUI, skins, servers and
 the updater need a Windows machine; no check above claims them.

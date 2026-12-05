@@ -106,6 +106,8 @@ draws, because that needs a client. The checks below are that half.
 | # | What to do | What must happen |
 | --- | --- | --- |
 | 6.1 | Link an account in the Launcher, then look at `<gamedir>/.nebula/nebula.json` | the file holds `nebulaUuid` and `apiBase`, and no token; it appears after the link and a **Disconnect** removes it |
+| 6.1a | Sign in with a **Microsoft** account only, start the game, then look at `<gamedir>/.nebula/nebula.json` | the file holds `accountType` `microsoft` and `minecraftUuid` — the Minecraft profile UUID, never the name — and no `nebulaUuid`, because no Nebula Account was made for that player; the game draws that profile's own skin |
+| 6.1b | Start the game as a Microsoft account, join a server with a Nebula Client watching | the Microsoft player is drawn with the skin the game itself drew, and no Nebula Account or catalogue skin of that profile is invented |
 | 6.2 | Start the game as that account, join a server with a second Nebula Client watching | the second client draws that skin in the world **and** in the tab list; the first person's own view is unchanged |
 | 6.3 | Upload a **Slim** skin, then a **Classic** one | the arms change with the model; the body does not shift |
 | 6.4 | Upload a legacy 64×32 skin | it is drawn like a 64×64 one: the arms and the legs are at the bottom, not blank |

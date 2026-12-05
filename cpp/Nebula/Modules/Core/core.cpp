@@ -1532,21 +1532,7 @@ class Core final : public nebula::Module {
     // player who is now signed in. Every value is that session's own, and the
     // write is a local file rather than a request: the window does not wait for
     // the service here.
-    std::string nebula_uuid;
-    {
-      std::lock_guard<std::mutex> lock(state_mutex_);
-      nebula_uuid = nebula::trim(skins_pair_.string_or("uuid"));
-    }
-    // A session in the vault carries its own type, so the mod draws that
-    // account's own cosmetics: the catalog's for a Nebula Account, Mojang's for
-    // a Microsoft one, whose two official addresses this profile recorded.
-    const std::string type = nebula::lower(nebula::trim(session.string_or("accountType")));
-    const bool microsoft = !nebula::equal_fold(type, "nebula");
-    write_client_document(nebula_uuid, microsoft ? "microsoft" : "nebula",
-                           nebula::trim(session.string_or("uuid")),
-                           nebula::trim(session.string_or("name")),
-                           microsoft ? nebula::trim(session.string_or("skin")) : std::string(),
-                           microsoft ? nebula::trim(session.string_or("cape")) : std::string());
+    write_launch_document();
     out = state_json();
     host().emit("core:state", out);
     return NEBULA_OK;
@@ -1674,8 +1660,7 @@ class Core final : public nebula::Module {
       // The file the mod reads: a Nebula Account draws the catalog's
       // cosmetics, so its type, its Nebula UUID, its nickname and the offline
       // Minecraft UUID of that nickname are written, and no official address is.
-      write_client_document(nebula::lower(nebula::trim(user->string_or("uuid"))), "nebula",
-                             uuid, nick, "", "");
+      write_launch_document();
     } while (false);
     {
       std::lock_guard<std::mutex> lock(state_mutex_);
@@ -2266,19 +2251,28 @@ class Core final : public nebula::Module {
     return true;
   }
 
-  // The one file the mod reads, written from what this launcher knows now: the
-  // Nebula identity, the API base, the Minecraft profile this launch plays as,
-  // the type of the account, and the official skin and cape of a Microsoft
-  // profile. A value the launcher does not know is left out of the document, so
-  // the mod uses the answer's own or the game's skin instead of a guess.
-  bool write_client_document(const std::string& nebula_uuid, const std::string& account_type,
-                              const std::string& minecraft_uuid, const std::string& nick,
-                              const std::string& official_skin,
-                              const std::string& official_cape) {
-    if (nebula_uuid.empty()) return false;
-    std::string request = "{\"gameDir\":" + nebula::json_quote(game_dir_lockfree()) +
-                          ",\"nebulaUuid\":" + nebula::json_quote(nebula_uuid) +
-                          ",\"apiBase\":" + nebula::json_quote(skins_base_url());
+  // The one file the mod reads, built from what this launcher knows: the
+  // identity of this launch, the API base, the Minecraft profile it plays as,
+  // and the official skin and cape of a Microsoft one. The two identities are
+  // separate and neither is written for the other: a Nebula Account is named by
+  // its Nebula UUID, and a Microsoft account by the Minecraft profile UUID the
+  // launcher proved. A launch that names no identity of its own type builds no
+  // document at all, and every value the launcher does not know is left out, so
+  // the mod never draws a guess.
+  static std::string client_document(const std::string& game_dir, const std::string& api_base,
+                                      const std::string& nebula_uuid,
+                                      const std::string& account_type,
+                                      const std::string& minecraft_uuid,
+                                      const std::string& nick,
+                                      const std::string& official_skin,
+                                      const std::string& official_cape) {
+    const bool microsoft = nebula::equal_fold(account_type, "microsoft");
+    if (nebula_uuid.empty() && !(microsoft && !minecraft_uuid.empty())) return std::string();
+    std::string request = "{\"gameDir\":" + nebula::json_quote(game_dir);
+    if (!nebula_uuid.empty()) {
+      request += ",\"nebulaUuid\":" + nebula::json_quote(nebula_uuid);
+    }
+    request += ",\"apiBase\":" + nebula::json_quote(api_base);
     if (!nick.empty()) request += ",\"minecraftNick\":" + nebula::json_quote(nick);
     if (!minecraft_uuid.empty()) {
       request += ",\"minecraftUuid\":" + nebula::json_quote(minecraft_uuid);
@@ -2287,6 +2281,19 @@ class Core final : public nebula::Module {
     if (!official_skin.empty()) request += ",\"officialSkin\":" + nebula::json_quote(official_skin);
     if (!official_cape.empty()) request += ",\"officialCape\":" + nebula::json_quote(official_cape);
     request += "}";
+    return request;
+  }
+
+  // The document is written through the Skins module, which owns the game
+  // folder: this module never writes a file itself.
+  bool write_client_document(const std::string& nebula_uuid, const std::string& account_type,
+                              const std::string& minecraft_uuid, const std::string& nick,
+                              const std::string& official_skin,
+                              const std::string& official_cape) {
+    const std::string request =
+        client_document(game_dir_lockfree(), skins_base_url(), nebula_uuid, account_type,
+                        minecraft_uuid, nick, official_skin, official_cape);
+    if (request.empty()) return false;
     std::string written;
     std::string client_error;
     if (module_call("Nebula.Skins", "client.write", request, written, client_error) != NEBULA_OK) {
@@ -2294,6 +2301,36 @@ class Core final : public nebula::Module {
       return false;
     }
     return true;
+  }
+
+  // The document of the account this launcher has active, written before the
+  // game starts: a file removed while the launcher was closed, or written for
+  // an account that was switched since, is this launch's own account again. A
+  // Nebula Account's Skins session names its Nebula UUID, and a Microsoft
+  // profile is named by the Minecraft profile UUID of its own session, whether
+  // or not that player linked a Nebula Account on purpose.
+  void write_launch_document() {
+    std::string nebula_uuid;
+    std::string account_type;
+    std::string minecraft_uuid;
+    std::string nick;
+    std::string official_skin;
+    std::string official_cape;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      nebula_uuid = nebula::trim(account_.string_or("nebulaUuid"));
+      if (nebula_uuid.empty()) nebula_uuid = nebula::trim(skins_pair_.string_or("uuid"));
+      account_type = nebula::lower(nebula::trim(account_.string_or("accountType")));
+      minecraft_uuid = nebula::trim(account_.string_or("uuid"));
+      nick = nebula::trim(account_.string_or("name"));
+      if (nebula::equal_fold(account_type, "microsoft")) {
+        official_skin = nebula::trim(account_.string_or("skin"));
+        official_cape = nebula::trim(account_.string_or("cape"));
+      }
+    }
+    write_client_document(nebula_uuid,
+                           nebula::equal_fold(account_type, "microsoft") ? "microsoft" : "nebula",
+                           minecraft_uuid, nick, official_skin, official_cape);
   }
 
   // The profile, the current skin and the last skins, then the one file the mod
@@ -3783,6 +3820,10 @@ class Core final : public nebula::Module {
       given = run_args_;
     }
     launch_args_ = launch_arguments(given);
+    // The one file the mod reads is written again before the game starts: a
+    // document removed while the launcher was closed, or one written for an
+    // account that was switched since, is this launch's own account again.
+    write_launch_document();
     for (const Step& step : kSteps) {
       if (cancel_requested_) {
         failure = "the run was cancelled";
@@ -4552,6 +4593,39 @@ class Core final : public nebula::Module {
              !named.string_or("refresh").empty() && named.string_or("skin").empty() &&
              named.string_or("cape").empty(),
          "named-session");
+
+    // The one file the mod reads is one of two documents, and neither is the
+    // other: a Nebula Account is named by its Nebula UUID, and a Microsoft
+    // account by the Minecraft profile UUID the launcher proved — with the two
+    // official addresses, and without a Nebula UUID of its own.
+    const std::string nebula_document = client_document(
+        "/games/mc", "https://nebula.xyz.ci/api/skins", "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+        "nebula", nebula::offline_uuid("Notch"), "Notch", "", "");
+    note(nebula_document.find("\"nebulaUuid\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\"") !=
+                 std::string::npos &&
+             nebula_document.find("officialSkin") == std::string::npos,
+         "client-nebula");
+    const std::string microsoft_document = client_document(
+        "/games/mc", "https://nebula.xyz.ci/api/skins", "", "microsoft",
+        "069a79f4-44e9-4726-a5be-fca90e38aaf5", "Notch",
+        "https://textures.minecraft.net/texture/1111", "https://textures.minecraft.net/texture/2222");
+    note(microsoft_document.find("\"accountType\":\"microsoft\"") != std::string::npos &&
+             microsoft_document.find("\"minecraftUuid\":\"069a79f4-44e9-4726-a5be-fca90e38aaf5\"") !=
+                 std::string::npos &&
+             microsoft_document.find("nebulaUuid") == std::string::npos &&
+             microsoft_document.find("officialCape") != std::string::npos,
+         "client-microsoft");
+    // A launch that names no identity of its own type writes no document at
+    // all: a Minecraft profile UUID does not stand in for a Nebula UUID, and a
+    // Nebula UUID does not stand in for a Microsoft profile's.
+    note(client_document("/games/mc", "https://nebula.xyz.ci/api/skins", "", "nebula",
+                          "069a79f4-44e9-4726-a5be-fca90e38aaf5", "Notch", "", "")
+                 .empty() &&
+             client_document("/games/mc", "https://nebula.xyz.ci/api/skins",
+                              "7c9e6679-7425-40de-944b-e07fc1f90ae7", "microsoft", "", "Notch",
+                              "", "")
+                 .empty(),
+         "client-identity");
 
     if (!failed.empty()) {
       return NEBULA_E_INTEGRITY;
