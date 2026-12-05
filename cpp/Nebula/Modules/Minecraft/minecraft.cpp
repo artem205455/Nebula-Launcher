@@ -310,17 +310,19 @@ std::string repository_url(const std::string& base, const std::string& relative)
   return secure_url(trimmed + "/" + path);
 }
 
-// Whether an address really names the file its coordinate says it does. It is
-// the check that catches a doubled segment, a base that already carried part of
-// the path, or an address that lost its tail — named as a defect instead of
-// becoming a 404 half an hour later.
+// Whether an address really names the file its coordinate says it does: the path
+// must hold the file's relative path once, at its end. A prefix that repeats the
+// path's first segment — `…/net/net/minecraftforge/…` — is exactly what this
+// catches, and it is named as a defect instead of becoming a 404 half an hour
+// later. The first occurrence has to be the last one, which is what a mere
+// suffix comparison misses.
 bool address_names(const std::string& url, const std::string& relative) {
   const size_t scheme = url.find("://");
   const size_t slash = url.find('/', scheme == std::string::npos ? 0 : scheme + 3);
   if (slash == std::string::npos || relative.empty()) return false;
   const std::string path = url.substr(slash + 1);
-  if (path.size() < relative.size()) return false;
-  return path.compare(path.size() - relative.size(), relative.size(), relative) == 0;
+  const size_t at = path.find(relative);
+  return at != std::string::npos && at + relative.size() == path.size();
 }
 
 // The path one library's file has inside the repository: the metadata's own
@@ -4744,6 +4746,7 @@ class Minecraft final : public nebula::Module {
     // The plan of a 1.8.9 + Forge installation: the game jar, each library, each
     // native jar with `${arch}` resolved, the index and every asset object — and
     // no entry whose address is not the file it names.
+    std::string profile_parse_error;
     const auto plan_profile = nebula::parse_json(
         "{\"downloads\":{\"client\":{\"url\":\"https://launcher.mojang.com/v1/objects/abc/client.jar\","
         "\"sha1\":\"3870888a6c3d349d3771a3e9d16c9bf5e076b908\",\"size\":8461484}},"
@@ -4762,13 +4765,21 @@ class Minecraft final : public nebula::Module {
         "\"url\":\"https://libraries.minecraft.net/com/mojang/netty/1.8.8/netty-1.8.8.jar\"}}},"
         "{\"name\":\"com.example:serveronly:1.0\",\"clientreq\":false}"
         "]}",
-        nullptr);
+        &profile_parse_error);
     const auto plan_objects = nebula::parse_json(
         "{\"objects\":{\"icons/icon_16x16.png\":{\"hash\":\"abcdef0123456789\",\"size\":10}}}",
         nullptr);
     std::vector<PlannedFile> plan;
     std::string plan_error;
-    if (plan_profile && plan_objects) {
+    note(plan_profile.has_value(), "plan-profile-parsed");
+    note(plan_objects.has_value(), "plan-objects-parsed");
+    if (!plan_profile || !plan_objects) {
+      // A fixture this launcher cannot parse is a defect in the test, and the
+      // parser's own sentence is what says which one.
+      error = "the dependency plan fixture is not valid JSON: " + profile_parse_error;
+      return NEBULA_E_INTEGRITY;
+    }
+    {
       const bool planned =
           build_plan(*plan_profile, plan_objects->get("objects"), plan, plan_error);
       bool forge_universal_entry = false;
@@ -4790,12 +4801,13 @@ class Minecraft final : public nebula::Module {
           if (url.find("net/net/") != std::string::npos) doubled_segment = true;
         }
       }
-      note(planned && plan.size() == 7 && forge_universal_entry && twitch_native &&
-               every_address_names_its_file && !doubled_segment,
-           "plan");
-      note(planned && plan_error.empty(), "plan-error");
-    } else {
-      note(false, "plan");
+      note(planned, "plan-built");
+      note(plan.size() == 7, "plan-size");
+      note(forge_universal_entry, "plan-forge-universal");
+      note(twitch_native, "plan-native-arch");
+      note(every_address_names_its_file, "plan-addresses");
+      note(!doubled_segment, "plan-no-doubled-segment");
+      note(plan_error.empty(), "plan-error");
     }
     // Which failures are asked again: a busy or broken server and a connection
     // that did not finish; never a 404, never a 403, and never bytes that do not
