@@ -1272,34 +1272,43 @@ class Minecraft final : public nebula::Module {
     }
     std::string folder_error;
     make_dir(nebula::parent_path(destination), folder_error);
-    std::string answer;
-    std::string download_args = "{\"url\":" + nebula::json_quote(url) +
-                                ",\"dest\":" + nebula::json_quote(destination);
-    if (size > 0) download_args += ",\"size\":" + std::to_string(size);
-    download_args += "}";
-    // The kind of failure is the module's: a full disk or a folder it cannot
-    // write is `NEBULA_E_IO`, and calling that a network failure sent a player
-    // to check a connection for a file that never had room. A cancelled run
-    // stays cancelled, and a damaged download stays an integrity failure.
-    const int32_t status = bridge("Nebula.Network", "download", download_args, answer, error);
-    if (status != NEBULA_OK) {
-      switch (status) {
-        case NEBULA_E_IO:
-        case NEBULA_E_INTEGRITY:
-        case NEBULA_E_CANCELLED:
-          return status;
-        default:
-          return NEBULA_E_NETWORK;
+    std::string request = "{\"url\":" + nebula::json_quote(url) +
+                          ",\"dest\":" + nebula::json_quote(destination);
+    if (size > 0) request += ",\"size\":" + std::to_string(size);
+    request += "}";
+    const std::string download_args = request;
+    // A download that arrives and does not match its digest is removed and
+    // fetched once more: a truncated transfer or an entry left by an earlier
+    // version is the usual reason, and both are cured by asking again. The
+    // second failure is the answer, so this cannot loop.
+    for (int attempt = 0; attempt < 2; ++attempt) {
+      std::string answer;
+      // The kind of failure is the module's: a full disk or a folder it cannot
+      // write is `NEBULA_E_IO`, and calling that a network failure sent a player
+      // to check a connection for a file that never had room. A cancelled run
+      // stays cancelled, and a damaged download stays an integrity failure.
+      const int32_t status = bridge("Nebula.Network", "download", download_args, answer, error);
+      if (status != NEBULA_OK) {
+        switch (status) {
+          case NEBULA_E_IO:
+          case NEBULA_E_INTEGRITY:
+          case NEBULA_E_CANCELLED:
+            return status;
+          default:
+            return NEBULA_E_NETWORK;
+        }
       }
+      fetched = true;
+      if (digest.empty()) return NEBULA_OK;
+      std::string hex;
+      std::string hash_error;
+      if (digest_file(destination, "sha1", hex, hash_error) != NEBULA_OK) return NEBULA_E_INTEGRITY;
+      if (nebula::constant_time_equal(hex, nebula::lower(digest))) return NEBULA_OK;
+      // A file that does not match is not kept: the next attempt downloads it
+      // again rather than believing what is on disk.
+      remove_file(destination);
+      error.clear();
     }
-    fetched = true;
-    if (digest.empty()) return NEBULA_OK;
-    std::string hex;
-    if (digest_file(destination, "sha1", hex, error) != NEBULA_OK) return NEBULA_E_INTEGRITY;
-    if (nebula::constant_time_equal(hex, nebula::lower(digest))) return NEBULA_OK;
-    // A file that does not match is not kept: the next attempt downloads it
-    // again rather than believing what is on disk.
-    remove_file(destination);
     error = "a file does not match the checksum its source published: " + destination;
     return NEBULA_E_INTEGRITY;
   }
