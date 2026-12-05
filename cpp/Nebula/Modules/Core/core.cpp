@@ -2267,7 +2267,14 @@ class Core final : public nebula::Module {
                                       const std::string& official_skin,
                                       const std::string& official_cape) {
     const bool microsoft = nebula::equal_fold(account_type, "microsoft");
-    if (nebula_uuid.empty() && !(microsoft && !minecraft_uuid.empty())) return std::string();
+    // The identity of the document's own type: a Nebula Account is named by
+    // its Nebula UUID and a Microsoft account by the Minecraft profile UUID,
+    // and neither one is written in the other's place.
+    if (microsoft) {
+      if (minecraft_uuid.empty()) return std::string();
+    } else if (nebula_uuid.empty()) {
+      return std::string();
+    }
     std::string request = "{\"gameDir\":" + nebula::json_quote(game_dir);
     if (!nebula_uuid.empty()) {
       request += ",\"nebulaUuid\":" + nebula::json_quote(nebula_uuid);
@@ -4628,6 +4635,9 @@ class Core final : public nebula::Module {
          "client-identity");
 
     if (!failed.empty()) {
+      // The names are what the job reads: a failure reported with no name is a
+      // check that failed and nobody can find.
+      error = "failed: " + failed;
       return NEBULA_E_INTEGRITY;
     }
     out = "{\"module\":\"Nebula.Core\",\"abi\":" + std::to_string(NEBULA_ABI_VERSION) +
