@@ -16,6 +16,8 @@
 //   zip.check   {entries,allow,maxFiles,maxBytes}  the release's own file list,
 //                                checked before anything is written
 //   http.fetch  {url,maxBytes}    a small document (a manifest, an API answer)
+//   http.probe  {url}             whether a file is published there: HEAD, then a
+//                                 one-byte GET for a host that has no HEAD
 //   http.request{method,url,headers,body,maxBytes}  one request with a body,
 //                                 which is what an OAuth token endpoint needs;
 //                                 the answer's status is the caller's to read
@@ -664,6 +666,7 @@ class Network final : public nebula::Module {
     if (command == "zip.check") return zip_check(*document, out, error);
     if (command == "zip.read") return zip_read(*document, out, error);
     if (command == "http.fetch") return http_fetch(*document, out, error);
+    if (command == "http.probe") return http_probe(*document, out, error);
     if (command == "http.request") return http_request_command(*document, out, error);
     if (command == "download") return download(*document, out, error);
     if (command == "ping") return ping(*document, out, error);
@@ -1032,6 +1035,52 @@ class Network final : public nebula::Module {
     }
     error = "the archive holds no " + name;
     return NEBULA_E_NOT_FOUND;
+  }
+
+  // Whether a file is published at an address, without downloading it.
+  //
+  // A HEAD is the cheap answer and the polite one. A host that refuses the
+  // method answers 405 or 501 — some CDNs do — and is asked again with a
+  // one-byte GET, which is what keeps "HEAD unsupported" from being read as "no
+  // such file". The answer names the method that answered, so a report can say
+  // which one proved the file.
+  static int32_t http_probe(const JsonValue& args, std::string& out, std::string& error) {
+    const std::string url = args.string_or("url");
+    if (url.empty()) {
+      error = "http.probe needs a URL";
+      return NEBULA_E_ARGUMENT;
+    }
+#ifdef _WIN32
+    HttpResult head;
+    if (http_request("HEAD", url, {}, "", 0, 0, nullptr, head, error)) {
+      const int status = head.status;
+      // 405 and 501 are the two ways a host says it has no HEAD; anything else
+      // is the answer to the question and is returned as it is.
+      if (status != 405 && status != 501) {
+        out = "{\"status\":" + std::to_string(status) + ",\"method\":\"HEAD\"}";
+        return NEBULA_OK;
+      }
+    }
+    error.clear();
+    HttpResult ranged;
+    std::vector<std::wstring> headers{L"Range: bytes=0-0"};
+    // One byte is enough, and a host that ignores the range and answers 200 is
+    // read as "the file is there": the status is known from the headers, and the
+    // transfer stops at the first byte rather than downloading the file a
+    // second time.
+    const bool received = http_request("GET", url, headers, "", 1, 0, nullptr, ranged, error);
+    if (ranged.status == 200 || ranged.status == 206) {
+      error.clear();
+      out = "{\"status\":" + std::to_string(ranged.status) + ",\"method\":\"GET\"}";
+      return NEBULA_OK;
+    }
+    if (!received) return NEBULA_E_NETWORK;
+    out = "{\"status\":" + std::to_string(ranged.status) + ",\"method\":\"GET\"}";
+    return NEBULA_OK;
+#else
+    error = "HTTPS uses WinHTTP; this build is not Windows";
+    return NEBULA_E_UNSUPPORTED;
+#endif
   }
 
   static int32_t http_fetch(const JsonValue& args, std::string& out, std::string& error) {

@@ -38,7 +38,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <fstream>
+#include <map>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -135,13 +137,29 @@ const Stage kStages[] = {
 // ---------------------------------------------------------------------------
 // Maven: group:artifact:version[:classifier][@extension]
 // ---------------------------------------------------------------------------
-bool maven_relative_path(std::string_view coordinate, std::string& out, std::string& error) {
-  std::string text(coordinate);
+// A parsed coordinate. The path a file has inside a repository is computable
+// from it, which is what lets the launcher check an address against the file it
+// is meant to name — instead of learning at 94% of an installation that the
+// address contained `net/net/` and could never have answered.
+struct MavenName {
+  std::string group;
+  std::string artifact;
+  std::string version;
+  std::string classifier;
   std::string extension = "jar";
+};
+
+bool parse_maven(std::string_view coordinate, MavenName& out, std::string& error) {
+  out = MavenName();
+  std::string text(coordinate);
   const size_t at = text.find('@');
   if (at != std::string::npos) {
-    extension = text.substr(at + 1);
+    out.extension = text.substr(at + 1);
     text = text.substr(0, at);
+    if (out.extension.empty()) {
+      error = "a library coordinate names an empty extension: " + std::string(coordinate);
+      return false;
+    }
   }
   std::vector<std::string> fields;
   std::string field;
@@ -159,29 +177,35 @@ bool maven_relative_path(std::string_view coordinate, std::string& out, std::str
             std::string(coordinate);
     return false;
   }
-  const std::string& group = fields[0];
-  const std::string& artifact = fields[1];
-  const std::string& version = fields[2];
-  const std::string classifier = fields.size() == 4 ? fields[3] : std::string();
+  out.group = fields[0];
+  out.artifact = fields[1];
+  out.version = fields[2];
+  out.classifier = fields.size() == 4 ? fields[3] : std::string();
   // The classifier is the one part that may be empty: a library without one is
   // the ordinary case, and refusing an empty classifier refused every plain
   // library — which is what the module's own `maven` vector caught.
-  for (const std::string* part : {&group, &artifact, &version}) {
+  for (const std::string* part : {&out.group, &out.artifact, &out.version}) {
     if (part->empty() || part->find("..") != std::string::npos ||
         part->find('/') != std::string::npos || part->find('\\') != std::string::npos) {
       error = "a library name cannot name a folder: " + std::string(coordinate);
       return false;
     }
   }
-  if (!classifier.empty() && (classifier.find("..") != std::string::npos ||
-                              classifier.find('/') != std::string::npos ||
-                              classifier.find('\\') != std::string::npos)) {
+  if (!out.classifier.empty() && (out.classifier.find("..") != std::string::npos ||
+                                  out.classifier.find('/') != std::string::npos ||
+                                  out.classifier.find('\\') != std::string::npos)) {
     error = "a library classifier cannot name a folder: " + std::string(coordinate);
     return false;
   }
+  return true;
+}
+
+// The file's path inside a Maven repository, slash separated: the group's dots
+// become folders, then artifact/version/artifact-version[-classifier].extension.
+std::string maven_path(const MavenName& name) {
   std::string folder;
   std::string segment;
-  for (char c : group) {
+  for (char c : name.group) {
     if (c == '.') {
       folder += segment + "/";
       segment.clear();
@@ -190,9 +214,17 @@ bool maven_relative_path(std::string_view coordinate, std::string& out, std::str
     }
   }
   folder += segment;
-  out = folder + "/" + artifact + "/" + version + "/" + artifact + "-" + version;
-  if (!classifier.empty()) out += "-" + classifier;
-  out += "." + extension;
+  std::string out = folder + "/" + name.artifact + "/" + name.version + "/" + name.artifact + "-" +
+                    name.version;
+  if (!name.classifier.empty()) out += "-" + name.classifier;
+  out += "." + name.extension;
+  return out;
+}
+
+bool maven_relative_path(std::string_view coordinate, std::string& out, std::string& error) {
+  MavenName name;
+  if (!parse_maven(coordinate, name, error)) return false;
+  out = maven_path(name);
   return true;
 }
 
@@ -232,12 +264,148 @@ LibraryKind library_kind(const JsonValue& library) {
   return LibraryKind::Coordinate;
 }
 
-// The addresses one library file is tried at, in order. The profile's own
-// address comes first, because that is what the game was built against; the
-// official Forge repository is next, because a Forge profile's libraries are
-// published there; Maven Central is last and only with a stated digest.
-std::vector<std::string> library_sources(const std::string& named_url,
-                                         const std::string& relative,
+// Forge 1.8.9 publishes no plain jar at its own coordinate, and its own profile
+// says so: the installer's install_profile.json names
+// `net.minecraftforge:forge:…:universal` in `install.filePath`, and the
+// repository holds only that file — the classifier-less name answers 404 on the
+// Forge Maven and on Mojang's libraries host alike. The rule is applied to that
+// one group and artifact, only when the profile names no classifier, and the
+// preflight proves the universal file exists before any installation starts. It
+// is the profile's own answer, not a guess about a version or a mirror.
+MavenName forge_universal(MavenName name) {
+  if (name.classifier.empty() && nebula::equal_fold(name.group, "net.minecraftforge") &&
+      nebula::equal_fold(name.artifact, "forge")) {
+    name.classifier = "universal";
+  }
+  return name;
+}
+
+// http -> https for the repositories that publish the same path over both. A
+// 1.8.9-era Forge profile still names `http://files.minecraftforge.net/maven/`,
+// and the downloader only speaks https. An unknown host is left exactly as it
+// is: a plain-http address the metadata invented is a visible refusal, not a
+// silent rewrite.
+std::string secure_url(std::string url) {
+  const std::string lowered = nebula::lower(url);
+  if (!nebula::starts_with(lowered, "http://")) return url;
+  static const char* const kHttpsHosts[] = {"files.minecraftforge.net", "maven.minecraftforge.net",
+                                            "libraries.minecraft.net", "repo.maven.apache.org",
+                                            "repo1.maven.org"};
+  const std::string rest = lowered.substr(7);
+  const size_t slash = rest.find('/');
+  const std::string host = slash == std::string::npos ? rest : rest.substr(0, slash);
+  for (const char* known : kHttpsHosts) {
+    if (host == known) return "https://" + url.substr(7);
+  }
+  return url;
+}
+
+// A repository address with the file's path appended. Exactly one slash between
+// them, whatever the base ended with — which is what keeps `net/net/` out.
+std::string repository_url(const std::string& base, const std::string& relative) {
+  std::string trimmed = nebula::trim(base);
+  while (!trimmed.empty() && trimmed.back() == '/') trimmed.pop_back();
+  std::string path = relative;
+  while (!path.empty() && path.front() == '/') path.erase(0, 1);
+  return secure_url(trimmed + "/" + path);
+}
+
+// Whether an address really names the file its coordinate says it does. It is
+// the check that catches a doubled segment, a base that already carried part of
+// the path, or an address that lost its tail — named as a defect instead of
+// becoming a 404 half an hour later.
+bool address_names(const std::string& url, const std::string& relative) {
+  const size_t scheme = url.find("://");
+  const size_t slash = url.find('/', scheme == std::string::npos ? 0 : scheme + 3);
+  if (slash == std::string::npos || relative.empty()) return false;
+  const std::string path = url.substr(slash + 1);
+  if (path.size() < relative.size()) return false;
+  return path.compare(path.size() - relative.size(), relative.size(), relative) == 0;
+}
+
+// The path one library's file has inside the repository: the metadata's own
+// `path` when it names one, the coordinate otherwise — with the Forge universal
+// rule applied, because that coordinate's plain file does not exist.
+bool library_relative_path(const JsonValue& library, std::string& relative, std::string& error) {
+  const JsonValue* downloads = library.get("downloads");
+  const JsonValue* artifact =
+      downloads != nullptr && downloads->is_object() ? downloads->get("artifact") : nullptr;
+  if (artifact != nullptr && artifact->is_object()) {
+    relative = nebula::trim(artifact->string_or("path"));
+    if (!relative.empty()) return true;
+  }
+  MavenName name;
+  if (!parse_maven(nebula::trim(library.string_or("name")), name, error)) return false;
+  relative = maven_path(forge_universal(name));
+  return true;
+}
+
+// The digest a library's file must have: the one the metadata states, or — for a
+// pre-1.13 Forge profile — the first entry of its `checksums` list, which is the
+// artefact's own and whose further entries are its mirrors.
+std::string library_digest(const JsonValue& library, const JsonValue* artifact) {
+  if (artifact != nullptr && artifact->is_object()) {
+    const std::string stated = nebula::lower(nebula::trim(artifact->string_or("sha1")));
+    if (!stated.empty()) return stated;
+  }
+  const JsonValue* checksums = library.get("checksums");
+  if (checksums != nullptr && checksums->is_array()) {
+    for (const JsonValue& entry : checksums->array) {
+      if (!entry.is_string()) continue;
+      const std::string stated = nebula::lower(nebula::trim(entry.text));
+      if (!stated.empty()) return stated;
+    }
+  }
+  return {};
+}
+
+// The addresses a native jar is tried at. A native jar is a different file from
+// the library's own artifact, so its own classifier entry (when the profile has
+// one) decides; otherwise the entry's declared repository, and the standard ones
+// last.
+std::vector<std::string> native_sources(const JsonValue& library, const JsonValue* artifact,
+                                        const std::string& relative, const std::string& digest) {
+  std::vector<std::string> out;
+  auto add = [&out](const std::string& url) {
+    if (url.empty()) return;
+    for (const std::string& kept : out) {
+      if (kept == url) return;
+    }
+    out.push_back(url);
+  };
+  const std::string artifact_url =
+      artifact != nullptr && artifact->is_object() ? nebula::trim(artifact->string_or("url"))
+                                                   : std::string();
+  if (!artifact_url.empty()) {
+    add(secure_url(artifact_url));
+    return out;
+  }
+  const std::string declared = nebula::trim(library.string_or("url"));
+  if (!declared.empty()) {
+    add(repository_url(declared, relative));
+    if (nebula::lower(declared).find("files.minecraftforge.net") != std::string::npos) {
+      add(repository_url(kForgeMavenBase, relative));
+    }
+    return out;
+  }
+  add(repository_url(kLibrariesBase, relative));
+  add(repository_url(kForgeMavenBase, relative));
+  if (!digest.empty()) add(repository_url(kMavenCentralBase, relative));
+  return out;
+}
+
+// The addresses one library file is tried at, in order — and only official ones:
+//
+//   * the address the metadata names for the file itself, alone;
+//   * the repository the entry names on itself (`url`), and no other: a profile
+//     that says where its file lives is believed;
+//   * otherwise Mojang's libraries, the Forge Maven, and Maven Central last and
+//     only when the profile states a digest.
+//
+// `files.minecraftforge.net` is the pre-2019 official Forge host; its successor
+// is `maven.minecraftforge.net`, and the same path is tried there when the old
+// name is used. That is one publisher under two names, not a mirror.
+std::vector<std::string> library_sources(const JsonValue& library, const std::string& relative,
                                          const std::string& digest) {
   std::vector<std::string> sources;
   auto add = [&sources](const std::string& url) {
@@ -247,9 +415,27 @@ std::vector<std::string> library_sources(const std::string& named_url,
     }
     sources.push_back(url);
   };
-  add(named_url);
-  add(std::string(kForgeMavenBase) + "/" + relative);
-  if (!digest.empty()) add(std::string(kMavenCentralBase) + relative);
+  const JsonValue* downloads = library.get("downloads");
+  const JsonValue* artifact =
+      downloads != nullptr && downloads->is_object() ? downloads->get("artifact") : nullptr;
+  const std::string artifact_url =
+      artifact != nullptr && artifact->is_object() ? nebula::trim(artifact->string_or("url"))
+                                                   : std::string();
+  if (!artifact_url.empty()) {
+    add(secure_url(artifact_url));
+    return sources;
+  }
+  const std::string declared = nebula::trim(library.string_or("url"));
+  if (!declared.empty()) {
+    add(repository_url(declared, relative));
+    if (nebula::lower(declared).find("files.minecraftforge.net") != std::string::npos) {
+      add(repository_url(kForgeMavenBase, relative));
+    }
+    return sources;
+  }
+  add(repository_url(kLibrariesBase, relative));
+  add(repository_url(kForgeMavenBase, relative));
+  if (!digest.empty()) add(repository_url(kMavenCentralBase, relative));
   return sources;
 }
 
@@ -1387,8 +1573,14 @@ class Minecraft final : public nebula::Module {
   }
 
   // A library is installed when its rules allow this machine: no rules at all,
-  // or the last matching allow/disallow rule an allow.
+  // or the last matching allow/disallow rule an allow. A pre-1.13 profile also
+  // states `clientreq: false` for what only a server needs, which is how jline
+  // and the server-only half of Forge's list are kept out of a client install.
   static bool allowed_on_windows(const JsonValue& library) {
+    // A profile that says `clientreq: false` is describing a library only a
+    // server needs, which is how jline and the server half of Forge's list are
+    // kept out of a client install.
+    if (!library.bool_or("clientreq", true)) return false;
     const JsonValue* rules = library.get("rules");
     if (rules == nullptr || !rules->is_array()) return true;
     bool allowed = false;
@@ -1432,7 +1624,7 @@ class Minecraft final : public nebula::Module {
     return status;
   }
 
-  int32_t ensure_vanilla(const std::string& game_dir, JsonValue& version,
+  int32_t ensure_vanilla(const std::string& game_dir, bool fetch_jar, JsonValue& version,
                          std::string& error) const {
     const std::string folder =
         nebula::path_join(nebula::path_join(game_dir, "versions"), kGameVersion);
@@ -1449,6 +1641,9 @@ class Minecraft final : public nebula::Module {
         const auto document = nebula::parse_json(text, nullptr);
         if (document && document->is_object()) {
           version = *document;
+          // The metadata only: the dependency check reads the library list and
+          // the jar's address before the jar itself is fetched.
+          if (!fetch_jar) return NEBULA_OK;
           return ensure_client_jar(version, jar_path, error);
         }
       }
@@ -1501,6 +1696,7 @@ class Minecraft final : public nebula::Module {
       return NEBULA_E_INTEGRITY;
     }
     version = *document;
+    if (!fetch_jar) return NEBULA_OK;
     return ensure_client_jar(version, jar_path, error);
   }
 
@@ -1754,37 +1950,28 @@ class Minecraft final : public nebula::Module {
         continue;
       }
       const JsonValue* downloads = library.get("downloads");
-      const JsonValue* artifact = downloads != nullptr ? downloads->get("artifact") : nullptr;
+      const JsonValue* artifact =
+          downloads != nullptr && downloads->is_object() ? downloads->get("artifact") : nullptr;
       std::string relative;
-      std::string url;
-      std::string digest;
-      int64_t size = 0;
-      if (artifact != nullptr && artifact->is_object()) {
-        relative = nebula::trim(artifact->string_or("path"));
-        url = nebula::trim(artifact->string_or("url"));
-        digest = nebula::lower(nebula::trim(artifact->string_or("sha1")));
-        size = artifact->integer_or("size", 0);
+      std::string path_error;
+      if (!library_relative_path(library, relative, path_error)) {
+        // A library whose name is not a coordinate is one the game cannot load
+        // from a path, and the profile is what named it.
+        ++done;
+        report("libraries", name, done, total);
+        continue;
       }
-      if (relative.empty()) {
-        std::string path_error;
-        if (!maven_relative_path(name, relative, path_error)) {
-          // A library whose name is not a coordinate is one the game cannot
-          // load from a path, and the profile is what named it.
-          ++done;
-          report("libraries", name, done, total);
-          continue;
-        }
-      }
-      if (url.empty()) url = std::string(kLibrariesBase) + relative;
+      const std::string digest = library_digest(library, artifact);
+      const int64_t size = artifact != nullptr && artifact->is_object()
+                               ? artifact->integer_or("size", 0) : 0;
       const auto destination = nebula::safe_join(libraries_root, relative);
       if (!destination) {
         error = "a library names a path outside libraries/: " + name;
         return NEBULA_E_INTEGRITY;
       }
       bool fetched = false;
-      const int32_t status =
-          fetch_from_sources(library_sources(url, relative, digest), relative, *destination, digest,
-                             size, fetched, error);
+      const int32_t status = fetch_from_sources(library_sources(library, relative, digest), relative,
+                                                *destination, digest, size, fetched, error);
       if (status != NEBULA_OK) {
         error = "the library " + name + " could not be installed: " + error;
         return status;
@@ -1848,7 +2035,6 @@ class Minecraft final : public nebula::Module {
       // an entry entirely left the game starting without the native libraries
       // LWJGL needs, which reads as a launch failure much later.
       std::string relative;
-      std::string url;
       std::string digest;
       int64_t size = 0;
       const JsonValue* downloads = library.get("downloads");
@@ -1858,23 +2044,29 @@ class Minecraft final : public nebula::Module {
       const bool named = artifact != nullptr && artifact->is_object();
       if (named) {
         relative = nebula::trim(artifact->string_or("path"));
-        url = nebula::trim(artifact->string_or("url"));
-        digest = nebula::lower(nebula::trim(artifact->string_or("sha1")));
+        digest = library_digest(library, artifact);
         size = artifact->integer_or("size", 0);
       }
       if (relative.empty()) {
         std::string path_error;
-        if (!maven_relative_path(name + ":" + classifier_name, relative, path_error)) {
+        MavenName coordinate;
+        if (!parse_maven(name, coordinate, path_error)) {
           error = "the natives of " + name + " are not a Maven coordinate: " + path_error;
           return NEBULA_E_STATE;
         }
+        coordinate.classifier = classifier_name;
+        relative = maven_path(coordinate);
       }
-      if (url.empty()) url = std::string(kLibrariesBase) + relative;
+      if (digest.empty() && named) digest = library_digest(library, artifact);
+      // A native jar is a different file from the library's own artifact, so its
+      // addresses are its own: the classifier entry's URL, the entry's declared
+      // repository, or the standard repositories — never the artifact's URL,
+      // which names the plain jar.
+      const std::vector<std::string> sources = native_sources(library, artifact, relative, digest);
       const std::string jar = nebula::path_join(cache, nebula::base_name(relative));
       bool fetched = false;
       const int32_t status =
-          fetch_from_sources(library_sources(url, relative, digest), relative, jar, digest, size,
-                             fetched, error);
+          fetch_from_sources(sources, relative, jar, digest, size, fetched, error);
       if (status != NEBULA_OK) {
         // A path derived from the coordinate is a best effort: a library that
         // names a classifier its repository does not hold has no native files
@@ -1922,12 +2114,11 @@ class Minecraft final : public nebula::Module {
     return NEBULA_OK;
   }
 
-  // The asset index and every object it lists. The file name of an object is
-  // its own SHA-1, so a size match is enough before fetching it, and anything
-  // that had to be downloaded is then hashed.
-  int32_t ensure_assets(const std::string& assets_root, const JsonValue& version,
-                        std::string& index_id, int& count, int& fetched_count,
-                        std::string& error) {
+  // The asset index: the file kept in assets/indexes, fetched when it is absent
+  // and checked against the digest the metadata publishes. Its text is what both
+  // the dependency plan and the download stage read.
+  int32_t load_asset_index(const std::string& assets_root, const JsonValue& version,
+                           std::string& index_id, std::string& text, std::string& error) const {
     index_id = nebula::trim(version.string_or("assets"));
     const JsonValue* index = version.get("assetIndex");
     if (index != nullptr && index->is_object()) {
@@ -1936,41 +2127,55 @@ class Minecraft final : public nebula::Module {
     }
     if (index_id.empty()) index_id = kGameVersion;
     const std::string indexes = nebula::path_join(assets_root, "indexes");
-    const std::string objects = nebula::path_join(assets_root, "objects");
     const std::string index_path = nebula::path_join(indexes, index_id + ".json");
-
-    std::string text;
+    text.clear();
     uint64_t bytes = 0;
     bool directory = false;
-    bool have_index = stat_file(index_path, bytes, directory) && !directory && bytes > 0 &&
-                      read_text(index_path, text) && nebula::parse_json(text, nullptr);
-    if (!have_index) {
-      if (index == nullptr || !index->is_object()) {
-        error = "the Minecraft metadata names no asset index";
-        return NEBULA_E_STATE;
-      }
-      const std::string url = nebula::trim(index->string_or("url"));
-      if (url.empty()) {
-        error = "the asset index has no download URL";
-        return NEBULA_E_STATE;
-      }
-      if (http_text(url, kMaxIndexBytes, text, error) != NEBULA_OK) {
-        error = "the asset index cannot be read: " + error;
-        return NEBULA_E_NETWORK;
-      }
-      if (make_dir(indexes, error) != NEBULA_OK) return NEBULA_E_IO;
-      if (write_text(index_path, text, error) != NEBULA_OK) return NEBULA_E_IO;
-      const std::string expected = nebula::lower(nebula::trim(index->string_or("sha1")));
-      if (!expected.empty()) {
-        std::string hex;
-        if (digest_file(index_path, "sha1", hex, error) != NEBULA_OK) return NEBULA_E_INTEGRITY;
-        if (!nebula::constant_time_equal(hex, expected)) {
-          remove_file(index_path);
-          error = "the asset index does not match its published checksum";
-          return NEBULA_E_INTEGRITY;
-        }
+    if (stat_file(index_path, bytes, directory) && !directory && bytes > 0 &&
+        read_text(index_path, text) && nebula::parse_json(text, nullptr)) {
+      return NEBULA_OK;
+    }
+    text.clear();
+    if (index == nullptr || !index->is_object()) {
+      error = "the Minecraft metadata names no asset index";
+      return NEBULA_E_STATE;
+    }
+    const std::string url = secure_url(nebula::trim(index->string_or("url")));
+    if (url.empty()) {
+      error = "the asset index has no download URL";
+      return NEBULA_E_STATE;
+    }
+    if (http_text(url, kMaxIndexBytes, text, error) != NEBULA_OK) {
+      error = "the asset index cannot be read: " + error;
+      return NEBULA_E_NETWORK;
+    }
+    if (make_dir(indexes, error) != NEBULA_OK) return NEBULA_E_IO;
+    if (write_text(index_path, text, error) != NEBULA_OK) return NEBULA_E_IO;
+    const std::string expected = nebula::lower(nebula::trim(index->string_or("sha1")));
+    if (!expected.empty()) {
+      std::string hex;
+      if (digest_file(index_path, "sha1", hex, error) != NEBULA_OK) return NEBULA_E_INTEGRITY;
+      if (!nebula::constant_time_equal(hex, expected)) {
+        remove_file(index_path);
+        error = "the asset index does not match its published checksum";
+        return NEBULA_E_INTEGRITY;
       }
     }
+    return NEBULA_OK;
+  }
+
+  // The asset index and every object it lists. The file name of an object is
+  // its own SHA-1, so a size match is enough before fetching it, and anything
+  // that had to be downloaded is then hashed.
+  int32_t ensure_assets(const std::string& assets_root, const JsonValue& version,
+                        std::string& index_id, int& count, int& fetched_count,
+                        std::string& error) {
+    std::string text;
+    if (int32_t status = load_asset_index(assets_root, version, index_id, text, error);
+        status != NEBULA_OK) {
+      return status;
+    }
+    const std::string objects = nebula::path_join(assets_root, "objects");
     const auto document = nebula::parse_json(text, nullptr);
     const JsonValue* map = document ? document->get("objects") : nullptr;
     if (map == nullptr || !map->is_object()) {
@@ -2005,6 +2210,392 @@ class Minecraft final : public nebula::Module {
     return NEBULA_OK;
   }
 
+  // -------------------------------------------------------------------------
+  // The dependency plan, and the check that runs before anything is downloaded
+  // -------------------------------------------------------------------------
+  // One file the installation needs, and the addresses it may come from. The
+  // plan is built from the merged profile before a single byte is fetched, so an
+  // installation that cannot finish is stopped in seconds instead of at 94%.
+  struct PlannedFile {
+    std::string purpose;   // "game", "library", "natives", "index", "asset"
+    std::string what;      // the coordinate, the asset key, or the file's name
+    std::string relative;  // the file's path inside its repository
+    std::string digest;
+    int64_t size = 0;
+    std::vector<std::string> sources;
+    // A repository file's address must end with its path; a URL the metadata
+    // publishes whole (the client jar, an asset index) is its own path.
+    bool check_path = true;
+    // A native jar whose classifier this launcher derived rather than read: a
+    // 404 for it means "this platform has none", and the game runs without.
+    bool optional = false;
+  };
+
+  struct ProbedFile {
+    bool available = false;
+    bool tolerated = false;
+    int status = 0;
+    std::string method;
+    std::string url;
+    std::string reason;
+  };
+
+  static constexpr size_t kProbeWorkers = 6;
+  static constexpr int64_t kCheckCacheSeconds = 3600;
+  static constexpr size_t kMaxReportedProblems = 4;
+  static constexpr size_t kMaxPlanEntries = 20000;
+
+  // The plan: the game jar, every library on the class path, every native jar,
+  // the asset index and every object it lists.
+  static bool build_plan(const JsonValue& merged, const JsonValue* asset_objects,
+                         std::vector<PlannedFile>& plan, std::string& error) {
+    plan.clear();
+    const JsonValue* downloads = merged.get("downloads");
+    const JsonValue* client =
+        downloads != nullptr && downloads->is_object() ? downloads->get("client") : nullptr;
+    if (client == nullptr || !client->is_object()) {
+      error = "the Minecraft metadata names no client jar";
+      return false;
+    }
+    const std::string client_url = secure_url(nebula::trim(client->string_or("url")));
+    if (client_url.empty()) {
+      error = "the Minecraft client jar has no download address";
+      return false;
+    }
+    {
+      PlannedFile file;
+      file.purpose = "game";
+      file.what = std::string("Minecraft ") + kGameVersion + " client jar";
+      file.relative = std::string("versions/") + kGameVersion + "/" + kGameVersion + ".jar";
+      file.digest = nebula::lower(nebula::trim(client->string_or("sha1")));
+      file.size = client->integer_or("size", 0);
+      file.sources.push_back(client_url);
+      file.check_path = false;
+      plan.push_back(std::move(file));
+    }
+    const JsonValue* libraries = merged.get("libraries");
+    if (libraries != nullptr && libraries->is_array()) {
+      for (const JsonValue& library : libraries->array) {
+        if (!allowed_on_windows(library)) continue;
+        const std::string name = nebula::trim(library.string_or("name"));
+        if (name.empty()) continue;
+        const JsonValue* entry_downloads = library.get("downloads");
+        if (library_kind(library) != LibraryKind::Natives) {
+          std::string relative;
+          std::string why;
+          if (library_relative_path(library, relative, why)) {
+            const JsonValue* artifact =
+                entry_downloads != nullptr && entry_downloads->is_object()
+                    ? entry_downloads->get("artifact") : nullptr;
+            PlannedFile file;
+            file.purpose = "library";
+            file.what = name;
+            file.relative = relative;
+            file.digest = library_digest(library, artifact);
+            file.size = artifact != nullptr && artifact->is_object()
+                            ? artifact->integer_or("size", 0) : 0;
+            file.sources = library_sources(library, relative, file.digest);
+            plan.push_back(std::move(file));
+          }
+        }
+        const JsonValue* natives = library.get("natives");
+        if (natives == nullptr || !natives->is_object()) continue;
+        std::string classifier = nebula::trim(natives->string_or("windows"));
+        if (classifier.empty() || !expand_classifier(classifier)) continue;
+        const JsonValue* classifiers = entry_downloads != nullptr && entry_downloads->is_object()
+                                           ? entry_downloads->get("classifiers") : nullptr;
+        const JsonValue* artifact =
+            classifiers != nullptr ? classifiers->get(classifier) : nullptr;
+        const bool named = artifact != nullptr && artifact->is_object();
+        std::string relative;
+        if (named) relative = nebula::trim(artifact->string_or("path"));
+        if (relative.empty()) {
+          MavenName coordinate;
+          std::string why;
+          if (!parse_maven(name, coordinate, why)) continue;
+          coordinate.classifier = classifier;
+          relative = maven_path(coordinate);
+        }
+        PlannedFile file;
+        file.purpose = "natives";
+        file.what = name + ":" + classifier;
+        file.relative = relative;
+        if (named) {
+          file.digest = library_digest(library, artifact);
+          file.size = artifact->integer_or("size", 0);
+        }
+        file.sources = native_sources(library, artifact, relative, file.digest);
+        file.optional = !named;
+        plan.push_back(std::move(file));
+      }
+    }
+    const JsonValue* index = merged.get("assetIndex");
+    if (index != nullptr && index->is_object()) {
+      const std::string url = nebula::trim(index->string_or("url"));
+      if (!url.empty()) {
+        PlannedFile file;
+        file.purpose = "index";
+        file.what = "asset index";
+        file.relative = "indexes";
+        file.digest = nebula::lower(nebula::trim(index->string_or("sha1")));
+        file.sources.push_back(secure_url(url));
+        file.check_path = false;
+        plan.push_back(std::move(file));
+      }
+    }
+    // The objects are content addressed: an object's path is its digest's first
+    // two characters and its name is the digest, so a missing one is a broken
+    // installation and not a version difference.
+    if (asset_objects != nullptr && asset_objects->is_object()) {
+      for (const auto& field : asset_objects->object) {
+        const std::string hash = nebula::lower(nebula::trim(field.second.string_or("hash")));
+        if (hash.size() < 4) continue;
+        PlannedFile file;
+        file.purpose = "asset";
+        file.what = field.first;
+        file.relative = hash.substr(0, 2) + "/" + hash;
+        file.digest = hash;
+        file.size = field.second.integer_or("size", 0);
+        file.sources.push_back(std::string(kResourcesBase) + file.relative);
+        plan.push_back(std::move(file));
+      }
+    }
+    if (plan.size() > kMaxPlanEntries) {
+      error = "the installation names " + std::to_string(plan.size()) +
+              " files, more than this launcher checks in one go";
+      return false;
+    }
+    return true;
+  }
+
+  int32_t probe_address(const std::string& url, int& status, std::string& method,
+                        std::string& error) const {
+    std::string answer;
+    if (bridge("Nebula.Network", "http.probe", "{\"url\":" + nebula::json_quote(url) + "}", answer,
+               error) != NEBULA_OK) {
+      return NEBULA_E_NETWORK;
+    }
+    const auto document = nebula::parse_json(answer, nullptr);
+    if (!document || !document->is_object()) {
+      error = "the probe answered nothing";
+      return NEBULA_E_NETWORK;
+    }
+    status = static_cast<int>(document->integer_or("status", 0));
+    method = document->string_or("method");
+    if (status == 0) {
+      error = "the probe answered no status";
+      return NEBULA_E_NETWORK;
+    }
+    return NEBULA_OK;
+  }
+
+  // One planned file, at the first address that has it. A 404 moves to the next
+  // address the metadata earned; a 403 or a broken server is that address's
+  // answer, and substituting another host there would be inventing a source.
+  ProbedFile probe_file(const PlannedFile& file) const {
+    ProbedFile result;
+    for (const std::string& url : file.sources) {
+      result.url = url;
+      result.status = 0;
+      result.method.clear();
+      if (file.check_path && !address_names(url, file.relative)) {
+        // A defect here, not a 404 later: the plan knows the path the file must
+        // have, and an address that does not end with it cannot be right.
+        result.reason = "the address does not name " + file.relative;
+        continue;
+      }
+      int status = 0;
+      std::string method;
+      std::string why;
+      if (probe_address(url, status, method, why) != NEBULA_OK) {
+        result.reason = why.empty() ? std::string("the host did not answer") : why;
+        continue;
+      }
+      result.status = status;
+      result.method = method;
+      if (status == 200 || status == 204 || status == 206) {
+        result.available = true;
+        result.reason.clear();
+        return result;
+      }
+      result.reason = "answered " + std::to_string(status) +
+                      (method.empty() ? std::string() : " (" + method + ")");
+      if (status == 404 || status == 410) continue;
+      return result;
+    }
+    result.tolerated = file.optional;
+    return result;
+  }
+
+  // The addresses a check proved, with the time it proved them: a second Play
+  // within the hour does not ask the repositories again, and an entry older than
+  // that is checked afresh.
+  std::string check_cache_path() const {
+    const std::string cache = host().path("cache");
+    return cache.empty() ? std::string()
+                         : nebula::path_join(cache, "mc-dependencies.json");
+  }
+
+  std::map<std::string, int> load_check_cache() const {
+    std::map<std::string, int> statuses;
+    const std::string path = check_cache_path();
+    if (path.empty()) return statuses;
+    std::string text;
+    if (!read_text(path, text)) return statuses;
+    const auto document = nebula::parse_json(text, nullptr);
+    if (!document || !document->is_object()) return statuses;
+    const JsonValue* at = document->get("at");
+    if (at == nullptr || !at->is_number()) return statuses;
+    const int64_t then = static_cast<int64_t>(at->number);
+    if (then > 0 && static_cast<int64_t>(std::time(nullptr)) - then > kCheckCacheSeconds) {
+      return statuses;
+    }
+    const JsonValue* entries = document->get("statuses");
+    if (entries == nullptr || !entries->is_object()) return statuses;
+    for (const auto& field : entries->object) {
+      if (!field.second.is_number()) continue;
+      statuses[field.first] = static_cast<int>(field.second.number);
+    }
+    return statuses;
+  }
+
+  void save_check_cache(const std::map<std::string, int>& statuses) const {
+    const std::string path = check_cache_path();
+    if (path.empty()) return;
+    std::string entries;
+    for (const auto& field : statuses) {
+      if (!entries.empty()) entries += ",";
+      entries += nebula::json_quote(field.first) + ":" + std::to_string(field.second);
+    }
+    const std::string text = "{\"schema\":1,\"at\":" +
+                             std::to_string(static_cast<int64_t>(std::time(nullptr))) +
+                             ",\"statuses\":{" + entries + "}}";
+    std::string write_error;
+    write_text(path, text, write_error);
+  }
+
+  // Whether every file the installation needs is published. It runs on a few
+  // workers so a hundred addresses are a few seconds rather than a minute, and
+  // it never starts a download: the answer is a verdict, and a refusal that
+  // names the files.
+  bool check_dependencies(const std::vector<PlannedFile>& plan, int& available_count,
+                          int& checked_count, std::string& error) {
+    const size_t count = plan.size();
+    std::vector<ProbedFile> probed(count);
+    std::map<std::string, int> cached = load_check_cache();
+    std::map<std::string, int> fresh;
+    std::atomic<size_t> next{0};
+    size_t workers = std::min<size_t>(kProbeWorkers, count == 0 ? 1 : count);
+    if (workers == 0) workers = 1;
+    std::vector<std::thread> threads;
+    threads.reserve(workers);
+    for (size_t worker = 0; worker < workers; ++worker) {
+      threads.emplace_back([this, &plan, &probed, &cached, &fresh, &next]() {
+        for (;;) {
+          const size_t index = next.fetch_add(1);
+          if (index >= plan.size()) return;
+          if (cancel_) {
+            probed[index].reason = "the installation was cancelled";
+            continue;
+          }
+          const PlannedFile& file = plan[index];
+          // An address the cache proved recently is not asked again.
+          bool settled = true;
+          int status = 0;
+          for (const std::string& source : file.sources) {
+            const auto kept = cached.find(source);
+            if (kept == cached.end()) {
+              settled = false;
+              break;
+            }
+            status = kept->second;
+            if (status == 200 || status == 204 || status == 206) break;
+          }
+          if (settled) {
+            ProbedFile result;
+            result.status = status;
+            result.url = file.sources.empty() ? std::string() : file.sources.back();
+            result.method = "cache";
+            result.available = status == 200 || status == 204 || status == 206;
+            result.tolerated = !result.available && file.optional;
+            if (!result.available) result.reason = "answered " + std::to_string(status) + " (cache)";
+            probed[index] = std::move(result);
+            continue;
+          }
+          probed[index] = probe_file(file);
+        }
+      });
+    }
+    for (std::thread& thread : threads) thread.join();
+    if (cancel_) {
+      error = "the installation was cancelled";
+      return false;
+    }
+    int unavailable = 0;
+    int tolerated = 0;
+    std::string problems;
+    std::string report = "{\"schema\":1,\"at\":" +
+                         std::to_string(static_cast<int64_t>(std::time(nullptr))) + ",\"files\":[";
+    bool first_report = true;
+    for (size_t index = 0; index < count; ++index) {
+      const ProbedFile& result = probed[index];
+      const PlannedFile& file = plan[index];
+      if (result.available) {
+        ++available_count;
+      } else if (result.tolerated) {
+        ++tolerated;
+      } else {
+        ++unavailable;
+        const std::string line = file.purpose + " " + file.what + ": " +
+                                 (result.url.empty() ? std::string("no address") : result.url) +
+                                 (result.reason.empty() ? std::string() : " — " + result.reason);
+        host().warn("dependency unavailable: " + line);
+        if (problems.size() < kMaxReportedProblems) {
+          static const size_t kMaxProblemChars = 700;
+          if (problems.size() + line.size() <= kMaxProblemChars) {
+            if (!problems.empty()) problems += "; ";
+            problems += line;
+          }
+        }
+      }
+      if (result.available && !result.url.empty()) fresh[result.url] = result.status;
+      if (!result.available && !result.url.empty() && result.status > 0) {
+        fresh[result.url] = result.status;
+      }
+      if (!first_report) report += ",";
+      first_report = false;
+      report += "{\"purpose\":" + nebula::json_quote(file.purpose) +
+                ",\"what\":" + nebula::json_quote(file.what) +
+                ",\"url\":" + nebula::json_quote(result.url) +
+                ",\"status\":" + std::to_string(result.status) +
+                ",\"method\":" + nebula::json_quote(result.method) +
+                ",\"digest\":" + nebula::json_quote(file.digest) +
+                ",\"available\":" + ((result.available || result.tolerated) ? "true" : "false") +
+                ",\"reason\":" + nebula::json_quote(result.reason) + "}";
+    }
+    report += "]}";
+    const std::string report_path = check_cache_path();
+    if (!report_path.empty()) {
+      std::string write_error;
+      write_text(nebula::path_join(host().path("cache"), "mc-dependencies-report.json"), report,
+                 write_error);
+      save_check_cache(fresh);
+    }
+    checked_count = static_cast<int>(count - tolerated);
+    host().info("dependency check: " + std::to_string(available_count) + " of " +
+                std::to_string(checked_count) + " files available, " +
+                std::to_string(tolerated) + " optional native jars not published" +
+                (unavailable > 0 ? ", " + std::to_string(unavailable) + " unavailable" : ""));
+    if (unavailable > 0) {
+      error = "the installation cannot start: " + std::to_string(unavailable) + " of " +
+              std::to_string(checked_count) +
+              " required files are not available — " + problems +
+              " (every address that was checked is in mc-dependencies-report.json in the launcher's cache folder)";
+      return false;
+    }
+    return true;
+  }
+
   // mc.prepare: everything the game needs on disk, in the order the Go launcher
   // used, and the class path the merged profile produces.
   int32_t mc_prepare(const JsonValue& args, std::string& out, std::string& error) {
@@ -2030,10 +2621,12 @@ class Minecraft final : public nebula::Module {
         nebula::path_join(nebula::path_join(versions, kForgeProfile), "natives");
     if (make_dir(versions, error) != NEBULA_OK) return NEBULA_E_IO;
 
+    // The metadata first: the version document, Forge's own profile and the
+    // asset index. None of them is the game, and all three are small.
     stage("version");
     report("version", std::string("Minecraft ") + kGameVersion, 0, 0);
     JsonValue vanilla;
-    if (int32_t status = ensure_vanilla(game_dir, vanilla, error); status != NEBULA_OK) {
+    if (int32_t status = ensure_vanilla(game_dir, false, vanilla, error); status != NEBULA_OK) {
       error = "preparing Minecraft stopped at the version metadata: " + error;
       return status;
     }
@@ -2067,6 +2660,43 @@ class Minecraft final : public nebula::Module {
       return NEBULA_E_INTEGRITY;
     }
 
+    // The asset index is read here, because its objects are part of what has to
+    // be checked: a version whose index is missing is one no download will fix.
+    std::string index_id;
+    std::string index_text;
+    if (int32_t status = load_asset_index(assets_root, *merged, index_id, index_text, error);
+        status != NEBULA_OK) {
+      error = "preparing Minecraft stopped at the asset index: " + error;
+      return status;
+    }
+    const auto index_document = nebula::parse_json(index_text, nullptr);
+    const JsonValue* asset_objects =
+        index_document ? index_document->get("objects") : nullptr;
+
+    // Everything the installation will read, checked before a byte of the game
+    // is fetched. This is the step that turns "the run stopped at 94%, 39
+    // minutes in" into "these two files are not published, here are their
+    // addresses".
+    std::vector<PlannedFile> plan;
+    if (!build_plan(*merged, asset_objects, plan, error)) return NEBULA_E_INTEGRITY;
+    int checked_files = 0;
+    int available_files = 0;
+    report("libraries", "checking " + std::to_string(plan.size()) + " files", 0, 0);
+    if (!check_dependencies(plan, available_files, checked_files, error)) {
+      return NEBULA_E_NETWORK;
+    }
+    host().emit("mc:check", "{\"checked\":" + std::to_string(checked_files) +
+                                ",\"available\":" + std::to_string(available_files) + "}");
+
+    // The game jar is part of the plan that just passed; the metadata call reuses
+    // the document it already wrote and fetches the jar.
+    stage("version");
+    report("version", std::string("Minecraft ") + kGameVersion + " client jar", 0, 0);
+    if (int32_t status = ensure_vanilla(game_dir, true, vanilla, error); status != NEBULA_OK) {
+      error = "preparing Minecraft stopped at the client jar: " + error;
+      return status;
+    }
+
     stage("libraries");
     std::vector<std::string> classpath;
     int libraries = 0;
@@ -2089,7 +2719,6 @@ class Minecraft final : public nebula::Module {
     }
 
     stage("assets");
-    std::string index_id;
     int assets = 0;
     int fetched_assets = 0;
     if (int32_t status = ensure_assets(assets_root, *merged, index_id, assets, fetched_assets, error);
@@ -2137,6 +2766,8 @@ class Minecraft final : public nebula::Module {
           ",\"libraries\":" + std::to_string(libraries) +
           ",\"assets\":" + std::to_string(assets) +
           ",\"downloaded\":" + std::to_string(fetched_libraries + fetched_assets + fetched_natives) +
+          ",\"dependencies\":{\"checked\":" + std::to_string(checked_files) +
+          ",\"available\":" + std::to_string(available_files) + "}" +
           ",\"classpath\":[" + list + "]}";
     return NEBULA_OK;
   }
@@ -4027,10 +4658,9 @@ class Minecraft final : public nebula::Module {
     // digest — which is what keeps a mirror from quietly substituting a build.
     const std::string jinput_relative =
         "net/java/jinput/jinput-platform/2.0.5/jinput-platform-2.0.5.jar";
-    const auto plain_sources =
-        library_sources(std::string(kLibrariesBase) + jinput_relative, jinput_relative, "");
-    const auto digest_sources = library_sources(std::string(kLibrariesBase) + jinput_relative,
-                                                jinput_relative, std::string(40, 'a'));
+    const auto plain_sources = library_sources(*natives_only_library, jinput_relative, "");
+    const auto digest_sources =
+        library_sources(*natives_only_library, jinput_relative, std::string(40, 'a'));
     note(plain_sources.size() == 2 &&
              plain_sources[0] == std::string(kLibrariesBase) + jinput_relative &&
              plain_sources[1] == std::string(kForgeMavenBase) + "/" + jinput_relative,
@@ -4038,10 +4668,135 @@ class Minecraft final : public nebula::Module {
     note(digest_sources.size() == 3 &&
              digest_sources.back() == std::string(kMavenCentralBase) + jinput_relative,
          "library-sources-digest");
-    note(library_sources("", jinput_relative, "").size() == 1 &&
-             library_sources("", jinput_relative, "")[0] ==
-                 std::string(kForgeMavenBase) + "/" + jinput_relative,
-         "library-sources-empty");
+    // A coordinate is parsed, not glued: the path of a Forge library has one
+    // `net/`, and the classifier-less Forge entry resolves to the universal jar
+    // — the only file published at that coordinate. The doubled segment a log
+    // showed once is what the path vector now rules out.
+    MavenName forge_name;
+    std::string maven_error;
+    note(parse_maven("net.minecraftforge:forge:1.8.9-11.15.1.2318-1.8.9", forge_name, maven_error) &&
+             maven_path(forge_name) ==
+                 "net/minecraftforge/forge/1.8.9-11.15.1.2318-1.8.9/"
+                 "forge-1.8.9-11.15.1.2318-1.8.9.jar" &&
+             maven_path(forge_name).find("net/net/") == std::string::npos,
+         "maven-path");
+    note(maven_path(forge_universal(forge_name)) ==
+                 "net/minecraftforge/forge/1.8.9-11.15.1.2318-1.8.9/"
+                 "forge-1.8.9-11.15.1.2318-1.8.9-universal.jar",
+         "forge-universal");
+    MavenName universal_named;
+    note(parse_maven("net.minecraftforge:forge:1.8.9-11.15.1.2318-1.8.9:universal", universal_named,
+                     maven_error) &&
+             maven_path(forge_universal(universal_named)) == maven_path(universal_named),
+         "forge-universal-named");
+    MavenName other_group;
+    note(parse_maven("net.minecraft:launchwrapper:1.12", other_group, maven_error) &&
+             maven_path(forge_universal(other_group)) ==
+                 "net/minecraft/launchwrapper/1.12/launchwrapper-1.12.jar",
+         "forge-universal-other");
+    // A base and a path join with one slash, and the result is checked against
+    // the path the coordinate gives — that is what makes a wrong address a
+    // refused check instead of a 404 at the end of an installation.
+    const std::string joined = repository_url("https://libraries.minecraft.net/", jinput_relative);
+    const std::string doubled =
+        repository_url("https://libraries.minecraft.net/net/", jinput_relative);
+    note(joined == std::string(kLibrariesBase) + jinput_relative &&
+             address_names(joined, jinput_relative) &&
+             !address_names(doubled, jinput_relative) && doubled.find("net/net/") != std::string::npos,
+         "repository-url");
+    note(secure_url("http://files.minecraftforge.net/maven/x.jar") ==
+                 "https://files.minecraftforge.net/maven/x.jar" &&
+             secure_url("https://maven.minecraftforge.net/x.jar") ==
+                 "https://maven.minecraftforge.net/x.jar" &&
+             secure_url("http://unknown.example/x.jar") == "http://unknown.example/x.jar",
+         "secure-url");
+    // An address the metadata names for the file itself is used alone; a
+    // repository it names on the entry is used (with the official successor of
+    // the old Forge host), and nothing else.
+    const auto declared = nebula::parse_json(
+        "{\"name\":\"org.lwjgl.lwjgl:lzma:0.0.1\",\"url\":\"http://files.minecraftforge.net/maven/\"}",
+        nullptr);
+    const auto artifact_named = nebula::parse_json(
+        "{\"name\":\"com.mojang:netty:1.8.8\",\"downloads\":{\"artifact\":{"
+        "\"path\":\"com/mojang/netty/1.8.8/netty-1.8.8.jar\","
+        "\"url\":\"https://libraries.minecraft.net/com/mojang/netty/1.8.8/netty-1.8.8.jar\"}}}",
+        nullptr);
+    const char* lzma = "org/lwjgl/lwjgl/lzma/0.0.1/lzma-0.0.1.jar";
+    if (declared && artifact_named) {
+      const auto declared_sources = library_sources(*declared, lzma, "");
+      const auto artifact_sources = library_sources(*artifact_named,
+                                                    "com/mojang/netty/1.8.8/netty-1.8.8.jar", "");
+      note(declared_sources.size() == 2 &&
+               declared_sources[0] == std::string("https://files.minecraftforge.net/maven/") + lzma &&
+               declared_sources[1] == std::string(kForgeMavenBase) + "/" + lzma,
+           "library-declared-url");
+      note(artifact_sources.size() == 1 &&
+               artifact_sources[0] == "https://libraries.minecraft.net/com/mojang/netty/1.8.8/"
+                                       "netty-1.8.8.jar",
+           "library-artifact-url");
+    } else {
+      note(false, "library-declared-url");
+    }
+    // A profile's own filter: `clientreq:false` is a server-only library.
+    const auto server_only =
+        nebula::parse_json("{\"name\":\"com.example:serveronly:1.0\",\"clientreq\":false}", nullptr);
+    note(server_only && !allowed_on_windows(*server_only), "library-clientreq");
+    // The plan of a 1.8.9 + Forge installation: the game jar, each library, each
+    // native jar with `${arch}` resolved, the index and every asset object — and
+    // no entry whose address is not the file it names.
+    const auto plan_profile = nebula::parse_json(
+        "{\"downloads\":{\"client\":{\"url\":\"https://launcher.mojang.com/v1/objects/abc/client.jar\","
+        "\"sha1\":\"3870888a6c3d349d3771a3e9d16c9bf5e076b908\",\"size\":8461484}},"
+        "\"assetIndex\":{\"id\":\"1.8\",\"sha1\":\"f6ad102bcaa53b1a58358f16e376d548d44933ec\","
+        "\"url\":\"https://launchermeta.mojang.com/v1/packages/abc/1.8.json\"},"
+        "\"libraries\":["
+        "{\"name\":\"net.minecraftforge:forge:1.8.9-11.15.1.2318-1.8.9\","
+        "\"url\":\"http://files.minecraftforge.net/maven/\"},"
+        "{\"name\":\"net.java.jinput:jinput-platform:2.0.5\","
+        "\"natives\":{\"windows\":\"natives-windows\"}},"
+        "{\"name\":\"tv.twitch:twitch-platform:6.5\","
+        "\"natives\":{\"windows\":\"natives-windows-${arch}\"}},"
+        "{\"name\":\"com.mojang:netty:1.8.8\",\"downloads\":{\"artifact\":{"
+        "\"path\":\"com/mojang/netty/1.8.8/netty-1.8.8.jar\","
+        "\"sha1\":\"0a796914d1c8a55b4da9f4a8856dd9623375d8bb\",\"size\":15966,"
+        "\"url\":\"https://libraries.minecraft.net/com/mojang/netty/1.8.8/netty-1.8.8.jar\"}}},"
+        "{\"name\":\"com.example:serveronly:1.0\",\"clientreq\":false}"
+        "]}",
+        nullptr);
+    const auto plan_objects = nebula::parse_json(
+        "{\"objects\":{\"icons/icon_16x16.png\":{\"hash\":\"abcdef0123456789\",\"size\":10}}}",
+        nullptr);
+    std::vector<PlannedFile> plan;
+    std::string plan_error;
+    if (plan_profile && plan_objects) {
+      const bool planned =
+          build_plan(*plan_profile, plan_objects->get("objects"), plan, plan_error);
+      bool forge_universal_entry = false;
+      bool twitch_native = false;
+      bool every_address_names_its_file = true;
+      bool doubled_segment = false;
+      for (const PlannedFile& file : plan) {
+        if (file.what == "net.minecraftforge:forge:1.8.9-11.15.1.2318-1.8.9" &&
+            nebula::ends_with(file.relative, "-universal.jar")) {
+          forge_universal_entry = true;
+        }
+        if (nebula::ends_with(file.relative, "twitch-platform-6.5-natives-windows-64.jar")) {
+          twitch_native = true;
+        }
+        for (const std::string& url : file.sources) {
+          if (file.check_path && !address_names(url, file.relative)) {
+            every_address_names_its_file = false;
+          }
+          if (url.find("net/net/") != std::string::npos) doubled_segment = true;
+        }
+      }
+      note(planned && plan.size() == 7 && forge_universal_entry && twitch_native &&
+               every_address_names_its_file && !doubled_segment,
+           "plan");
+      note(planned && plan_error.empty(), "plan-error");
+    } else {
+      note(false, "plan");
+    }
     // Which failures are asked again: a busy or broken server and a connection
     // that did not finish; never a 404, never a 403, and never bytes that do not
     // match their digest.
