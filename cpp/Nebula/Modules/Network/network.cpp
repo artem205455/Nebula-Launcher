@@ -373,17 +373,6 @@ struct HttpResult {
   bool cancelled = false;
 };
 
-// The host of an http(s) address, with the port, for the attempt log. The path
-
-// and its query are not logged, since a release URL's query may hold a token.
-std::string host_of_url(const std::string& url) {
-  const size_t scheme = url.find("://");
-  if (scheme == std::string::npos) return {};
-  const size_t slash = url.find('/', scheme + 3);
-  return slash == std::string::npos ? url.substr(scheme + 3)
-                                    : url.substr(scheme + 3, slash - scheme - 3);
-}
-
 // One HTTP request, GET or POST. The OAuth token endpoints are POSTs with a
 // form body, and a second function would duplicate the WinHTTP sequence that
 // is already here; `body` is empty for a GET. `progress` is called while the
