@@ -1219,6 +1219,7 @@ class LauncherWindow final : public QMainWindow {
     return true;
   }
 
+ public:
   // The start-of-session check: the launcher used to run for months without
   // news about its replacement, because the check waited for the player to find
   // Check Releases on the news page. Both components are checked on every
