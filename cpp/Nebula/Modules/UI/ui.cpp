@@ -2932,6 +2932,50 @@ class UI final : public nebula::Module {
     LauncherWindow window(call, [] {});
     window.show();
 
+    // The start-of-session release check: the launcher used to wait for the
+    // player to find Check Releases on the news page, which meant a build from
+    // months ago kept running without any news about its replacement. Both
+    // components are checked, independently; a package is then applied if a
+    // newer launcher is published, or installed for the client if a new client
+    // or a missing one is published. The check runs in the background of the Qt
+    // event loop, so the window is never blocked.
+    QTimer::singleShot(400, &window, [&call]() {
+      std::string answer;
+      if (call("update.check", "{\"component\":\"launcher\"}", answer) == NEBULA_OK) {
+        const auto document = nebula::parse_json(answer, nullptr);
+        if (document != nullptr && document->is_object() && document->bool_or("available", false)) {
+          const JsonValue* package = document->get("package");
+          if (package != nullptr && package->is_object()) {
+            const std::string url = package->string_or("url");
+            const std::string digest = package->string_or("sha256");
+            const std::string version = document->string_or("latest");
+            if (!url.empty() && !digest.empty() && !version.empty()) {
+              call("update.apply", "{\"url\":" + nebula::json_quote(url) +
+                                       ",\"sha256\":" + nebula::json_quote(digest) +
+                                       ",\"version\":" + nebula::json_quote(version) + "}",
+                   answer);
+              return;
+            }
+          }
+        }
+      }
+      call("update.check", "{\"component\":\"client\"}", answer);
+    });
+
+    // The window reads the state Core publishes: its own poll is what keeps the
+    // bar moving while a preparation runs, and every action refreshes it.
+    const std::string state = state_json();
+    QApplication application(argc, argv);
+    application.setApplicationName("Nebula");
+    application.setApplicationDisplayName("Nebula");
+    application.setStyleSheet(qt(kStyle));
+
+    auto call = [this](std::string_view command, const std::string& args, std::string& answer) {
+      return host().call("Nebula.Core", command, args, answer);
+    };
+    LauncherWindow window(call, [] {});
+    window.show();
+
     // The window reads the state Core publishes: its own poll is what keeps the
     // bar moving while a preparation runs, and every action refreshes it.
     const std::string state = state_json();

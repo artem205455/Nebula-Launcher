@@ -363,6 +363,16 @@ struct HttpResult {
   bool cancelled = false;
 };
 
+// The host of an http(s) address, with the port, for the attempt log. The path
+// and its query are not logged, since a release URL's query may hold a token.
+std::string host_of_url(const std::string& url) {
+  const size_t scheme = url.find("://");
+  if (scheme == std::string::npos) return {};
+  const size_t slash = url.find('/', scheme + 3);
+  return slash == std::string::npos ? url.substr(scheme + 3)
+                                    : url.substr(scheme + 3, slash - scheme - 3);
+}
+
 // One HTTP request, GET or POST. The OAuth token endpoints are POSTs with a
 // form body, and a second function would duplicate the WinHTTP sequence that
 // is already here; `body` is empty for a GET. `progress` is called while the
@@ -399,6 +409,11 @@ bool http_request(const std::string& method, const std::string& url,
     WinHttpCloseHandle(session);
     return false;
   }
+  // No receive timeout was ever set here, which means a server that accepts and
+  // then hangs stalls the installation until the player kills it. The bounds are
+  // per operation rather than a whole download: the file runs at whatever speed
+  // the line actually gives, but no single read waits longer than sixty seconds.
+  WinHttpSetTimeouts(request, 15000, 15000, 15000, 60000);
   std::wstring all;
   for (const std::wstring& header : headers) all += header + L"\r\n";
   // A body is the request's optional data, and its length is the total length
@@ -438,7 +453,14 @@ bool http_request(const std::string& method, const std::string& url,
   for (;;) {
     DWORD read = 0;
     if (!WinHttpReadData(request, buffer.data(), static_cast<DWORD>(buffer.size()), &read)) {
-      error = "the answer stopped early";
+      // The reason is the error number, not one generic sentence: a reset
+      // connection, a dropped proxy and a server that closed mid-file arrive as
+      // different codes, and a player who cannot see them cannot report which.
+      const DWORD failure = GetLastError();
+      error = "the answer stopped early (error " + std::to_string(failure) + " after " +
+              std::to_string(done) + (result.total > 0 ? " of " + std::to_string(result.total)
+                                                       : "") +
+              " bytes, HTTP " + std::to_string(result.status) + ")";
       break;
     }
     if (read == 0) break;
@@ -730,6 +752,16 @@ class Network final : public nebula::Module {
       error =
           "the download status rule is wrong: 404/403 must fail, 429/5xx must retry within the "
           "limit, a full answer to a ranged request must restart, and a 416 must restart or fail";
+      return NEBULA_E_INTEGRITY;
+    }
+    // The log sentence's source is the URL alone: a query on a signed storage
+    // link carries credentials, and must never reach a file the player uploads.
+    const bool host = host_of_url("https://installer.nebula.xyz.ci:39079/client/stable/1.8.9.jar")
+                              .compare("installer.nebula.xyz.ci:39079") == 0 &&
+                      host_of_url("https://example.com/x?token=abc").compare("example.com") == 0 &&
+                      host_of_url("not-a-url").empty();
+    if (!host) {
+      error = "the attempt log's host extraction is wrong";
       return NEBULA_E_INTEGRITY;
     }
     out = "{\"module\":\"Nebula.Network\",\"abi\":" + std::to_string(NEBULA_ABI_VERSION) +
@@ -1255,6 +1287,13 @@ class Network final : public nebula::Module {
           &sink, result, error, progress);
       sink.flush();
       sink.close();
+      // One line per attempt, regardless of the outcome: HTTP status, where it
+      // resumed, how many bytes arrived, and how it ended. The host is the
+      // address already being used, not anything parsed out of a session.
+      host().warn("download: attempt " + std::to_string(attempt + 1) + " of " +
+                  std::to_string(attempts) + " on " + host_of_url(url) + ", HTTP " +
+                  std::to_string(result.status) + ", resumed at " + std::to_string(already) +
+                  " bytes: " + (transported ? "complete" : error));
       if (!transported) {
         if (result.cancelled) return NEBULA_E_CANCELLED;
         // The partial file is what the next attempt resumes from; a proxy that

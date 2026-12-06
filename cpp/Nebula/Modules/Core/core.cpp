@@ -3568,7 +3568,11 @@ class Core final : public nebula::Module {
     const std::string command_line =
         "\"" + nebula::path_join(install, "NebulaUpdater.exe") + "\" --package \"" + package +
         "\" --install \"" + install + "\" --version \"" + version + "\" --sha256 \"" + digest +
-        "\" --backup --wait-pid " + std::to_string(GetCurrentProcessId());
+        // The updater hands the window back: the process that replaced the DLLs
+        // is the only one that can start the new launcher, and a player whose
+        // update ended at an empty desktop was the alternative.
+        "\" --backup --exe \"" + nebula::path_join(install, "Nebula.exe") +
+        "\" --wait-pid " + std::to_string(GetCurrentProcessId());
     // CreateProcessW may write into the command line buffer, so it is a mutable
     // wide string here and not a const one.
     std::wstring wide_command = to_wide(command_line);
@@ -4004,18 +4008,28 @@ class Core final : public nebula::Module {
 
   // The published client release, as the verified manifest states it: the
   // version, the address, the digest and the size of the package. The check is
-  // run here when this session has not read the manifest yet — a step never
-  // invents a version, a digest or an address, and it never downloads a package
-  // whose signature was not verified.
+  // run here whenever we do not already have a verified release for the version
+  // the launcher means to install. It never invents a version, a digest or an
+  // address, and it never downloads a package whose signature was not verified.
+  //
+  // "Up to date" does not mean the check may be skipped. The persisted update
+  // state already knows one manifest; it is a usable answer only for a repair,
+  // when the version on disk is the same one the server named. The first install,
+  // or a release the server has since replaced, needs the document read again.
   bool client_release(std::string& version, std::string& url, std::string& digest, int64_t& size,
                       std::string& format, std::string& failure) {
+    std::string installed;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      installed = nebula::trim(client_.string_or("version"));
+    }
     auto read = [&]() -> bool {
       std::lock_guard<std::mutex> lock(state_mutex_);
       const JsonValue* info = update_.get("client");
       return info != nullptr && info->is_object() &&
              release_package_of(*info, version, url, digest, size, format);
     };
-    if (read()) return true;
+    if (!installed.empty() && read() && version == installed) return true;
     JsonValue args = object_value();
     set_field(args, "component", text_value("client"));
     std::string answer;
