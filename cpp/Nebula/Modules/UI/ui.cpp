@@ -1219,6 +1219,46 @@ class LauncherWindow final : public QMainWindow {
     return true;
   }
 
+  // The start-of-session check: the launcher used to run for months without
+  // news about its replacement, because the check waited for the player to find
+  // Check Releases on the news page. Both components are checked on every
+  // start, independently, and only a newer launcher is applied here. The client
+  // is installed through the same command the Install client button sends, so a
+  // newer client reaches a player who never opens the news page either.
+  //
+  // A window reads Core's state once per poll, so a check's answer is read from
+  // that state rather than from a second call: two calls would be two answers
+  // to one question, and the window would show one and install from the other.
+  void auto_update() {
+    auto apply_launcher = [this]() -> bool {
+      const JsonValue* launcher = node("update").get("launcher");
+      if (launcher == nullptr || !launcher->is_object() ||
+          !flag(*launcher, "available", false)) {
+        return false;
+      }
+      const JsonValue* package = launcher->get("package");
+      if (package == nullptr || !package->is_object()) return false;
+      const std::string url = package->string_or("url");
+      const std::string digest = package->string_or("sha256");
+      const std::string version = launcher->string_or("latest");
+      if (url.empty() || digest.empty() || version.empty()) return false;
+      return act("update.apply", "{\"url\":" + nebula::json_quote(url) +
+                                    ",\"sha256\":" + nebula::json_quote(digest) +
+                                    ",\"version\":" + nebula::json_quote(version) + "}");
+    };
+    // The launcher first: its replacement starts the process that would install
+    // the client, and applying both at once replaces the one reading the second
+    // answer. The client is then installed on the next start, after Core's own
+    // release check has named a newer package.
+    if (!act("update.check", "{\"component\":\"launcher\"}")) return;
+    if (apply_launcher()) return;
+    if (!act("update.check", "{\"component\":\"client\"}")) return;
+    const JsonValue* client = node("update").get("client");
+    if (client != nullptr && client->is_object() && flag(*client, "available", false)) {
+      install_client();
+    }
+  }
+
   // Installing the client needs a signed release. Core keeps that release in the
   // state only after a check, so ask for the check first instead of looking at
   // a field that has never been filled and reporting a false "not configured".
@@ -2939,48 +2979,12 @@ class UI final : public nebula::Module {
     // newer launcher is published, or installed for the client if a new client
     // or a missing one is published. The check runs in the background of the Qt
     // event loop, so the window is never blocked.
-    QTimer::singleShot(400, &window, [&call]() {
-      std::string answer;
-      if (call("update.check", "{\"component\":\"launcher\"}", answer) == NEBULA_OK) {
-        const auto document = nebula::parse_json(answer, nullptr);
-        if (document != nullptr && document->is_object() && document->bool_or("available", false)) {
-          const JsonValue* package = document->get("package");
-          if (package != nullptr && package->is_object()) {
-            const std::string url = package->string_or("url");
-            const std::string digest = package->string_or("sha256");
-            const std::string version = document->string_or("latest");
-            if (!url.empty() && !digest.empty() && !version.empty()) {
-              call("update.apply", "{\"url\":" + nebula::json_quote(url) +
-                                       ",\"sha256\":" + nebula::json_quote(digest) +
-                                       ",\"version\":" + nebula::json_quote(version) + "}",
-                   answer);
-              return;
-            }
-          }
-        }
-      }
-      call("update.check", "{\"component\":\"client\"}", answer);
+    QTimer::singleShot(400, &window, [&window]() {
+      window.auto_update();
     });
 
-    // The window reads the state Core publishes: its own poll is what keeps the
-    // bar moving while a preparation runs, and every action refreshes it.
-    const std::string state = state_json();
-    QApplication application(argc, argv);
-    application.setApplicationName("Nebula");
-    application.setApplicationDisplayName("Nebula");
-    application.setStyleSheet(qt(kStyle));
-
-    auto call = [this](std::string_view command, const std::string& args, std::string& answer) {
-      return host().call("Nebula.Core", command, args, answer);
-    };
-    LauncherWindow window(call, [] {});
-    window.show();
-
-    // The window reads the state Core publishes: its own poll is what keeps the
-    // bar moving while a preparation runs, and every action refreshes it.
-    const std::string state = state_json();
-    const auto document = nebula::parse_json(state, nullptr);
-    if (document && document->is_object()) window.apply_state(*document);
+    const auto document = nebula::parse_json(state_json(), nullptr);
+    if (document.has_value() && document->is_object()) window.apply_state(*document);
     application.exec();
     out = "{\"closed\":true}";
     return NEBULA_OK;
