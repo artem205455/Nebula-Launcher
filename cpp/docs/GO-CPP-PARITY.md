@@ -40,7 +40,8 @@ Statuses: **done**; **partial** — the code exists but a listed part does not;
 | Skin file by digest → data URL | `internal/skins/client.go` | `Nebula.Skins` `skin.image` | done | CI |
 | Refresh and logout of the Skins session | `internal/skins/client.go` | `Nebula.Skins` `session.refresh`, `session.logout`; `Nebula.Core` `skins.disconnect` | done | CI, manual |
 | Capes: catalog, set, remove | `internal/skins/client.go` | `Nebula.Skins` `cape.list/set/delete` | done | CI |
-| `nebula.json` the mod reads | `internal/skins/skins.go` | `Nebula.Skins` `client.write/remove`; `Nebula.Core` `sync_skins` | done | CI, manual |
+| `nebula.json` the mod reads | `internal/skins/skins.go` | `Nebula.Skins` `client.write/remove`; `Nebula.Core` `client_document`, `write_launch_document`, `sync_skins` | done | CI (`selftest`), manual |
+| The two documents: a Nebula UUID, or a Microsoft account's Minecraft profile UUID | — | `Nebula.Core` `client_document`; `Nebula.Skins` `client_body` | done | CI (`selftest`) |
 | Connect, cancel, disconnect, upload from the window | `app.go` (`SkinsConnect`…) | `Nebula.Core` `skins.*`, the Skins page of `Nebula.UI` | done | Win, manual |
 
 ## Minecraft, Forge, Java, OptiFine

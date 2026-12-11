@@ -73,10 +73,19 @@ other:
 
 ```
 https://installer.nebula.xyz.ci/client/stable/client-manifest.json
+https://installer.nebula.xyz.ci/client/versions.json
 https://installer.nebula.xyz.ci/client/stable/nebula-client-<version>.zip
 https://installer.nebula.xyz.ci/launcher/stable/launcher-manifest.json
+https://installer.nebula.xyz.ci/launcher/versions.json
 https://installer.nebula.xyz.ci/launcher/stable/nebula-launcher-<version>.zip
 ```
+
+`versions.json` is the release list the launcher reads beside the manifest: which
+versions the component publishes and which files each package is made of, read
+out of the published ZIP by the server. It is metadata — the signature over the
+manifest and the package's own `nebula-files.json` decide what may be installed —
+so a deployment that has not been updated to serve it costs the launcher the list
+and nothing else.
 
 The server holds the only GitHub token in the system, streams the assets out of the
 private releases (with Range support) and stores nothing. It never re-signs: the
@@ -148,12 +157,26 @@ nebula-client-<version>.zip            the ZIP, carrying the jar at the path bel
 ```
 
 The manifest names the jar, so the launcher installs that file; the ZIP is the
-other asset of the same release, it carries exactly
-`.nebula/client/1.8.9.jar` and `nebula-files.json` (never
-`mods/NebulaClient-<version>.jar`), and the jar inside it is byte-identical to
-the published `1.8.9.jar`. A ZIP that carries the older `mods/` entry is refused
-by `Nebula.Network` `zip.check` as "an entry is outside the release contract",
-which is what an install of a stale package reports.
+other asset of the same release, it carries `nebula-files.json` and the files
+that document describes, and the jar inside it is byte-identical to the published
+`1.8.9.jar`. The ZIP's own description of itself is the release contract: it is
+inside the archive, so the package's signed SHA-256 covers it, and the launcher
+installs by the paths the release states rather than by a layout it remembers.
+
+```
+nebula-files.json                                    the release contract
+{"schema": 1, "client": "1.0.0",
+ "files": [{"path": "mods/NebulaClient-1.0.0.jar", "size": 180489, "sha256": "…"}]}
+```
+
+Both shapes a release has been published in install, each by what it says about
+itself: the 1.0.0 package puts the mod at `mods/NebulaClient-1.0.0.jar`, and the
+current one puts it at `.nebula/client/1.8.9.jar`. Whichever path it uses, the
+launcher installs that jar at `<gamedir>/.nebula/client/1.8.9.jar` and removes
+what an earlier layout left in `mods/`. A file the package does not describe, a
+path it escapes with, two jars, or a digest that is not one are refused with
+their own sentence before anything is written — the package is unpacked into
+`<gamedir>/.nebula-client-staging`, checked there, and only then installed.
 
 The signed manifest's `package.format` says which shape a client release has, and
 the launcher installs by that statement — never by the file's name or extension:

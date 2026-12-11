@@ -16,6 +16,8 @@
 //   zip.check   {entries,allow,maxFiles,maxBytes}  the release's own file list,
 //                                checked before anything is written
 //   http.fetch  {url,maxBytes}    a small document (a manifest, an API answer)
+//   http.probe  {url}             whether a file is published there: HEAD, then a
+//                                 one-byte GET for a host that has no HEAD
 //   http.request{method,url,headers,body,maxBytes}  one request with a body,
 //                                 which is what an OAuth token endpoint needs;
 //                                 the answer's status is the caller's to read
@@ -30,6 +32,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -38,6 +41,7 @@
 #include <functional>
 #include <iterator>
 #include <string>
+#include <thread>
 #include <vector>
 
 #ifdef _WIN32
@@ -283,6 +287,16 @@ bool extract_zip(const std::string& archive, const std::string& destination, std
   return true;
 }
 
+// The host of an http(s) address, with the port, for the attempt log. The path
+// and its query are not logged, since a release URL's query may hold a token.
+std::string host_of_url(const std::string& url) {
+  const size_t scheme = url.find("://");
+  if (scheme == std::string::npos) return {};
+  const size_t slash = url.find('/', scheme + 3);
+  return slash == std::string::npos ? url.substr(scheme + 3)
+                                    : url.substr(scheme + 3, slash - scheme - 3);
+}
+
 // A small stored ZIP, built here so the extraction path has a real archive to
 // read on every platform and without a fixture file.
 std::string sample_zip() {
@@ -395,6 +409,11 @@ bool http_request(const std::string& method, const std::string& url,
     WinHttpCloseHandle(session);
     return false;
   }
+  // No receive timeout was ever set here, which means a server that accepts and
+  // then hangs stalls the installation until the player kills it. The bounds are
+  // per operation rather than a whole download: the file runs at whatever speed
+  // the line actually gives, but no single read waits longer than sixty seconds.
+  WinHttpSetTimeouts(request, 15000, 15000, 15000, 60000);
   std::wstring all;
   for (const std::wstring& header : headers) all += header + L"\r\n";
   // A body is the request's optional data, and its length is the total length
@@ -434,7 +453,14 @@ bool http_request(const std::string& method, const std::string& url,
   for (;;) {
     DWORD read = 0;
     if (!WinHttpReadData(request, buffer.data(), static_cast<DWORD>(buffer.size()), &read)) {
-      error = "the answer stopped early";
+      // The reason is the error number, not one generic sentence: a reset
+      // connection, a dropped proxy and a server that closed mid-file arrive as
+      // different codes, and a player who cannot see them cannot report which.
+      const DWORD failure = GetLastError();
+      error = "the answer stopped early (error " + std::to_string(failure) + " after " +
+              std::to_string(done) + (result.total > 0 ? " of " + std::to_string(result.total)
+                                                       : "") +
+              " bytes, HTTP " + std::to_string(result.status) + ")";
       break;
     }
     if (read == 0) break;
@@ -614,6 +640,28 @@ bool ping_server(const std::string& address, int timeout_ms, std::string& out, s
 }
 #endif
 
+// What a download does with one answer from the host.
+//
+// It is a free function outside the WinHTTP block on purpose: the status
+// handling is the part a test can prove without a server, and it runs on every
+// platform in `selftest`. A 404 or a 403 is an answer and is not asked again; a
+// 429 or a 5xx is worth another attempt, within the fixed count; a full answer
+// to a ranged request means the bytes on disk are not the tail of the file and
+// the download restarts from zero; and a 416 means the partial file no longer
+// matches the file at all, so it is dropped and asked for again.
+enum class DownloadStep { Done, Restart, Retry, Fail };
+
+DownloadStep download_step(int status, bool ranged, int attempt, int attempts) {
+  const bool more = attempt + 1 < attempts;
+  if (status == 206) return DownloadStep::Done;
+  if (status == 200) return ranged ? DownloadStep::Restart : DownloadStep::Done;
+  if (status == 416) return ranged && more ? DownloadStep::Restart : DownloadStep::Fail;
+  if (status == 429 || (status >= 500 && status <= 599)) {
+    return more ? DownloadStep::Retry : DownloadStep::Fail;
+  }
+  return DownloadStep::Fail;
+}
+
 class Network final : public nebula::Module {
  public:
   using Module::Module;
@@ -640,6 +688,7 @@ class Network final : public nebula::Module {
     if (command == "zip.check") return zip_check(*document, out, error);
     if (command == "zip.read") return zip_read(*document, out, error);
     if (command == "http.fetch") return http_fetch(*document, out, error);
+    if (command == "http.probe") return http_probe(*document, out, error);
     if (command == "http.request") return http_request_command(*document, out, error);
     if (command == "download") return download(*document, out, error);
     if (command == "ping") return ping(*document, out, error);
@@ -680,8 +729,44 @@ class Network final : public nebula::Module {
       return NEBULA_E_INTEGRITY;
     }
     if (!check_contract(error)) return NEBULA_E_INTEGRITY;
+    // The status rule a download follows, proved without a server: 404 and 403
+    // are answers and are not asked again; 429 and 5xx are worth another attempt
+    // within the fixed count; a full answer to a ranged request restarts from
+    // zero; a 416 drops the partial file and starts again. It runs on the Linux
+    // runner as well, because it is not inside the WinHTTP block.
+    const bool steps =
+        download_step(404, false, 0, 3) == DownloadStep::Fail &&
+        download_step(403, true, 0, 3) == DownloadStep::Fail &&
+        download_step(429, false, 0, 3) == DownloadStep::Retry &&
+        download_step(429, true, 1, 3) == DownloadStep::Retry &&
+        download_step(429, false, 2, 3) == DownloadStep::Fail &&
+        download_step(500, false, 0, 3) == DownloadStep::Retry &&
+        download_step(503, true, 0, 3) == DownloadStep::Retry &&
+        download_step(503, false, 2, 3) == DownloadStep::Fail &&
+        download_step(200, false, 0, 3) == DownloadStep::Done &&
+        download_step(200, true, 0, 3) == DownloadStep::Restart &&
+        download_step(206, true, 0, 3) == DownloadStep::Done &&
+        download_step(416, true, 0, 3) == DownloadStep::Restart &&
+        download_step(416, true, 2, 3) == DownloadStep::Fail;
+    if (!steps) {
+      error =
+          "the download status rule is wrong: 404/403 must fail, 429/5xx must retry within the "
+          "limit, a full answer to a ranged request must restart, and a 416 must restart or fail";
+      return NEBULA_E_INTEGRITY;
+    }
+    // The log sentence's source is the URL alone: a query on a signed storage
+    // link carries credentials, and must never reach a file the player uploads.
+    const bool host = host_of_url("https://installer.nebula.xyz.ci:39079/client/stable/1.8.9.jar")
+                              .compare("installer.nebula.xyz.ci:39079") == 0 &&
+                      host_of_url("https://example.com/x?token=abc").compare("example.com") == 0 &&
+                      host_of_url("not-a-url").empty();
+    if (!host) {
+      error = "the attempt log's host extraction is wrong";
+      return NEBULA_E_INTEGRITY;
+    }
     out = "{\"module\":\"Nebula.Network\",\"abi\":" + std::to_string(NEBULA_ABI_VERSION) +
-          ",\"zip\":true,\"contract\":true,\"bytes\":" + std::to_string(written) + "}";
+          ",\"zip\":true,\"contract\":true,\"download\":true,\"bytes\":" + std::to_string(written) +
+          "}";
     return NEBULA_OK;
   }
 
@@ -984,6 +1069,52 @@ class Network final : public nebula::Module {
     return NEBULA_E_NOT_FOUND;
   }
 
+  // Whether a file is published at an address, without downloading it.
+  //
+  // A HEAD is the cheap answer and the polite one. A host that refuses the
+  // method answers 405 or 501 — some CDNs do — and is asked again with a
+  // one-byte GET, which is what keeps "HEAD unsupported" from being read as "no
+  // such file". The answer names the method that answered, so a report can say
+  // which one proved the file.
+  static int32_t http_probe(const JsonValue& args, std::string& out, std::string& error) {
+    const std::string url = args.string_or("url");
+    if (url.empty()) {
+      error = "http.probe needs a URL";
+      return NEBULA_E_ARGUMENT;
+    }
+#ifdef _WIN32
+    HttpResult head;
+    if (http_request("HEAD", url, {}, "", 0, 0, nullptr, head, error)) {
+      const int status = head.status;
+      // 405 and 501 are the two ways a host says it has no HEAD; anything else
+      // is the answer to the question and is returned as it is.
+      if (status != 405 && status != 501) {
+        out = "{\"status\":" + std::to_string(status) + ",\"method\":\"HEAD\"}";
+        return NEBULA_OK;
+      }
+    }
+    error.clear();
+    HttpResult ranged;
+    std::vector<std::wstring> headers{L"Range: bytes=0-0"};
+    // One byte is enough, and a host that ignores the range and answers 200 is
+    // read as "the file is there": the status is known from the headers, and the
+    // transfer stops at the first byte rather than downloading the file a
+    // second time.
+    const bool received = http_request("GET", url, headers, "", 1, 0, nullptr, ranged, error);
+    if (ranged.status == 200 || ranged.status == 206) {
+      error.clear();
+      out = "{\"status\":" + std::to_string(ranged.status) + ",\"method\":\"GET\"}";
+      return NEBULA_OK;
+    }
+    if (!received) return NEBULA_E_NETWORK;
+    out = "{\"status\":" + std::to_string(ranged.status) + ",\"method\":\"GET\"}";
+    return NEBULA_OK;
+#else
+    error = "HTTPS uses WinHTTP; this build is not Windows";
+    return NEBULA_E_UNSUPPORTED;
+#endif
+  }
+
   static int32_t http_fetch(const JsonValue& args, std::string& out, std::string& error) {
     const std::string url = args.string_or("url");
     if (url.empty()) {
@@ -1125,6 +1256,13 @@ class Network final : public nebula::Module {
     // first, which produced a corrupt package that was then kept.
     const int attempts = 3;
     for (int attempt = 0; attempt < attempts; ++attempt) {
+      // A retry waits before it asks again: a server that answered 503 or a line
+      // that dropped is given a moment to recover, and a host that is down is
+      // three attempts with a growing pause rather than a burst. Nothing here
+      // can loop forever — the count is fixed.
+      if (attempt > 0) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(250 * attempt));
+      }
       uint64_t already = 0;
       {
         std::error_code filesystem_error;
@@ -1149,6 +1287,13 @@ class Network final : public nebula::Module {
           &sink, result, error, progress);
       sink.flush();
       sink.close();
+      // One line per attempt, regardless of the outcome: HTTP status, where it
+      // resumed, how many bytes arrived, and how it ended. The host is the
+      // address already being used, not anything parsed out of a session.
+      host().warn("download: attempt " + std::to_string(attempt + 1) + " of " +
+                  std::to_string(attempts) + " on " + host_of_url(url) + ", HTTP " +
+                  std::to_string(result.status) + ", resumed at " + std::to_string(already) +
+                  " bytes: " + (transported ? "complete" : error));
       if (!transported) {
         if (result.cancelled) return NEBULA_E_CANCELLED;
         // The partial file is what the next attempt resumes from; a proxy that
@@ -1168,9 +1313,8 @@ class Network final : public nebula::Module {
         // bytes of its error page must not be resumed onto later.
         std::error_code filesystem_error;
         std::filesystem::remove(nebula::fs_path(partial), filesystem_error);
-        if (result.status >= 500 || result.status == 429) {
-          if (attempt + 1 < attempts) continue;
-        }
+        const DownloadStep step = download_step(result.status, already > 0, attempt, attempts);
+        if (step == DownloadStep::Retry || step == DownloadStep::Restart) continue;
         error = "the host answered " + std::to_string(result.status);
         return NEBULA_E_NETWORK;
       }

@@ -429,7 +429,8 @@ class Core final : public nebula::Module {
   static std::string client_install_request(const std::string& game_dir,
                                             const std::string& version, const std::string& url,
                                             const std::string& digest, int64_t size,
-                                            const std::string& format) {
+                                            const std::string& format,
+                                            const JsonValue* files = nullptr) {
     JsonValue request = object_value();
     set_field(request, "gameDir", text_value(game_dir));
     set_field(request, "url", text_value(url));
@@ -437,6 +438,10 @@ class Core final : public nebula::Module {
     set_field(request, "version", text_value(version));
     if (!format.empty()) set_field(request, "format", text_value(format));
     if (size > 0) set_field(request, "size", integer_value(size));
+    // The release's own file list, when the check was given one: the module
+    // compares it with the package's description before it installs anything, so
+    // metadata that has drifted from the release is caught before a write.
+    if (files != nullptr && files->is_array()) set_field(request, "files", *files);
     return nebula::json_write(request);
   }
 
@@ -841,7 +846,9 @@ class Core final : public nebula::Module {
   }
 
   // The active session's Minecraft token, and the identity the game is started
-  // as. It never leaves this module except into the game's command line.
+  // as. It leaves this module only into the game's command line and, for a
+  // voluntary link, into one `link.start` the service verifies itself; it is
+  // never stored anywhere else and never written to the log.
   JsonValue session_lockfree() const { return account_; }
 
   JsonValue account_view_locked() const {
@@ -1530,21 +1537,7 @@ class Core final : public nebula::Module {
     // player who is now signed in. Every value is that session's own, and the
     // write is a local file rather than a request: the window does not wait for
     // the service here.
-    std::string nebula_uuid;
-    {
-      std::lock_guard<std::mutex> lock(state_mutex_);
-      nebula_uuid = nebula::trim(skins_pair_.string_or("uuid"));
-    }
-    // A session in the vault carries its own type, so the mod draws that
-    // account's own cosmetics: the catalog's for a Nebula Account, Mojang's for
-    // a Microsoft one, whose two official addresses this profile recorded.
-    const std::string type = nebula::lower(nebula::trim(session.string_or("accountType")));
-    const bool microsoft = !nebula::equal_fold(type, "nebula");
-    write_client_document(nebula_uuid, microsoft ? "microsoft" : "nebula",
-                           nebula::trim(session.string_or("uuid")),
-                           nebula::trim(session.string_or("name")),
-                           microsoft ? nebula::trim(session.string_or("skin")) : std::string(),
-                           microsoft ? nebula::trim(session.string_or("cape")) : std::string());
+    write_launch_document();
     out = state_json();
     host().emit("core:state", out);
     return NEBULA_OK;
@@ -1672,8 +1665,7 @@ class Core final : public nebula::Module {
       // The file the mod reads: a Nebula Account draws the catalog's
       // cosmetics, so its type, its Nebula UUID, its nickname and the offline
       // Minecraft UUID of that nickname are written, and no official address is.
-      write_client_document(nebula::lower(nebula::trim(user->string_or("uuid"))), "nebula",
-                             uuid, nick, "", "");
+      write_launch_document();
     } while (false);
     {
       std::lock_guard<std::mutex> lock(state_mutex_);
@@ -1835,12 +1827,11 @@ class Core final : public nebula::Module {
       return NEBULA_E_STATE;
     }
     // A Nebula Account's token is the Skins service's, and the Microsoft
-    // chain knows nothing of it: the window renews it by connecting again, and
-    // this command says so instead of asking Auth for a token it never issued.
+    // chain knows nothing of it: its renewal is that service's refresh, and the
+    // pair it answers with is what the vault keeps.
     if (nebula::equal_fold(nebula::lower(nebula::trim(session.string_or("accountType"))),
                            "nebula")) {
-      error = "a Nebula Account's session is renewed by Nebula Skins";
-      return NEBULA_E_STATE;
+      return refresh_named_session(session, out, error);
     }
     void* task = host().post("core:refresh", &Core::refresh_task, this);
     if (task == nullptr) {
@@ -1848,6 +1839,50 @@ class Core final : public nebula::Module {
       return NEBULA_E_STATE;
     }
     out = state_json();
+    return NEBULA_OK;
+  }
+
+  // A Nebula Account's pair is the Skins service's own: its renewal is that
+  // service's refresh, and the account stays the same identity. The Microsoft
+  // chain knows nothing of it, so nothing is asked of Auth here.
+  int32_t refresh_named_session(const JsonValue& session, std::string& out,
+                                 std::string& error) {
+    const std::string uuid = nebula::trim(session.string_or("uuid"));
+    const std::string refresh = nebula::trim(session.string_or("refresh"));
+    if (uuid.empty() || refresh.empty()) {
+      error = "no account is signed in";
+      return NEBULA_E_STATE;
+    }
+    std::string answer;
+    if (module_call("Nebula.Skins", "session.refresh",
+                     "{\"baseUrl\":" + nebula::json_quote(skins_base_url()) +
+                         ",\"refreshToken\":" + nebula::json_quote(refresh) + "}",
+                     answer, error) != NEBULA_OK) {
+      return NEBULA_E_NETWORK;
+    }
+    const auto document = nebula::parse_json(answer, nullptr);
+    if (!document || !document->is_object() || document->string_or("access").empty()) {
+      error = "the renewed session cannot be read";
+      return NEBULA_E_INTEGRITY;
+    }
+    JsonValue renewed = session;
+    set_field(renewed, "access", text_value(document->string_or("access")));
+    const std::string next = document->string_or("refresh");
+    set_field(renewed, "refresh", text_value(next.empty() ? refresh : next));
+    set_field(renewed, "expiresAt",
+              text_value(iso_after(document->integer_or("expiresIn", 0))));
+    set_field(renewed, "signedInAt", text_value(iso_now()));
+    if (!vault_save("account-" + uuid, renewed)) {
+      error = "the renewed session cannot be stored";
+      return NEBULA_E_IO;
+    }
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      account_ = renewed;
+      remember_account_locked(renewed);
+    }
+    out = state_json();
+    publish_skins();
     return NEBULA_OK;
   }
 
@@ -1999,16 +2034,25 @@ class Core final : public nebula::Module {
     do {
       std::string uuid;
       std::string name;
+      std::string token;
       {
         std::lock_guard<std::mutex> lock(state_mutex_);
         uuid = nebula::trim(account_.string_or("uuid"));
         name = nebula::trim(account_.string_or("name"));
+        token = nebula::trim(account_.string_or("minecraft"));
+      }
+      // The service verifies the Minecraft token itself, so linking is only
+      // possible from a Microsoft session: a Nebula Account has no such token.
+      if (token.empty()) {
+        failure = "connect with a Microsoft account first: linking proves that account";
+        break;
       }
       std::string answer;
       const std::string request =
           "{\"baseUrl\":" + nebula::json_quote(skins_base_url()) +
           ",\"minecraftUuid\":" + nebula::json_quote(uuid) +
-          ",\"name\":" + nebula::json_quote(name) + "}";
+          ",\"name\":" + nebula::json_quote(name) +
+          ",\"minecraftToken\":" + nebula::json_quote(token) + "}";
       if (module_call("Nebula.Skins", "link.start", request, answer, failure) != NEBULA_OK) break;
       const auto start = nebula::parse_json(answer, nullptr);
       const std::string state = start ? start->string_or("state") : std::string();
@@ -2157,19 +2201,90 @@ class Core final : public nebula::Module {
     return NEBULA_OK;
   }
 
-  // The one file the mod reads, written from what this launcher knows now: the
-  // Nebula identity, the API base, the Minecraft profile this launch plays as,
-  // the type of the account, and the official skin and cape of a Microsoft
-  // profile. A value the launcher does not know is left out of the document, so
-  // the mod uses the answer's own or the game's skin instead of a guess.
-  bool write_client_document(const std::string& nebula_uuid, const std::string& account_type,
-                              const std::string& minecraft_uuid, const std::string& nick,
-                              const std::string& official_skin,
-                              const std::string& official_cape) {
-    if (nebula_uuid.empty()) return false;
-    std::string request = "{\"gameDir\":" + nebula::json_quote(game_dir_lockfree()) +
-                          ",\"nebulaUuid\":" + nebula::json_quote(nebula_uuid) +
-                          ",\"apiBase\":" + nebula::json_quote(skins_base_url());
+  // The Skins service rotates the pair on every renewal: the vault keeps what it
+  // answered, and a refresh it refused drops the pair, so the window asks the
+  // player to connect again instead of drawing what is already stale.
+  bool renew_skins_pair(std::string& error) {
+    std::string refresh;
+    std::string uuid;
+    std::string name;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      refresh = nebula::trim(skins_pair_.string_or("refresh"));
+      uuid = nebula::trim(skins_pair_.string_or("uuid"));
+      name = nebula::trim(skins_pair_.string_or("name"));
+    }
+    if (refresh.empty()) {
+      error = "the Nebula Skins session has expired: connect again";
+      return false;
+    }
+    std::string answer;
+    if (module_call("Nebula.Skins", "session.refresh",
+                     "{\"baseUrl\":" + nebula::json_quote(skins_base_url()) +
+                         ",\"refreshToken\":" + nebula::json_quote(refresh) + "}",
+                     answer, error) != NEBULA_OK) {
+      vault_remove("skins");
+      {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        skins_pair_ = object_value();
+      }
+      return false;
+    }
+    const auto document = nebula::parse_json(answer, nullptr);
+    if (!document || !document->is_object() || document->string_or("access").empty()) {
+      error = "the renewed Nebula Skins session cannot be read";
+      return false;
+    }
+    JsonValue pair = object_value();
+    set_field(pair, "baseUrl", text_value(skins_base_url()));
+    set_field(pair, "access", text_value(document->string_or("access")));
+    const std::string next = document->string_or("refresh");
+    set_field(pair, "refresh", text_value(next.empty() ? refresh : next));
+    set_field(pair, "expiresAt",
+              text_value(iso_after(document->integer_or("expiresIn", 0))));
+    if (!uuid.empty()) set_field(pair, "uuid", text_value(uuid));
+    if (!name.empty()) set_field(pair, "name", text_value(name));
+    if (!vault_save("skins", pair)) {
+      error = "the renewed Nebula Skins session cannot be stored";
+      return false;
+    }
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      skins_pair_ = pair;
+    }
+    publish_skins();
+    return true;
+  }
+
+  // The one file the mod reads, built from what this launcher knows: the
+  // identity of this launch, the API base, the Minecraft profile it plays as,
+  // and the official skin and cape of a Microsoft one. The two identities are
+  // separate and neither is written for the other: a Nebula Account is named by
+  // its Nebula UUID, and a Microsoft account by the Minecraft profile UUID the
+  // launcher proved. A launch that names no identity of its own type builds no
+  // document at all, and every value the launcher does not know is left out, so
+  // the mod never draws a guess.
+  static std::string client_document(const std::string& game_dir, const std::string& api_base,
+                                      const std::string& nebula_uuid,
+                                      const std::string& account_type,
+                                      const std::string& minecraft_uuid,
+                                      const std::string& nick,
+                                      const std::string& official_skin,
+                                      const std::string& official_cape) {
+    const bool microsoft = nebula::equal_fold(account_type, "microsoft");
+    // The identity of the document's own type: a Nebula Account is named by
+    // its Nebula UUID and a Microsoft account by the Minecraft profile UUID,
+    // and neither one is written in the other's place.
+    if (microsoft) {
+      if (minecraft_uuid.empty()) return std::string();
+    } else if (nebula_uuid.empty()) {
+      return std::string();
+    }
+    std::string request = "{\"gameDir\":" + nebula::json_quote(game_dir);
+    if (!nebula_uuid.empty()) {
+      request += ",\"nebulaUuid\":" + nebula::json_quote(nebula_uuid);
+    }
+    request += ",\"apiBase\":" + nebula::json_quote(api_base);
     if (!nick.empty()) request += ",\"minecraftNick\":" + nebula::json_quote(nick);
     if (!minecraft_uuid.empty()) {
       request += ",\"minecraftUuid\":" + nebula::json_quote(minecraft_uuid);
@@ -2178,6 +2293,19 @@ class Core final : public nebula::Module {
     if (!official_skin.empty()) request += ",\"officialSkin\":" + nebula::json_quote(official_skin);
     if (!official_cape.empty()) request += ",\"officialCape\":" + nebula::json_quote(official_cape);
     request += "}";
+    return request;
+  }
+
+  // The document is written through the Skins module, which owns the game
+  // folder: this module never writes a file itself.
+  bool write_client_document(const std::string& nebula_uuid, const std::string& account_type,
+                              const std::string& minecraft_uuid, const std::string& nick,
+                              const std::string& official_skin,
+                              const std::string& official_cape) {
+    const std::string request =
+        client_document(game_dir_lockfree(), skins_base_url(), nebula_uuid, account_type,
+                        minecraft_uuid, nick, official_skin, official_cape);
+    if (request.empty()) return false;
     std::string written;
     std::string client_error;
     if (module_call("Nebula.Skins", "client.write", request, written, client_error) != NEBULA_OK) {
@@ -2185,6 +2313,36 @@ class Core final : public nebula::Module {
       return false;
     }
     return true;
+  }
+
+  // The document of the account this launcher has active, written before the
+  // game starts: a file removed while the launcher was closed, or written for
+  // an account that was switched since, is this launch's own account again. A
+  // Nebula Account's Skins session names its Nebula UUID, and a Microsoft
+  // profile is named by the Minecraft profile UUID of its own session, whether
+  // or not that player linked a Nebula Account on purpose.
+  void write_launch_document() {
+    std::string nebula_uuid;
+    std::string account_type;
+    std::string minecraft_uuid;
+    std::string nick;
+    std::string official_skin;
+    std::string official_cape;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      nebula_uuid = nebula::trim(account_.string_or("nebulaUuid"));
+      if (nebula_uuid.empty()) nebula_uuid = nebula::trim(skins_pair_.string_or("uuid"));
+      account_type = nebula::lower(nebula::trim(account_.string_or("accountType")));
+      minecraft_uuid = nebula::trim(account_.string_or("uuid"));
+      nick = nebula::trim(account_.string_or("name"));
+      if (nebula::equal_fold(account_type, "microsoft")) {
+        official_skin = nebula::trim(account_.string_or("skin"));
+        official_cape = nebula::trim(account_.string_or("cape"));
+      }
+    }
+    write_client_document(nebula_uuid,
+                           nebula::equal_fold(account_type, "microsoft") ? "microsoft" : "nebula",
+                           minecraft_uuid, nick, official_skin, official_cape);
   }
 
   // The profile, the current skin and the last skins, then the one file the mod
@@ -2197,11 +2355,22 @@ class Core final : public nebula::Module {
     }
     const std::string base = skins_base_url();
     std::string answer;
-    if (module_call("Nebula.Skins", "me",
-                    "{\"baseUrl\":" + nebula::json_quote(base) +
-                        ",\"accessToken\":" + nebula::json_quote(access) + "}",
-                    answer, error) != NEBULA_OK) {
-      return NEBULA_E_NETWORK;
+    // The pair lives an hour, so a launch that starts after it expired reads
+    // the profile with a renewed one: a failed refresh is the answer the window
+    // shows instead of a stale skin.
+    auto read_profile = [&](const std::string& token) {
+      return module_call("Nebula.Skins", "me",
+                         "{\"baseUrl\":" + nebula::json_quote(base) +
+                             ",\"accessToken\":" + nebula::json_quote(token) + "}",
+                         answer, error);
+    };
+    if (read_profile(access) != NEBULA_OK) {
+      std::string renewal;
+      if (!renew_skins_pair(renewal)) {
+        error = renewal;
+        return NEBULA_E_NETWORK;
+      }
+      if (read_profile(skins_access()) != NEBULA_OK) return NEBULA_E_NETWORK;
     }
     const auto profile = nebula::parse_json(answer, nullptr);
     const JsonValue* user = profile ? profile->get("user") : nullptr;
@@ -2769,6 +2938,15 @@ class Core final : public nebula::Module {
     }
     const JsonValue* size = args.get("size");
     if (size != nullptr) set_field(request, "size", *size);
+    // The release's own file list, unless the window sent one of its own: the
+    // module checks the package against it before it installs a byte.
+    if (args.get("files") == nullptr) {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      const JsonValue* info = update_.get("client");
+      const JsonValue* listed =
+          info != nullptr && info->is_object() ? info->get("files") : nullptr;
+      if (listed != nullptr && listed->is_array()) set_field(request, "files", *listed);
+    }
     std::string answer;
     std::string failure;
     if (module_call("Nebula.Minecraft", "client.install", nebula::json_write(request), answer,
@@ -3148,6 +3326,10 @@ class Core final : public nebula::Module {
     if (package != nullptr && package->is_object()) {
       set_field(info, "size", integer_value(package->integer_or("size", 0)));
       set_field(info, "package", *package);
+      // The release's own file list, from the versions document that sits beside
+      // the manifest. It is metadata, so a server that cannot answer costs the
+      // list and never the installation.
+      enrich_release(component, url, version, *document, info);
     }
     const bool available = nebula::is_newer(version, current);
     set_field(info, "available", bool_value(available));
@@ -3159,6 +3341,86 @@ class Core final : public nebula::Module {
     set_update(component, info);
     out = nebula::json_write(info);
     return NEBULA_OK;
+  }
+
+  // The versions document that sits beside a manifest: the same folder, one file
+  // name. A manifest address that is not a URL, or that names no document, has
+  // no list beside it, and that release is installed from the manifest alone.
+  static std::string versions_url_for(const std::string& manifest_url) {
+    const std::string trimmed = nebula::trim(manifest_url);
+    const std::string lowered = nebula::lower(trimmed);
+    if (!nebula::starts_with(lowered, "https://") && !nebula::starts_with(lowered, "http://")) {
+      return {};
+    }
+    const size_t slash = trimmed.find_last_of('/');
+    if (slash == std::string::npos || slash + 1 >= trimmed.size()) return {};
+    const std::string name = trimmed.substr(slash + 1);
+    if (!nebula::ends_with(nebula::lower(name), ".json")) return {};
+    return trimmed.substr(0, slash + 1) + "versions.json";
+  }
+
+  // The releases the server publishes: which versions exist, and which files each
+  // package is made of. The launcher installs by what the release publishes
+  // rather than by a layout it remembers, and this is where it reads that.
+  //
+  // It is metadata and never authority: what may be installed is decided by the
+  // signed manifest's package digest, and the package's own `nebula-files.json`
+  // is what its files are checked against. So an unreachable or silent server
+  // costs the list, and a server describing another upload than the signed one
+  // costs the list too — it is not believed and not refused.
+  void enrich_release(const std::string& component, const std::string& manifest_url,
+                      const std::string& version, const JsonValue& manifest, JsonValue& info) {
+    const std::string url = versions_url_for(manifest_url);
+    if (url.empty()) return;
+    std::string body;
+    std::string failure;
+    if (http_get(url, 1 << 20, body, failure) != NEBULA_OK) {
+      host().warn("release: the " + component + " versions document cannot be read (" + failure +
+                  "); the release is installed from its manifest alone");
+      return;
+    }
+    const auto document = nebula::parse_json(body, nullptr);
+    const JsonValue* versions =
+        document && document->is_object() ? document->get("versions") : nullptr;
+    if (versions == nullptr || !versions->is_array()) {
+      host().warn("release: " + url + " is not a versions document");
+      return;
+    }
+    JsonValue available;
+    available.kind = JsonValue::Kind::Array;
+    const JsonValue* chosen = nullptr;
+    for (const JsonValue& entry : versions->array) {
+      if (!entry.is_object()) continue;
+      const std::string listed = nebula::trim(entry.string_or("version"));
+      if (listed.empty()) continue;
+      available.array.push_back(text_value(listed));
+      if (chosen == nullptr && nebula::equal_fold(listed, version)) chosen = &entry;
+    }
+    if (available.array.empty()) return;
+    set_field(info, "availableVersions", std::move(available));
+    if (chosen == nullptr) return;
+    // The release the server describes and the release the signature covers have
+    // to be the same upload: another package digest means the metadata is about
+    // something else, and its file list is not used.
+    const JsonValue* listed_package = chosen->get("package");
+    const JsonValue* signed_package = manifest.get("package");
+    const std::string listed_digest = nebula::lower(
+        nebula::trim(listed_package != nullptr ? listed_package->string_or("sha256")
+                                               : std::string()));
+    const std::string signed_digest = nebula::lower(
+        nebula::trim(signed_package != nullptr ? signed_package->string_or("sha256")
+                                               : std::string()));
+    if (!listed_digest.empty() && !signed_digest.empty() && listed_digest != signed_digest) {
+      host().warn("release: the server lists another package for the " + component + " " + version +
+                  " (" + listed_digest + "), the signed manifest states " + signed_digest +
+                  "; its file list is not used");
+      set_field(info, "metadataMatches", bool_value(false));
+      return;
+    }
+    const JsonValue* files = chosen->get("files");
+    if (files == nullptr || !files->is_array()) return;
+    set_field(info, "files", *files);
+    set_field(info, "metadataMatches", bool_value(true));
   }
 
   // Writes one component's section into the state's release document.
@@ -3306,7 +3568,11 @@ class Core final : public nebula::Module {
     const std::string command_line =
         "\"" + nebula::path_join(install, "NebulaUpdater.exe") + "\" --package \"" + package +
         "\" --install \"" + install + "\" --version \"" + version + "\" --sha256 \"" + digest +
-        "\" --backup --wait-pid " + std::to_string(GetCurrentProcessId());
+        // The updater hands the window back: the process that replaced the DLLs
+        // is the only one that can start the new launcher, and a player whose
+        // update ended at an empty desktop was the alternative.
+        "\" --backup --exe \"" + nebula::path_join(install, "Nebula.exe") +
+        "\" --wait-pid " + std::to_string(GetCurrentProcessId());
     // CreateProcessW may write into the command line buffer, so it is a mutable
     // wide string here and not a const one.
     std::wstring wide_command = to_wide(command_line);
@@ -3450,10 +3716,23 @@ class Core final : public nebula::Module {
   // the five-step bar; a job started from a button owns the whole bar. The steps
   // that download (Java 8 and the client package) report their own bytes; a step
   // with nothing to report simply leaves the bar where the previous one put it.
+  // A download's own percentage moves the bar only when that download IS the
+  // step: the Java runtime, the client package, the launcher's own update. While
+  // a run prepares Minecraft, the bar belongs to the preparation's stages, and
+  // one file's bytes only name the file — mapping them as the stage pinned the
+  // bar at the end of the preparation after the first finished file, which is
+  // how a library that failed later looked like a run that stopped at 94%.
+  static bool download_moves_the_bar(const std::string& step) { return step != "prepare"; }
+
+  // Maps one job's own percentage onto the bar. A run's step owns a share of
+  // the five-step bar; a job started from a button owns the whole bar. The steps
+  // that download (Java 8 and the client package) report their own bytes; a step
+  // with nothing to report simply leaves the bar where the previous one put it.
   void apply_progress(int percent, std::string detail, bool preparation) {
     if (percent < 0) percent = 0;
     if (percent > 100) percent = 100;
     double target = -1.0;
+    bool label_only = false;
     {
       std::lock_guard<std::mutex> lock(run_mutex_);
       if (running_) {
@@ -3466,7 +3745,12 @@ class Core final : public nebula::Module {
                                       : (step_name_ == "java" || step_name_ == "client" ||
                                          step_name_ == "prepare");
         if (step_matches) {
-          target = step_base_ + (step_share_ * percent / 100.0);
+          if (!preparation && !download_moves_the_bar(step_name_)) {
+            // The file being fetched is named, the bar stays with the stages.
+            label_only = true;
+          } else {
+            target = step_base_ + (step_share_ * percent / 100.0);
+          }
         }
       } else if (job_busy_) {
         const bool stage_matches =
@@ -3474,11 +3758,14 @@ class Core final : public nebula::Module {
                         : (stage_ == "java" || stage_ == "client" || stage_ == "launcher");
         if (stage_matches) target = 1.0 + (97.0 * percent / 100.0);
       }
-      if (target < 0.0) return;
-      if (target > 100.0) target = 100.0;
-      if (target < percent_) target = percent_;
-      percent_ = target;
-      detail_ = std::move(detail);
+      if (label_only) {
+        detail_ = std::move(detail);
+      } else if (target >= 0.0) {
+        if (target > 100.0) target = 100.0;
+        if (target < percent_) target = percent_;
+        percent_ = target;
+        detail_ = std::move(detail);
+      }
     }
     host().emit("core:progress", status_json());
   }
@@ -3513,7 +3800,8 @@ class Core final : public nebula::Module {
   // The arguments the five steps work from: the window may name them, and
   // anything it does not is the launcher's own — the settings, the account and
   // the installed client. The Minecraft token is read from the vault here, kept
-  // in memory, and used only in the game's own command line.
+  // in memory, and used only in the game's own command line — and in one
+  // `link.start` when the player links voluntarily, which the service verifies.
   JsonValue launch_arguments(const JsonValue& given) {
     JsonValue merged = given;
     std::string game_dir;
@@ -3662,6 +3950,10 @@ class Core final : public nebula::Module {
       given = run_args_;
     }
     launch_args_ = launch_arguments(given);
+    // The one file the mod reads is written again before the game starts: a
+    // document removed while the launcher was closed, or one written for an
+    // account that was switched since, is this launch's own account again.
+    write_launch_document();
     for (const Step& step : kSteps) {
       if (cancel_requested_) {
         failure = "the run was cancelled";
@@ -3716,18 +4008,28 @@ class Core final : public nebula::Module {
 
   // The published client release, as the verified manifest states it: the
   // version, the address, the digest and the size of the package. The check is
-  // run here when this session has not read the manifest yet — a step never
-  // invents a version, a digest or an address, and it never downloads a package
-  // whose signature was not verified.
+  // run here whenever we do not already have a verified release for the version
+  // the launcher means to install. It never invents a version, a digest or an
+  // address, and it never downloads a package whose signature was not verified.
+  //
+  // "Up to date" does not mean the check may be skipped. The persisted update
+  // state already knows one manifest; it is a usable answer only for a repair,
+  // when the version on disk is the same one the server named. The first install,
+  // or a release the server has since replaced, needs the document read again.
   bool client_release(std::string& version, std::string& url, std::string& digest, int64_t& size,
                       std::string& format, std::string& failure) {
+    std::string installed;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      installed = nebula::trim(client_.string_or("version"));
+    }
     auto read = [&]() -> bool {
       std::lock_guard<std::mutex> lock(state_mutex_);
       const JsonValue* info = update_.get("client");
       return info != nullptr && info->is_object() &&
              release_package_of(*info, version, url, digest, size, format);
     };
-    if (read()) return true;
+    if (!installed.empty() && read() && version == installed) return true;
     JsonValue args = object_value();
     set_field(args, "component", text_value("client"));
     std::string answer;
@@ -3762,8 +4064,24 @@ class Core final : public nebula::Module {
     std::string format;
     int64_t size = 0;
     if (!client_release(version, url, digest, size, format, failure)) return false;
-    const std::string request =
-        client_install_request(game_dir_lockfree(), version, url, digest, size, format);
+    // The release's own file list, as the check that just verified the manifest
+    // recorded it. It is a copy: the module is given the list, not a pointer into
+    // state another thread may replace while the install runs.
+    JsonValue server_files;
+    bool have_server_files = false;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      const JsonValue* info = update_.get("client");
+      const JsonValue* listed =
+          info != nullptr && info->is_object() ? info->get("files") : nullptr;
+      if (listed != nullptr && listed->is_array()) {
+        server_files = *listed;
+        have_server_files = true;
+      }
+    }
+    const std::string request = client_install_request(game_dir_lockfree(), version, url, digest,
+                                                       size, format,
+                                                       have_server_files ? &server_files : nullptr);
     std::string answer;
     std::string error;
     if (module_call("Nebula.Minecraft", "client.install", request, answer, error) != NEBULA_OK) {
@@ -4132,6 +4450,12 @@ class Core final : public nebula::Module {
     double bar = 60;
     const double later = 20;
     note((later < bar ? bar : later) == 60, "progress");
+    // A file's own bytes never move the bar of a preparation: its stages do.
+    // Mapping them did, and one finished download put the bar at the end of the
+    // preparation while the installation was still fetching libraries.
+    note(!download_moves_the_bar("prepare") && download_moves_the_bar("java") &&
+             download_moves_the_bar("client") && download_moves_the_bar("launcher"),
+         "progress-download");
 
     // The settings are clamped, and the one argument list that would start
     // something other than the game is dropped.
@@ -4198,6 +4522,17 @@ class Core final : public nebula::Module {
     note(release_hex(kLauncherReleaseKey).size() == 64 &&
              release_hex(kClientReleaseKey).size() == 64,
          "release-keys");
+    // The release list lives beside the manifest it describes, so the address is
+    // derived from the one the build already names: a manifest that is not a URL
+    // or names no document has no list, and nothing is fetched for it.
+    note(versions_url_for("https://host/client/stable/client-manifest.json") ==
+                 "https://host/client/stable/versions.json" &&
+             versions_url_for("http://127.0.0.1:8080/launcher/stable/launcher-manifest.json") ==
+                 "http://127.0.0.1:8080/launcher/stable/versions.json" &&
+             versions_url_for("client-manifest.json").empty() &&
+             versions_url_for("https://host/client/stable/").empty() &&
+             versions_url_for("").empty(),
+         "release-versions-url");
     // The key a client release is verified with is the one the Client repository
     // publishes as `CLIENT_PUBKEY`, and the bytes it is checked against are the
     // ones this launcher builds from the document itself. Both are pinned here
@@ -4432,7 +4767,43 @@ class Core final : public nebula::Module {
              named.string_or("cape").empty(),
          "named-session");
 
+    // The one file the mod reads is one of two documents, and neither is the
+    // other: a Nebula Account is named by its Nebula UUID, and a Microsoft
+    // account by the Minecraft profile UUID the launcher proved — with the two
+    // official addresses, and without a Nebula UUID of its own.
+    const std::string nebula_document = client_document(
+        "/games/mc", "https://nebula.xyz.ci/api/skins", "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+        "nebula", nebula::offline_uuid("Notch"), "Notch", "", "");
+    note(nebula_document.find("\"nebulaUuid\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\"") !=
+                 std::string::npos &&
+             nebula_document.find("officialSkin") == std::string::npos,
+         "client-nebula");
+    const std::string microsoft_document = client_document(
+        "/games/mc", "https://nebula.xyz.ci/api/skins", "", "microsoft",
+        "069a79f4-44e9-4726-a5be-fca90e38aaf5", "Notch",
+        "https://textures.minecraft.net/texture/1111", "https://textures.minecraft.net/texture/2222");
+    note(microsoft_document.find("\"accountType\":\"microsoft\"") != std::string::npos &&
+             microsoft_document.find("\"minecraftUuid\":\"069a79f4-44e9-4726-a5be-fca90e38aaf5\"") !=
+                 std::string::npos &&
+             microsoft_document.find("nebulaUuid") == std::string::npos &&
+             microsoft_document.find("officialCape") != std::string::npos,
+         "client-microsoft");
+    // A launch that names no identity of its own type writes no document at
+    // all: a Minecraft profile UUID does not stand in for a Nebula UUID, and a
+    // Nebula UUID does not stand in for a Microsoft profile's.
+    note(client_document("/games/mc", "https://nebula.xyz.ci/api/skins", "", "nebula",
+                          "069a79f4-44e9-4726-a5be-fca90e38aaf5", "Notch", "", "")
+                 .empty() &&
+             client_document("/games/mc", "https://nebula.xyz.ci/api/skins",
+                              "7c9e6679-7425-40de-944b-e07fc1f90ae7", "microsoft", "", "Notch",
+                              "", "")
+                 .empty(),
+         "client-identity");
+
     if (!failed.empty()) {
+      // The names are what the job reads: a failure reported with no name is a
+      // check that failed and nobody can find.
+      error = "failed: " + failed;
       return NEBULA_E_INTEGRITY;
     }
     out = "{\"module\":\"Nebula.Core\",\"abi\":" + std::to_string(NEBULA_ABI_VERSION) +

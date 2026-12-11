@@ -1,14 +1,17 @@
 // Nebula.Skins: the launcher's own client of the Nebula Skins API.
 //
 // The API is the one `docs/CONTRACT-SKINS.md` describes and the Go launcher
-// already called: nothing here is a guessed endpoint. The launcher never sees a
-// Minecraft token here and never sends one: the only credential this module
-// carries is the Skins service's own pair, which its caller keeps in the vault.
+// already called: nothing here is a guessed endpoint. The only credential this
+// module stores is the Skins service's own pair, which its caller keeps in the
+// vault. A linking attempt also carries the Minecraft token of a Microsoft
+// session, because the service verifies that token itself instead of believing the
+// UUID it is handed: the token is passed on in one request, never stored here
+// and never written to the log.
 //
 // The commands, all JSON in and JSON out through the module ABI:
 //
 //   selftest                          the PNG checks and the base64 round trip
-//   link.start {baseUrl,minecraftUuid,name}
+//   link.start {baseUrl,minecraftUuid,name,minecraftToken}
 //                                     POST /v1/link/start
 //   link.poll  {baseUrl,state}         GET  /v1/link/{state}
 //   me         {baseUrl,accessToken}    GET  /v1/me
@@ -25,8 +28,8 @@
 //   cape.set   {baseUrl,accessToken,capeId}
 //                                     POST /v1/me/cape
 //   cape.delete{baseUrl,accessToken}    DELETE /v1/me/cape
-//   client.write {gameDir,nebulaUuid,apiBase[,minecraftNick,accountType,
-//                 officialSkin,officialCape]}
+//   client.write {gameDir,apiBase[,nebulaUuid,minecraftNick,accountType,
+//                 minecraftUuid,officialSkin,officialCape]}
 //                                     <gamedir>/.nebula/nebula.json
 //   client.remove{gameDir}
 //   account.login {baseUrl,nick,password}
@@ -38,6 +41,11 @@
 // carries the account and the token pair the launcher keeps in its vault. The
 // password and the tokens are never written to the log: a line about this
 // command names neither.
+//
+// The document of `client.write` is one of two, and neither identity is
+// written for the other: a Nebula Account is named by its Nebula UUID, and a
+// Microsoft account by the Minecraft profile UUID the launcher proved, with
+// that profile's official addresses and no Nebula UUID of its own.
 //
 // A refused request keeps the service's own sentence: "the skin is not 64x64" is
 // a sentence a player can act on, and "HTTP 400" is not.
@@ -246,16 +254,19 @@ std::string login_body(const std::string& nick, const std::string& password) {
          nebula::json_quote(password) + "}";
 }
 
-// The document the mod reads, from the values a caller knows: the Nebula UUID
-// and the API base are its own, and the Minecraft profile, the type of the
-// account and the two official addresses are written only when this launch is
-// one. A value that is not known is left out, so the mod never draws a guess.
+// The document the mod reads, from the values a caller knows: the API base is
+// its own, and the identity of the launch, the Minecraft profile, the type of
+// the account and the two official addresses are written only when they are
+// known. A Nebula Account is named by its Nebula UUID and a Microsoft account
+// by the Minecraft profile UUID, so either one may be absent. A value that is
+// not known is left out, so the mod never draws a guess.
 std::string client_body(const std::string& uuid, const std::string& base,
                          const std::string& nick, const std::string& minecraft_uuid,
                          const std::string& type, const std::string& official_skin,
                          const std::string& official_cape) {
-  std::string body = "{\"schema\":2,\"nebulaUuid\":" + nebula::json_quote(uuid) +
-                     ",\"apiBase\":" + nebula::json_quote(base);
+  std::string body = "{\"schema\":2";
+  if (!uuid.empty()) body += ",\"nebulaUuid\":" + nebula::json_quote(uuid);
+  body += ",\"apiBase\":" + nebula::json_quote(base);
   if (!nick.empty()) body += ",\"minecraftNick\":" + nebula::json_quote(nick);
   if (!minecraft_uuid.empty()) body += ",\"minecraftUuid\":" + nebula::json_quote(minecraft_uuid);
   if (!type.empty()) body += ",\"accountType\":" + nebula::json_quote(type);
@@ -356,6 +367,18 @@ class Skins final : public nebula::Module {
     return "the Skins service answered " + std::to_string(status);
   }
 
+  // The sentence a player can act on: the service's own message when it wrote
+  // one, and the code behind it when it did not. The code stays what a refusal's
+  // state is read from, so it is never replaced by a sentence about the network.
+  static std::string refusal_message(const std::string& body, int64_t status) {
+    const auto document = nebula::parse_json(body, nullptr);
+    if (document && document->is_object()) {
+      const std::string message = nebula::trim(document->string_or("message"));
+      if (!message.empty()) return message;
+    }
+    return refusal_reason(body, status);
+  }
+
   // One request through Nebula.Network. `body` is sent as it is (a PNG is not
   // text), and every header the service needs is set here. A completed
   // exchange is an answer whatever its status: a 4xx is the service refusing,
@@ -400,7 +423,7 @@ class Skins final : public nebula::Module {
     answer = document->string_or("body");
     const int64_t code = document->integer_or("status", 0);
     if (code < 200 || code >= 300) {
-      error = refusal_reason(answer, code);
+      error = refusal_message(answer, code);
       return NEBULA_E_NETWORK;
     }
     return NEBULA_OK;
@@ -509,6 +532,7 @@ class Skins final : public nebula::Module {
     const std::string base = trim_base(args.string_or("baseUrl"));
     const std::string uuid = nebula::trim(args.string_or("minecraftUuid"));
     const std::string name = nebula::trim(args.string_or("name"));
+    const std::string token = nebula::trim(args.string_or("minecraftToken"));
     if (!check_base(base, error)) return NEBULA_E_ARGUMENT;
     if (!valid_uuid(uuid)) {
       error = "the Minecraft UUID is not a UUID: " + uuid;
@@ -518,12 +542,28 @@ class Skins final : public nebula::Module {
       error = "link.start needs the player's name";
       return NEBULA_E_ARGUMENT;
     }
-    std::string body = "{\"minecraftUuid\":" + quote(uuid) + ",\"name\":" + quote(name) + "}";
+    // The service verifies this token against Minecraft itself, so a launch
+    // without one cannot be linked: the UUID and the name are sent with it for
+    // the service to compare, never for it to believe.
+    if (token.empty()) {
+      error = "connect with a Microsoft account first: linking proves that account";
+      return NEBULA_E_ARGUMENT;
+    }
+    std::string body = "{\"minecraftUuid\":" + quote(uuid) + ",\"name\":" + quote(name) +
+                       ",\"minecraftToken\":" + quote(token) + "}";
     const std::string url = base + "/v1/link/start";
     std::string answer;
     const int32_t status =
         request("POST", url, "", body, "application/json", answer, error);
-    if (status != NEBULA_OK) return status;
+    if (status != NEBULA_OK) {
+      // A Minecraft profile that is already linked is not a network failure: the
+      // player can sign in to the Nebula account it belongs to instead.
+      if (nebula::lower(error).find("linked") != std::string::npos) {
+        error = "this Minecraft account is already linked to a Nebula account: "
+                "sign in to it, or disconnect it there first";
+      }
+      return status;
+    }
     JsonValue document;
     if (!parse_answer(answer, document, error)) return NEBULA_E_INTEGRITY;
     if (document.string_or("state").empty() || document.string_or("code").empty()) {
@@ -548,7 +588,15 @@ class Skins final : public nebula::Module {
     std::string answer;
     const int32_t status =         request("GET", base + "/v1/link/" + state, "", "", "",
                                             answer, error);
-    if (status != NEBULA_OK) return status;
+    if (status != NEBULA_OK) {
+      // The attempt is over, not unreachable: a 410 whose answer says so is an
+      // expiry the player starts again, and a transport blip stays a blip.
+      if (nebula::lower(error).find("expired") != std::string::npos) {
+        out = "{\"status\":\"expired\"}";
+        return NEBULA_OK;
+      }
+      return status;
+    }
     JsonValue document;
     if (!parse_answer(answer, document, error)) return NEBULA_E_INTEGRITY;
     const std::string link = document.string_or("status");
@@ -871,16 +919,16 @@ class Skins final : public nebula::Module {
       error = "client.write needs the game directory";
       return NEBULA_E_ARGUMENT;
     }
-    if (!valid_uuid(uuid)) {
-      error = "the Nebula UUID is not a UUID: " + uuid;
-      return NEBULA_E_ARGUMENT;
-    }
     if (!nebula::starts_with(base, "https://")) {
       error = "the API base must be https: " + base;
       return NEBULA_E_ARGUMENT;
     }
     if (!nick.empty() && !valid_nick(nick)) {
       error = "the Minecraft profile is not a Minecraft name: " + nick;
+      return NEBULA_E_ARGUMENT;
+    }
+    if (!uuid.empty() && !valid_uuid(uuid)) {
+      error = "the Nebula UUID is not a UUID: " + uuid;
       return NEBULA_E_ARGUMENT;
     }
     if (!minecraft_uuid.empty() && !valid_uuid(minecraft_uuid)) {
@@ -900,6 +948,19 @@ class Skins final : public nebula::Module {
     }
     if (!official_cape.empty() && !nebula::starts_with(official_cape, "https://")) {
       error = "the official cape must be https: " + official_cape;
+      return NEBULA_E_ARGUMENT;
+    }
+    // The two identities are separate and neither stands in for the other: a
+    // Nebula Account is named by its Nebula UUID, and a Microsoft account by
+    // the Minecraft profile UUID the launcher proved. A document that names
+    // neither would be one the mod cannot use, so it is refused here.
+    if (type == "microsoft") {
+      if (minecraft_uuid.empty()) {
+        error = "a Microsoft document needs the Minecraft profile UUID";
+        return NEBULA_E_ARGUMENT;
+      }
+    } else if (uuid.empty()) {
+      error = "a Nebula document needs the Nebula UUID";
       return NEBULA_E_ARGUMENT;
     }
     const std::string folder = nebula::path_join(nebula::path_join(game_dir, ".nebula"),
@@ -1110,11 +1171,24 @@ int32_t Skins::selftest(std::string& out, std::string& error) {
   const std::string nebula_body = client_body(
       "7c9e6679-7425-40de-944b-e07fc1f90ae7", "https://nebula.xyz.ci/api/skins", "Notch", "",
       "nebula", "", "");
-  note(nebula_body.find("\"accountType\":\"nebula\"") != std::string::npos &&
+  note(nebula_body.find("\"nebulaUuid\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\"") !=
+               std::string::npos &&
+           nebula_body.find("\"accountType\":\"nebula\"") != std::string::npos &&
            nebula_body.find("officialSkin") == std::string::npos &&
            nebula_body.find("officialCape") == std::string::npos &&
            nebula_body.find("minecraftUuid") == std::string::npos,
        "client-nebula");
+  // The two identities are separate: a Microsoft profile is named by the
+  // Minecraft profile UUID and carries no Nebula UUID, and a Nebula Account is
+  // named by its own UUID, so neither stands in for the other.
+  const std::string microsoft_only = client_body(
+      "", "https://nebula.xyz.ci/api/skins", "Notch", "069a79f4-44e9-4726-a5be-fca90e38aaf5",
+      "microsoft", "https://textures.minecraft.net/texture/1111", "");
+  note(microsoft_only.find("\"accountType\":\"microsoft\"") != std::string::npos &&
+           microsoft_only.find("\"minecraftUuid\":\"069a79f4-44e9-4726-a5be-fca90e38aaf5\"") !=
+               std::string::npos &&
+           microsoft_only.find("nebulaUuid") == std::string::npos,
+       "client-microsoft");
 
   // The login body: the two values the service reads, and no token of any kind.
   const std::string login = login_body("Notch", "a password");

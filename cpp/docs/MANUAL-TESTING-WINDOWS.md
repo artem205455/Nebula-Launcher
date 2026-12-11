@@ -134,6 +134,27 @@ explainable, so keep it with any report.
 | Switch back to plain **Forge** and press **Play** | The OptiFine jar **this launcher installed** is removed before the game starts; a jar put there by hand is left alone |
 | **Remove OptiFine** | The jar and its record are gone; the mode is unchanged |
 
+## 5a. When a repository does not answer
+
+The installation reads Mojang's repository first, the official Forge Maven
+second, and Maven Central last — and only for a file whose digest the profile
+states, so a mirror can never substitute another build. These rows are what that
+looks like on a machine.
+
+| Step | Expected |
+| --- | --- |
+| A fresh game folder, Forge only, press **Play** | The run reaches the launch; `launcher.log` has no request for `jinput-platform-2.0.5.jar` or `twitch-platform-6.5-natives-windows-${arch}.jar`, and `versions/1.8.9-forge/natives/` holds `lwjgl64.dll`, `jinput-raw_64.dll` and the Twitch natives |
+| The same with OptiFine | The same installation, plus the OptiFine jar in `mods/` |
+| Press **Play** again with nothing changed | The answer reports `"downloaded":0`: nothing is fetched a second time |
+| Block `maven.minecraftforge.net` (hosts file) and delete `libraries/` | The libraries come from `libraries.minecraft.net`; the Forge installer's own checksum cannot be read, and the run stops with a sentence naming that address rather than unpacking an unverified jar |
+| Block `libraries.minecraft.net` and delete `libraries/` | The run stops at the libraries stage with `the library <coordinate> could not be installed: … is not published by any repository this launcher reads (…)` and every address that was tried |
+| Cut the connection for ten seconds during the asset stage | The transfer resumes from the bytes already on disk and the run finishes |
+| Corrupt a cached library jar by hand | The next run notices the digest mismatch, downloads it again, and the game starts |
+| Make the game folder read-only and press **Play** | The run stops before downloading anything: `the folder … cannot be written (permissions or a read-only disk)` |
+| Point the game folder at a nearly full volume and press **Play** | The run stops with `there is not enough free space for Minecraft: … bytes are free, and this installation needs about … bytes` |
+| Delete one library from `libraries/` after a successful run | The next run fetches that file only, and the readiness check passes |
+| Delete `versions/1.8.9-forge/natives/` and press **Play** | The natives are unpacked again and the game starts |
+
 ## 6. The client
 
 | Step | Expected |

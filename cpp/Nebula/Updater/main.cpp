@@ -523,6 +523,7 @@ struct Options {
   std::string install;
   std::string version;
   std::string digest;
+  std::string executable;
   unsigned long wait_pid = 0;
   bool backup = false;
   bool repair = false;
@@ -555,6 +556,8 @@ bool parse(int argc, char** argv, Options& options, bool& selftest_run, std::str
       std::string text;
       if (!value("--wait-pid", text)) return false;
       options.wait_pid = static_cast<unsigned long>(std::strtoul(text.c_str(), nullptr, 10));
+    } else if (argument == "--exe") {
+      if (!value("--exe", options.executable)) return false;
     } else if (argument == "--backup") {
       options.backup = true;
     } else if (argument == "--repair") {
@@ -816,6 +819,41 @@ int rollback(const Options& options) {
 
 }  // namespace
 
+// After a successful update, start the new launcher. The old process has
+// already exited, and the updater is the only thing that can hand the window
+// back: nothing in the old process can start anything after it went away.
+// Without this step the player was left looking at a desktop with no launcher.
+int restart_launcher(const Options& options, int status) {
+  if (status != 0) return status;
+  if (options.executable.empty()) return status;
+#ifdef _WIN32
+  auto wide = [](const std::string& text) {
+    std::wstring out;
+    const int count = MultiByteToWideChar(CP_UTF8, 0, text.c_str(),
+                                          static_cast<int>(text.size()), nullptr, 0);
+    if (count > 0) {
+      out.resize(static_cast<size_t>(count));
+      MultiByteToWideChar(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()),
+                          out.data(), count);
+    }
+    return out;
+  };
+  const std::wstring path = wide(options.executable);
+  const std::wstring dir = wide(options.install);
+  const HINSTANCE started = ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, dir.c_str(),
+                                          SW_SHOWNORMAL);
+  const INT_PTR result = reinterpret_cast<INT_PTR>(started);
+  if (result <= 32) {
+    std::printf("nebula-updater: the updated launcher could not be started (error %d)\n",
+                static_cast<int>(result));
+    return 5;
+  }
+#else
+  std::printf("nebula-updater: start %s when you are ready\n", options.executable.c_str());
+#endif
+  return status;
+}
+
 int main(int argc, char** argv) {
   Options options;
   bool selftest_run = false;
@@ -831,5 +869,5 @@ int main(int argc, char** argv) {
   if (options.uninstall) return uninstall(options);
   if (options.rollback) return rollback(options);
   if (options.repair) return repair(options);
-  return apply(options);
+  return restart_launcher(options, apply(options));
 }
