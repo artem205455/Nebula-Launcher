@@ -13,6 +13,28 @@ the C++20 project, and that Go launcher is its behavioural reference:
 [GO-CPP-PARITY.md](GO-CPP-PARITY.md) is the row-by-row comparison — 61 rows,
 61 done, 0 partial.
 
+## Stein Loader (2026-12-21)
+
+The launcher prepares Minecraft 1.8.9 on **Stein Loader** instead of Forge.
+`mc.prepare` downloads Stein's official installer and Java 25 runtime from
+`stein-project/installer` v0.1.58 by SHA-256, runs
+`SteinLoader-Installer.jar --cli --mc <gamedir> --mods keep` on a bootstrap copy
+of that runtime, and reads the `versions/1.8.9-SteinLoader/` profile the
+installer wrote. The game starts on `dev.xavier.stein.bridge.launch.Main` with
+`-Dsteinbridge.gfx.api=opengl`, `--enable-native-access=ALL-UNNAMED` and the
+launcher profile's ZGC heap policy.
+
+Forge, the FML tweaker, `launchwrapper`, `ensure_forge`, the Forge Maven
+fallback, the Adoptium Java 8 download and the OptiFine mode are removed from
+`Nebula.Minecraft`, `Nebula.Core` and `Nebula.UI`. The client is installed as
+`mods/NebulaClient.steinmod` (its published Stein mod) and checked through its
+`steinmod.json`; the old unpacked `NebulaClient-<version>.jar` and
+`nebula-files.json` package layout are gone.
+
+The four jobs passed on PR #40 (`feature/stein-loader`): `test` (native GCC,
+CTest and every module's `--selftest`), `build` (Windows x64 with Qt 6, exports,
+manifest, package and `SHA256SUMS`), `actionlint` and `gitleaks`.
+
 ## The two repositories
 
 | Repository | What it holds |

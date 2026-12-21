@@ -336,10 +336,10 @@ bool Engine::load_settings(std::string& failure) {
   settings_["version.launcher"] = "1.0.0";
   settings_["channel"] = "stable";
   settings_["minecraft.version"] = "1.8.9";
-  settings_["forge.version"] = "11.15.1.2318";
-  settings_["forge.fullVersion"] = "1.8.9-11.15.1.2318-1.8.9";
-  settings_["version.dir"] = "1.8.9-forge";
-  settings_["forge.tweakClass"] = "net.minecraftforge.fml.common.launcher.FMLTweaker";
+  settings_["stein.installer.version"] = "0.1.58";
+  settings_["stein.bridge.version"] = "0.1.38";
+  settings_["stein.loader.version"] = "0.2.4";
+  settings_["version.dir"] = "1.8.9-SteinLoader";
   settings_["launcher.entrypoint"] = "Nebula.exe";
   settings_["client.metadataDir"] = ".nebula";
   settings_["client.record"] = "client.json";
@@ -361,9 +361,12 @@ bool Engine::load_settings(std::string& failure) {
   settings_["url.mojangManifest"] = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
   settings_["url.mojangLibraries"] = "https://libraries.minecraft.net/";
   settings_["url.mojangResources"] = "https://resources.download.minecraft.net/";
-  settings_["url.forgeMaven"] = "https://maven.minecraftforge.net";
-  settings_["url.adhoptiumApi"] =
-      "https://api.adoptium.net/v3/assets/latest/8/hotspot?architecture=x64&image_type=jre&os=windows&vendor=eclipse";
+  settings_["url.steinInstaller"] =
+      "https://github.com/stein-project/installer/releases/download/v0.1.58/"
+      "SteinLoader-Installer.jar";
+  settings_["url.steinRuntime"] =
+      "https://github.com/stein-project/installer/releases/download/v0.1.58/"
+      "runtime-windows.zip";
   settings_["devMode"] = "0";
 
   // A build or an operator may override any of them from config/launcher.json,

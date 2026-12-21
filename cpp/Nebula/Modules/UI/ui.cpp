@@ -646,7 +646,6 @@ class LauncherWindow final : public QMainWindow {
     const JsonValue& client = node("client");
     const JsonValue& java = node("java");
     const JsonValue& profile = node("profile");
-    const JsonValue& optifine = node("optifine");
     const JsonValue& integrity = node("integrity");
     const JsonValue& run = node("run");
     const JsonValue& skins = node("skins");
@@ -692,13 +691,11 @@ class LauncherWindow final : public QMainWindow {
                                              : field(sign_in, "detail");
     hero_account_detail_->setText(account_detail);
     hero_status_copy_->setText(signed_in ? field(account, "name") + " · Minecraft 1.8.9"
-                                        : "Minecraft 1.8.9 · Forge 11.15.1.2318");
+                                        : "Minecraft 1.8.9 · Stein Loader");
 
     const QString client_version = field(client, "version");
     const bool client_installed = flag(client, "installed", false);
     const bool client_healthy = flag(client, "healthy", false);
-    const QString mode = field(state_, "mode");
-    const bool optifine_wanted = mode == "forge-optifine";
     const bool prepared = flag(profile, "prepared", false);
     const bool running = flag(run, "running", false);
     const bool busy = flag(run, "busy", false);
@@ -717,7 +714,7 @@ class LauncherWindow final : public QMainWindow {
 
     // --- the hero ---------------------------------------------------------
     hero_client_->setText(client_version.isEmpty() ? QStringLiteral("1.0.0") : client_version);
-    hero_mode_->setText(optifine_wanted ? QStringLiteral("Forge + OptiFine") : "Forge");
+    hero_mode_->setText(QStringLiteral("Stein Loader"));
     hero_status_->setText(!client_installed ? QStringLiteral("The client is not installed")
                                            : (prepared ? QStringLiteral("Ready to play")
                                                        : QStringLiteral("The profile is not prepared")));
@@ -725,17 +722,7 @@ class LauncherWindow final : public QMainWindow {
 
     // --- the launch bar ---------------------------------------------------
     if (home_mode_label_ != nullptr) {
-      home_mode_label_->setText(optifine_wanted ? QStringLiteral("Forge 11.15.1.2318 · OptiFine")
-                                                : QStringLiteral("Forge 11.15.1.2318"));
-    }
-    for (QPushButton* segment : {mode_forge_, mode_optifine_, profile_forge_, profile_optifine_}) {
-      if (segment == nullptr) continue;
-      const bool active = segment->property("modeValue").toString() == mode;
-      if (segment->property("primary").toBool() != active) {
-        segment->setProperty("primary", active);
-        segment->style()->unpolish(segment);
-        segment->style()->polish(segment);
-      }
+      home_mode_label_->setText(QStringLiteral("Stein Loader 0.1.58"));
     }
 
     // --- the run bar ------------------------------------------------------
@@ -800,27 +787,27 @@ class LauncherWindow final : public QMainWindow {
 
     set_pill(java_state_, java_found ? "Java " + java_version : QStringLiteral("Missing"),
              java_found ? "pill" : "pillOff");
-    java_value_->setText(java_found ? QStringLiteral("Java 8 is ready")
-                                   : QStringLiteral("Java 8 is not installed"));
-    java_sub_->setText(java_found ? QStringLiteral("Minecraft 1.8.9 runs on Java 8")
-                                  : QStringLiteral("Downloaded from Adoptium into this "
-                                                   "launcher's own folder"));
+    java_value_->setText(java_found ? QStringLiteral("Java 25 is ready")
+                                   : QStringLiteral("Java 25 is not installed"));
+    java_sub_->setText(java_found ? QStringLiteral("Minecraft 1.8.9 on Stein Loader runs on Java 25")
+                                  : QStringLiteral("Downloaded from Stein's official release "
+                                                   "into the 1.8.9-SteinLoader version"));
     java_problem_->setText(detail_field(java, "problem"));
     java_problem_->setVisible(!java_found);
     java_path_->setText(field(java, "path"));
     const bool installing_java = working && stage == "java";
     java_install_->setVisible(!java_found);
-    java_install_->setText(installing_java ? QStringLiteral("Installing Java 8…")
-                                           : QStringLiteral("Install Java 8"));
+    java_install_->setText(installing_java ? QStringLiteral("Installing Java 25…")
+                                           : QStringLiteral("Install Java 25"));
     java_install_->setEnabled(!working && !running_game);
     java_choose_->setVisible(!java_found);
     java_choose_->setEnabled(!working && !running_game);
-    set_java_->setText(java_found ? QStringLiteral("Java 8 · ") + java_version
+    set_java_->setText(java_found ? QStringLiteral("Java 25 · ") + java_version
                                   : QStringLiteral("Not found"));
     set_java_path_->setText(field(java, "path"));
     set_java_install_->setVisible(!java_found);
     set_java_install_->setText(installing_java ? QStringLiteral("Installing…")
-                                               : QStringLiteral("Install Java 8"));
+                                               : QStringLiteral("Install Java 25"));
     set_java_install_->setEnabled(!working && !running_game);
     set_java_choose_->setVisible(!java_found);
     set_java_choose_->setEnabled(!working && !running_game);
@@ -839,7 +826,8 @@ class LauncherWindow final : public QMainWindow {
     launcher_version_->setText("Launcher " + field(state_, "launcherVersion"));
     about_launcher_->setText("Launcher " + field(state_, "launcherVersion"));
     about_client_->setText(client_version.isEmpty() ? QStringLiteral("not installed") : client_version);
-    about_game_->setText("Minecraft 1.8.9 · Forge " + field(profile, "forge") + " · " + game_dir);
+    about_game_->setText("Minecraft 1.8.9 · Stein Loader " + field(profile, "stein") + " · " +
+                         game_dir);
 
     const bool waiting_sign_in = field(sign_in, "state") == "waiting";
     hero_sign_in_->setText(waiting_sign_in ? QStringLiteral("Cancel sign-in")
@@ -866,16 +854,11 @@ class LauncherWindow final : public QMainWindow {
 
     // --- versions ---------------------------------------------------------
     profile_name_->setText(field(profile, "name"));
-    profile_sub_->setText("Minecraft " + field(profile, "minecraft") + " · Forge " +
-                          field(profile, "forge"));
+    profile_sub_->setText("Minecraft " + field(profile, "minecraft") + " · Stein Loader " +
+                          field(profile, "stein"));
     set_pill(profile_state_, prepared ? QStringLiteral("Prepared") : QStringLiteral("Not prepared"),
              prepared ? "pill" : "pillMuted");
     profile_dir_->setText(field(profile, "dir"));
-    set_pill(optifine_state_,
-             flag(optifine, "installed", false) ? "OptiFine " + field(optifine, "version")
-                                               : QStringLiteral("Not installed"),
-             flag(optifine, "installed", false) ? "pill" : "pillMuted");
-    optifine_detail_->setText(field(optifine, "detail"));
     versions_list_->clear();
     auto add_version = [this](const QString& name, const QString& note, bool installed) {
       auto* item = new QListWidgetItem(name + "   ·   " + note);
@@ -883,7 +866,7 @@ class LauncherWindow final : public QMainWindow {
       versions_list_->addItem(item);
     };
     add_version("Minecraft 1.8.9", "the version this launcher prepares", true);
-    add_version("1.8.9-forge " + field(profile, "forge"),
+    add_version("1.8.9-SteinLoader " + field(profile, "stein"),
                 prepared ? QStringLiteral("prepared on disk") : QStringLiteral("not prepared"),
                 prepared);
 
@@ -1160,7 +1143,6 @@ class LauncherWindow final : public QMainWindow {
       else if (command == "refresh") message = "Checked";
       else if (command == "account.signout") message = "Signed out";
       else if (command == "skins.disconnect") message = "Disconnected";
-      else if (command == "optifine.remove" || command == "optifine.install") message = "Done";
     }
     if (!message.empty()) statusBar()->showMessage(qt(message), 6000);
     return true;
@@ -1206,8 +1188,8 @@ class LauncherWindow final : public QMainWindow {
   }
 
   // A Java runtime the player picked themselves. It is checked by starting it:
-  // Minecraft 1.8.9 needs Java 8, and a Java 17 path saved without a check is
-  // a launch that fails later with a message about the game.
+  // Stein Loader runs Minecraft 1.8.9 on Java 25, and a Java 17 path saved
+  // without a check is a launch that fails later with a message about the game.
   void choose_java() {
     const QString file = QFileDialog::getOpenFileName(this, "Choose java.exe", QString(),
                                                      "Java runtime (java.exe)");
@@ -1219,7 +1201,7 @@ class LauncherWindow final : public QMainWindow {
       const auto document = nebula::parse_json(answer, nullptr);
       if (document && document->is_object()) message = document->string_or("error", answer);
       statusBar()->showMessage(
-          qt(message.empty() ? std::string("that file is not a Java 8 runtime") : message), 8000);
+          qt(message.empty() ? std::string("that file is not a Java 25 runtime") : message), 8000);
       return;
     }
     act("settings.set", "{\"javaPath\":" + nebula::json_quote(file.toStdString()) + "}");
@@ -1406,7 +1388,7 @@ class LauncherWindow final : public QMainWindow {
     auto* layout = new QVBoxLayout(content);
     layout->setSpacing(14);
     layout->addWidget(page_header("PLAY", "Launch Minecraft",
-                                 "Nebula Client · Minecraft 1.8.9 · Forge 11.15.1.2318"));
+                                 "Nebula Client · Minecraft 1.8.9 · Stein Loader"));
 
     // --- the hero ---------------------------------------------------------
     auto* hero = new QWidget();
@@ -1467,7 +1449,7 @@ class LauncherWindow final : public QMainWindow {
     tags->setSpacing(6);
     auto* tag_mc = new QLabel("Minecraft 1.8.9");
     tag_mc->setObjectName("pillMuted");
-    hero_mode_ = new QLabel("Forge");
+    hero_mode_ = new QLabel("Stein Loader");
     hero_mode_->setObjectName("pillMuted");
     hero_client_ = new QLabel("1.0.0");
     hero_client_->setObjectName("pill");
@@ -1521,27 +1503,14 @@ class LauncherWindow final : public QMainWindow {
     divider_one->setFixedWidth(1);
     bar_layout->addWidget(divider_one);
     auto* mode_field = new QVBoxLayout();
-    mode_field->setSpacing(5);
+    mode_field->setSpacing(3);
     mode_field->addWidget(text_label("INSTALLATION", "eyebrow"));
-    auto* mode_row = new QHBoxLayout();
-    mode_row->setSpacing(6);
-    mode_forge_ = button("Forge");
-    mode_forge_->setProperty("modeValue", "forge");
-    mode_optifine_ = button("Forge + OptiFine");
-    mode_optifine_->setProperty("modeValue", "forge-optifine");
-    QObject::connect(mode_forge_, &QPushButton::clicked, this,
-                     [this] { act("settings.set", "{\"mode\":\"forge\"}"); });
-    QObject::connect(mode_optifine_, &QPushButton::clicked, this,
-                     [this] { act("settings.set", "{\"mode\":\"forge-optifine\"}"); });
-    mode_row->addWidget(mode_forge_);
-    mode_row->addWidget(mode_optifine_);
-    mode_row->addStretch(1);
-    mode_field->addLayout(mode_row);
+    mode_field->addWidget(text_label("Stein Loader for Minecraft 1.8.9", "value"));
     bar_layout->addLayout(mode_field, 1);
     auto* what = new QVBoxLayout();
     what->setSpacing(3);
     what->addWidget(text_label("WHAT WILL BE INSTALLED", "eyebrow"));
-    home_mode_label_ = text_label("Forge 11.15.1.2318", "value");
+    home_mode_label_ = text_label("Stein Loader 0.1.58", "value");
     what->addWidget(home_mode_label_);
     bar_layout->addLayout(what);
     layout->addWidget(bar);
@@ -1644,13 +1613,13 @@ class LauncherWindow final : public QMainWindow {
     java_layout->setContentsMargins(18, 16, 18, 16);
     java_layout->setSpacing(6);
     auto* java_head = new QHBoxLayout();
-    java_head->addWidget(text_label("JAVA 8", "eyebrow"));
+    java_head->addWidget(text_label("JAVA 25", "eyebrow"));
     java_head->addStretch(1);
     java_state_ = text_label("Missing", "hint");
     java_state_->setObjectName("pillOff");
     java_head->addWidget(java_state_);
     java_layout->addLayout(java_head);
-    java_value_ = text_label("Java 8 is not installed", "big");
+    java_value_ = text_label("Java 25 is not installed", "big");
     java_layout->addWidget(java_value_);
     java_sub_ = text_label("", "hint", true);
     java_layout->addWidget(java_sub_);
@@ -1662,7 +1631,7 @@ class LauncherWindow final : public QMainWindow {
     java_layout->addStretch(1);
     auto* java_actions = new QHBoxLayout();
     java_actions->setSpacing(6);
-    java_install_ = button("Install Java 8", true);
+    java_install_ = button("Install Java 25", true);
     QObject::connect(java_install_, &QPushButton::clicked, this,
                      [this] { act("java.install", "{}"); });
     java_choose_ = button("Choose…");
@@ -1735,8 +1704,8 @@ class LauncherWindow final : public QMainWindow {
     profile_head->setSpacing(10);
     auto* profile_texts = new QVBoxLayout();
     profile_texts->setSpacing(2);
-    profile_name_ = text_label("1.8.9-forge", "big");
-    profile_sub_ = text_label("Minecraft 1.8.9 · Forge 11.15.1.2318", "hint");
+    profile_name_ = text_label("1.8.9-SteinLoader", "big");
+    profile_sub_ = text_label("Minecraft 1.8.9 · Stein Loader 0.1.58", "hint");
     profile_texts->addWidget(profile_name_);
     profile_texts->addWidget(profile_sub_);
     profile_state_ = text_label("Not prepared", "hint");
@@ -1747,20 +1716,6 @@ class LauncherWindow final : public QMainWindow {
     profile_dir_ = text_label("", "path", true);
     profile_layout->addWidget(profile_dir_);
     profile_layout->addWidget(hairline());
-    auto* profile_mode = new QHBoxLayout();
-    profile_mode->setSpacing(6);
-    profile_forge_ = button("Forge");
-    profile_forge_->setProperty("modeValue", "forge");
-    profile_optifine_ = button("Forge + OptiFine");
-    profile_optifine_->setProperty("modeValue", "forge-optifine");
-    QObject::connect(profile_forge_, &QPushButton::clicked, this,
-                     [this] { act("settings.set", "{\"mode\":\"forge\"}"); });
-    QObject::connect(profile_optifine_, &QPushButton::clicked, this,
-                     [this] { act("settings.set", "{\"mode\":\"forge-optifine\"}"); });
-    profile_mode->addWidget(profile_forge_);
-    profile_mode->addWidget(profile_optifine_);
-    profile_mode->addStretch(1);
-    profile_layout->addLayout(profile_mode);
     auto* profile_actions = new QHBoxLayout();
     profile_actions->setSpacing(6);
     auto* install_profile = button("Install profile", true);
@@ -1780,8 +1735,9 @@ class LauncherWindow final : public QMainWindow {
     remove_profile->setProperty("danger", true);
     QObject::connect(remove_profile, &QPushButton::clicked, this, [this] {
       if (QMessageBox::question(this, "Remove profile",
-                                "Delete versions/1.8.9-forge? Worlds, mods, screenshots and the "
-                                "client's settings are not touched.") != QMessageBox::Yes) {
+                                "Delete versions/1.8.9-SteinLoader and the Stein libraries? "
+                                "Worlds, mods, screenshots and the client's settings are not "
+                                "touched.") != QMessageBox::Yes) {
         return;
       }
       act("profile.remove", "{}");
@@ -1793,41 +1749,6 @@ class LauncherWindow final : public QMainWindow {
     profile_actions->addStretch(1);
     profile_layout->addLayout(profile_actions);
     version_grid_->add(profile);
-
-    auto* optifine = card();
-    auto* optifine_layout = new QVBoxLayout(optifine);
-    optifine_layout->setContentsMargins(20, 18, 20, 16);
-    optifine_layout->setSpacing(8);
-    auto* optifine_head = new QHBoxLayout();
-    optifine_head->setSpacing(10);
-    auto* optifine_texts = new QVBoxLayout();
-    optifine_texts->setSpacing(2);
-    optifine_texts->addWidget(text_label("OptiFine", "big"));
-    optifine_detail_ = text_label("", "hint", true);
-    optifine_texts->addWidget(optifine_detail_);
-    optifine_state_ = text_label("Not installed", "hint");
-    optifine_state_->setObjectName("pillMuted");
-    optifine_head->addLayout(optifine_texts, 1);
-    optifine_head->addWidget(optifine_state_, 0, Qt::AlignTop);
-    optifine_layout->addLayout(optifine_head);
-    optifine_layout->addWidget(hairline());
-    optifine_layout->addWidget(
-        text_label("Nebula downloads and verifies the official OptiFine build when you install "
-                   "the profile or press Play",
-                   "hint", true));
-    auto* optifine_actions = new QHBoxLayout();
-    optifine_actions->setSpacing(6);
-    auto* install_optifine = button("Install automatically", true);
-    QObject::connect(install_optifine, &QPushButton::clicked, this,
-                     [this] { act("optifine.install", "{}"); });
-    auto* remove_optifine = button("Remove OptiFine");
-    QObject::connect(remove_optifine, &QPushButton::clicked, this,
-                     [this] { act("optifine.remove", "{}"); });
-    optifine_actions->addWidget(install_optifine);
-    optifine_actions->addWidget(remove_optifine);
-    optifine_actions->addStretch(1);
-    optifine_layout->addLayout(optifine_actions);
-    version_grid_->add(optifine);
 
     auto* versions = card();
     auto* versions_layout = new QVBoxLayout(versions);
@@ -2190,7 +2111,7 @@ class LauncherWindow final : public QMainWindow {
     details_layout->addWidget(text_label("INSTALLED COMPONENTS", "eyebrow"));
     about_launcher_ = text_label("Launcher 1.0.0", "value");
     about_client_ = text_label("Client not installed", "hint");
-    about_game_ = text_label("Minecraft 1.8.9 · Forge 11.15.1.2318", "hint");
+    about_game_ = text_label("Minecraft 1.8.9 · Stein Loader 0.1.58", "hint");
     details_layout->addWidget(about_launcher_);
     details_layout->addWidget(about_client_);
     details_layout->addWidget(about_game_);
@@ -2275,7 +2196,7 @@ class LauncherWindow final : public QMainWindow {
     java_control_layout->addWidget(set_java_path_);
     auto* java_actions = new QHBoxLayout();
     java_actions->setSpacing(6);
-    set_java_install_ = button("Install Java 8", true);
+    set_java_install_ = button("Install Java 25", true);
     QObject::connect(set_java_install_, &QPushButton::clicked, this,
                      [this] { act("java.install", "{}"); });
     set_java_choose_ = button("Choose…");
@@ -2288,11 +2209,12 @@ class LauncherWindow final : public QMainWindow {
     java_actions->addStretch(1);
     java_control_layout->addLayout(java_actions);
     game_layout->addWidget(
-        card_row("Java 8", "Minecraft 1.8.9 runs on Java 8 and on nothing newer", java_control));
+        card_row("Java 25", "Minecraft 1.8.9 on Stein Loader runs on Java 25", java_control));
     auto* check_client = button("Check the client files");
     QObject::connect(check_client, &QPushButton::clicked, this, [this] { act("refresh", "{}"); });
     game_layout->addWidget(
-        card_row("Minecraft", "The version and the Forge this launcher prepares", check_client));
+        card_row("Stein Loader", "The 1.8.9-SteinLoader profile this launcher prepares",
+                 check_client));
     game_page_layout->addWidget(game);
 
     // --- performance ------------------------------------------------------
@@ -2523,8 +2445,6 @@ class LauncherWindow final : public QMainWindow {
   QLabel* named_error_ = nullptr;
   QPushButton* play_ = nullptr;
   QLabel* play_hint_ = nullptr;
-  QPushButton* mode_forge_ = nullptr;
-  QPushButton* mode_optifine_ = nullptr;
   QLabel* home_mode_label_ = nullptr;
   QWidget* progress_card_ = nullptr;
   QLabel* stage_ = nullptr;
@@ -2568,10 +2488,6 @@ class LauncherWindow final : public QMainWindow {
   QLabel* profile_sub_ = nullptr;
   QLabel* profile_state_ = nullptr;
   QLabel* profile_dir_ = nullptr;
-  QPushButton* profile_forge_ = nullptr;
-  QPushButton* profile_optifine_ = nullptr;
-  QLabel* optifine_state_ = nullptr;
-  QLabel* optifine_detail_ = nullptr;
   QListWidget* versions_list_ = nullptr;
 
   // servers
