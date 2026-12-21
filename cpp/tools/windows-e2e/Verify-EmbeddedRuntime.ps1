@@ -284,11 +284,9 @@ $summary = [pscustomobject]@{
     manualGuiChecks = 'PENDING - HUD, ClickGUI, repair, rollback and uninstall dialogs are manual'
     checks = $results
 }
-$summary | ConvertTo-Json -Depth 5 |
-    Set-Content -LiteralPath (Join-Path $EvidenceDir 'verify-results.json') -Encoding UTF8
+$summary | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $EvidenceDir 'verify-results.json') -Encoding UTF8
 
 Write-Host ''
-Write-Host ('Nebula embedded-runtime verification: {0} passed, {1} failed' -f
-    ($results.Count - $failures), $failures)
+Write-Host ('Nebula embedded-runtime verification: {0} passed, {1} failed' -f ($results.Count - $failures), $failures)
 Write-Host 'Manual checks stay PENDING until done on the Windows desktop.'
 if ($failures -eq 0) { exit 0 } else { exit 1 }
