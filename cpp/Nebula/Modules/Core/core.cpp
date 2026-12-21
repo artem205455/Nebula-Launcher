@@ -4,10 +4,10 @@
 // in what sequence, with what progress, and what the launcher says when one of
 // them refuses. Every step is the module that already implements it:
 //
-//   Java         Nebula.Minecraft  java.find      the runtime the game needs
+//   Java         Nebula.Minecraft  java.find      the Java 25 runtime the game needs
 //   Client       Nebula.Skins      -              the mod's settings, then
-//   Integrity    Nebula.Minecraft  client.check   the installed jar's digest
-//   Prepare      Nebula.Minecraft  -              the 1.8.9 profile
+//   Integrity    Nebula.Minecraft  client.check   the installed mod's digest
+//   Prepare      Nebula.Minecraft  -              the 1.8.9-SteinLoader profile
 //   Launch       Nebula.Minecraft  launch.command the command line, then
 //                                                CreateProcessW here
 //
@@ -17,7 +17,7 @@
 //   state                             one document the window renders
 //   settings.get / settings.set {json}
 //   java.detect {path}
-//   java.install                      Adoptium's Java 8, saved as javaPath
+//   java.install                      Stein's Java 25 runtime, saved as javaPath
 //   client.check {gameDir,version,sha256}
 //   servers.load / servers.save {json}
 //   servers.ping {address,timeoutMs}
@@ -105,10 +105,9 @@ const char kClientReleaseKey[] = "QRLwl4JbczGKMglqb0FinCIuM6VvGzaxt+k0jiac1zI=";
 // so a release of a newer format is refused here as well rather than verified
 // against a document whose fields may mean something else now.
 constexpr int kReleaseSchema = 2;
-// The Forge this launcher prepares, and the page OptiFine comes from. The
-// launcher opens that page and installs the file the player saves from it.
-const char kForgeVersion[] = "11.15.1.2318";
-const char kOptiFinePageURL[] = "https://optifine.net/downloads";
+// The Stein profile this launcher prepares, and the release that installs it.
+const char kSteinProfile[] = "1.8.9-SteinLoader";
+const char kSteinVersion[] = "0.1.58";
 
 // A JVM argument that names the class path or the jar would start something
 // other than the game.
@@ -244,8 +243,6 @@ class Core final : public nebula::Module {
     if (command == "profile.prepare") return profile_prepare(*document, out, error);
     if (command == "profile.remove") return profile_remove(out, error);
     if (command == "client.install") return client_install(*document, out, error);
-    if (command == "optifine.install") return optifine_install(*document, out, error);
-    if (command == "optifine.remove") return optifine_remove(out, error);
     if (command == "shell.open") return shell_open(*document, out, error);
     if (command == "update.check") return update_check(*document, out, error);
     if (command == "update.apply") return update_apply(*document, out, error);
@@ -436,22 +433,27 @@ class Core final : public nebula::Module {
     return refresh_locked(error);
   }
 
-  // The Java this machine has: the one the player pinned, the runtime the
-  // launcher installed, then JAVA_HOME. Every candidate is started, so a Java
-  // 17 on the machine is refused with its own version rather than used.
+  // The Java 25 this machine has: the one the player pinned, the runtime inside
+  // the Stein version (the one its official installer publishes), then
+  // JAVA_HOME. Every candidate is started, so a Java 17 or Java 8 on the
+  // machine is refused with its own version rather than used.
   JsonValue discover_java() const {
     JsonValue java = object_value();
-    std::string candidate = nebula::trim(settings_.string_or("javaPath"));
+    std::string pinned = nebula::trim(settings_.string_or("javaPath"));
     const std::string install = host().path("install");
-    if (candidate.empty() && !install.empty()) {
-      candidate = nebula::path_join(nebula::path_join(install, "runtime"), "jre-8");
-    }
+    const std::string version_runtime = nebula::path_join(
+        nebula::path_join(nebula::path_join(game_dir_lockfree(), "versions"), kSteinProfile),
+        "runtime");
     std::string problem;
     std::string path;
     std::string version;
     bool found = false;
     std::vector<std::string> candidates;
-    if (!candidate.empty()) candidates.push_back(candidate);
+    if (!pinned.empty()) candidates.push_back(pinned);
+    candidates.push_back(version_runtime);
+    if (!install.empty()) {
+      candidates.push_back(nebula::path_join(nebula::path_join(install, "runtime"), "stein-25"));
+    }
     if (const char* home = std::getenv("JAVA_HOME")) {
       const std::string text = nebula::trim(home);
       if (!text.empty()) candidates.push_back(text);
@@ -475,8 +477,8 @@ class Core final : public nebula::Module {
     set_field(java, "path", text_value(path));
     set_field(java, "version", text_value(version));
     set_field(java, "problem", text_value(found ? "" : (problem.empty()
-                                                           ? "no Java 8 runtime is installed: one is "
-                                                             "downloaded when the game starts"
+                                                           ? "no Java 25 runtime is installed: one "
+                                                             "is downloaded when the game starts"
                                                            : problem)));
     return java;
   }
@@ -559,8 +561,9 @@ class Core final : public nebula::Module {
     JsonValue profile = object_value();
     const std::string game_dir = game_dir_lockfree();
     const std::string folder =
-        nebula::path_join(nebula::path_join(game_dir, "versions"), "1.8.9-forge");
-    const std::string json_path = nebula::path_join(folder, "1.8.9-forge.json");
+        nebula::path_join(nebula::path_join(game_dir, "versions"), kSteinProfile);
+    const std::string json_path =
+        nebula::path_join(folder, std::string(kSteinProfile) + ".json");
     std::string answer;
     std::string error;
     bool prepared = false;
@@ -570,57 +573,14 @@ class Core final : public nebula::Module {
       prepared = document && document->bool_or("exists", false) &&
                  document->integer_or("bytes", 0) > 0;
     }
-    set_field(profile, "name", text_value("1.8.9-forge"));
+    set_field(profile, "name", text_value(kSteinProfile));
     set_field(profile, "minecraft", text_value("1.8.9"));
-    set_field(profile, "forge", text_value(kForgeVersion));
+    set_field(profile, "stein", text_value(kSteinVersion));
     set_field(profile, "dir", text_value(folder));
     set_field(profile, "prepared", bool_value(prepared));
     set_field(profile, "clientReady", bool_value(client.bool_or("installed", false) &&
                                                 client.bool_or("healthy", false)));
     return profile;
-  }
-
-  JsonValue discover_optifine() const {
-    JsonValue optifine = object_value();
-    std::string answer;
-    std::string error;
-    const std::string mode = mode_of(settings_);
-    set_field(optifine, "mode", text_value(mode));
-    set_field(optifine, "required", bool_value(mode == "forge-optifine"));
-    set_field(optifine, "installed", bool_value(false));
-    set_field(optifine, "version", text_value(""));
-    set_field(optifine, "file", text_value(""));
-    set_field(optifine, "path", text_value(""));
-    set_field(optifine, "pageUrl", text_value("https://optifine.net/downloads"));
-    set_field(optifine, "detail", text_value(""));
-    if (module_call("Nebula.Minecraft", "optifine.info",
-                    "{\"gameDir\":" + nebula::json_quote(game_dir_lockfree()) + "}", answer,
-                    error) != NEBULA_OK) {
-      set_field(optifine, "detail", text_value(error));
-      return optifine;
-    }
-    const auto document = nebula::parse_json(answer, nullptr);
-    if (!document || !document->is_object()) return optifine;
-    const bool installed = document->bool_or("installed", false);
-    set_field(optifine, "installed", bool_value(installed));
-    set_field(optifine, "version", text_value(document->string_or("version")));
-    set_field(optifine, "file", text_value(document->string_or("file")));
-    set_field(optifine, "path", text_value(document->string_or("path")));
-    set_field(optifine, "pageUrl", text_value(document->string_or("pageUrl")));
-    const JsonValue* known = document->get("known");
-    const std::string known_file = known != nullptr ? known->string_or("file") : std::string();
-    std::string detail;
-    if (mode == "forge-optifine" && !installed) {
-      detail = "OptiFine is not installed: open the official page, download " +
-               (known_file.empty() ? std::string("the file") : known_file) +
-               " and choose it here";
-    } else if (mode == "forge-optifine") {
-      detail = "OptiFine " + document->string_or("version") + " is installed and verified";
-    } else if (installed) {
-      detail = "OptiFine is installed, and the plain Forge mode removes it on the next launch";
-    }
-    set_field(optifine, "detail", text_value(detail));
-    return optifine;
   }
 
   // The whole state, recomputed from the disk and the modules. It is called on
@@ -635,11 +595,6 @@ class Core final : public nebula::Module {
     }
     client = discover_client();
     JsonValue profile = discover_profile(client);
-    JsonValue optifine;
-    {
-      std::lock_guard<std::mutex> lock(state_mutex_);
-      optifine = discover_optifine();
-    }
     JsonValue integrity = object_value();
     const bool installed = client.bool_or("installed", false);
     const bool healthy = client.bool_or("healthy", false);
@@ -668,7 +623,6 @@ class Core final : public nebula::Module {
       java_ = std::move(java);
       client_ = std::move(client);
       profile_ = std::move(profile);
-      optifine_ = std::move(optifine);
       integrity_ = std::move(integrity);
       last_launch_ = std::move(last_launch);
     }
@@ -684,15 +638,16 @@ class Core final : public nebula::Module {
     return NEBULA_OK;
   }
 
-  // The mode the player chose: Forge alone, or Forge with OptiFine.
+  // The installation this launcher prepares is Stein Loader for Minecraft
+  // 1.8.9; an older settings file that named a Forge mode is read as this one.
   static std::string mode_of(const JsonValue& settings) {
-    return nebula::lower(nebula::trim(settings.string_or("mode"))) == "forge-optifine"
-               ? "forge-optifine"
-               : "forge";
+    (void)settings;
+    return "stein";
   }
 
   std::string mode_label_of(const JsonValue& settings) const {
-    return mode_of(settings) == "forge-optifine" ? "Forge + OptiFine" : "Forge";
+    (void)settings;
+    return "Stein Loader";
   }
 
   // The active session's Minecraft token, and the identity the game is started
@@ -763,7 +718,6 @@ class Core final : public nebula::Module {
     set_field(document, "java", java_);
     set_field(document, "client", client_);
     set_field(document, "profile", profile_);
-    set_field(document, "optifine", optifine_);
     set_field(document, "integrity", integrity_);
     set_field(document, "lastLaunch", last_launch_);
     set_field(document, "servers", servers_view());
@@ -828,10 +782,11 @@ class Core final : public nebula::Module {
 
   int32_t settings_set(const JsonValue& args, std::string& out, std::string& error) {
     if (int32_t status = save_settings(args, error); status != NEBULA_OK) return status;
-    // A mode or a folder changes what the state says about Java, the client and
-    // OptiFine; recompute those modules instead of showing a stale decision.
-    if (args.get("mode") != nullptr || args.get("gameDir") != nullptr ||
-        args.get("javaPath") != nullptr || args.get("skipIntegrity") != nullptr) {
+    // A folder changes what the state says about Java, the client and the
+    // prepared profile; recompute those modules instead of showing a stale
+    // decision.
+    if (args.get("gameDir") != nullptr || args.get("javaPath") != nullptr ||
+        args.get("skipIntegrity") != nullptr) {
       std::string ignored;
       refresh_locked(ignored);
     }
@@ -843,25 +798,22 @@ class Core final : public nebula::Module {
   int32_t java_detect(const JsonValue& args, std::string& out, std::string& error) const {
     const std::string path = nebula::trim(args.string_or("path"));
     if (path.empty()) {
-      error = "java.detect needs the path of a Java 8 runtime";
+      error = "java.detect needs the path of a Java 25 runtime";
       return NEBULA_E_ARGUMENT;
     }
     return module_call("Nebula.Minecraft", "java.find",
                        "{\"path\":" + nebula::json_quote(path) + "}", out, error);
   }
 
-  // One Java 8 install, shared by the Java 8 button and by the run's java step.
-  // The runtime lands in this launcher's own folder — never in the game folder —
-  // and the path Adoptium's archive answered with is saved as the player's Java,
-  // so a restart of the launcher finds it without asking the network again.
+  // One Java 25 install, shared by the Java 25 button and by the run's java
+  // step. The runtime lands inside the Stein version, where Stein's official
+  // installer (and the launcher profile it writes) expects it, and the path is
+  // saved as the player's Java so a restart finds it without asking the
+  // network again.
   std::string install_java(std::string& failure) {
-    const std::string install = host().path("install");
-    if (install.empty()) {
-      failure = "the launcher's own folder is not known: Java 8 cannot be installed";
-      return {};
-    }
-    const std::string target =
-        nebula::path_join(nebula::path_join(install, "runtime"), "jre-8");
+    const std::string target = nebula::path_join(
+        nebula::path_join(nebula::path_join(game_dir_lockfree(), "versions"), kSteinProfile),
+        "runtime");
     std::string answer;
     std::string error;
     if (module_call("Nebula.Minecraft", "java.install",
@@ -874,19 +826,19 @@ class Core final : public nebula::Module {
     const JsonValue* java = document && document->is_object() ? document->get("java") : nullptr;
     if (!document || !document->bool_or("installed", false) || java == nullptr ||
         !java->is_object()) {
-      failure = "the Java 8 install answered no runtime";
+      failure = "the Java 25 install answered no runtime";
       return {};
     }
     const std::string path = nebula::trim(java->string_or("path"));
     if (path.empty()) {
-      failure = "the Java 8 install answered no executable";
+      failure = "the Java 25 install answered no executable";
       return {};
     }
     JsonValue patch = object_value();
     set_field(patch, "javaPath", text_value(path));
     std::string settings_error;
     if (save_settings(patch, settings_error) != NEBULA_OK) {
-      failure = "the Java 8 runtime is installed, but its path cannot be saved: " +
+      failure = "the Java 25 runtime is installed, but its path cannot be saved: " +
                 settings_error;
       return {};
     }
@@ -902,10 +854,10 @@ class Core final : public nebula::Module {
         return NEBULA_E_STATE;
       }
     }
-    begin_job("java", "downloading Java 8");
+    begin_job("java", "downloading Java 25");
     if (host().post("core:java", &Core::java_task, this) == nullptr) {
-      end_job(false, "the Java 8 install cannot be started");
-      error = "the Java 8 install cannot be started";
+      end_job(false, "the Java 25 install cannot be started");
+      error = "the Java 25 install cannot be started";
       return NEBULA_E_STATE;
     }
     out = state_json();
@@ -928,7 +880,7 @@ class Core final : public nebula::Module {
     }
     std::string ignored;
     refresh_locked(ignored);
-    end_job(true, "Java 8 is installed");
+    end_job(true, "Java 25 is installed");
     host().emit("core:state", state_json());
   }
 
@@ -2224,7 +2176,7 @@ class Core final : public nebula::Module {
   }
 
   // -------------------------------------------------------------------------
-  // The installation: prepare, remove, the client package and OptiFine
+  // The installation: prepare, remove and the client package
   // -------------------------------------------------------------------------
   void begin_job(std::string_view stage, std::string_view detail) {
     {
@@ -2252,49 +2204,16 @@ class Core final : public nebula::Module {
     host().emit("core:progress", status_json());
   }
 
-  // The mode decides what is in mods/ before the game starts: plain Forge must
-  // not run a patched game, and Forge + OptiFine must have the file.
-  bool sync_optifine(std::string& failure) {
-    std::string mode;
-    {
-      std::lock_guard<std::mutex> lock(state_mutex_);
-      mode = mode_of(settings_);
-    }
-    std::string answer;
-    std::string error;
-    if (mode != "forge-optifine") {
-      if (module_call("Nebula.Minecraft", "optifine.remove",
-                      "{\"gameDir\":" + nebula::json_quote(game_dir_lockfree()) + "}", answer,
-                      error) != NEBULA_OK) {
-        failure = error;
-        return false;
-      }
-      return true;
-    }
-    if (module_call("Nebula.Minecraft", "optifine.install",
-                    "{\"gameDir\":" + nebula::json_quote(game_dir_lockfree()) + "}", answer,
-                    error) != NEBULA_OK) {
-      failure = error.empty() ? "OptiFine could not be installed automatically" : error;
-      return false;
-    }
-    const auto document = nebula::parse_json(answer, nullptr);
-    if (!document || !document->bool_or("installed", false)) {
-      failure = "OptiFine installation did not return a verified installed file";
-      return false;
-    }
-    return true;
-  }
-
   int32_t profile_prepare(const JsonValue& args, std::string& out, std::string& error) {
     if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
     const std::string mode = nebula::lower(nebula::trim(args.string_or("mode")));
     if (!mode.empty()) {
-      if (mode != "forge" && mode != "forge-optifine") {
-        error = "the installation is Forge or Forge + OptiFine, not " + mode;
+      if (mode != "stein") {
+        error = "the installation is Stein Loader for Minecraft 1.8.9, not " + mode;
         return NEBULA_E_ARGUMENT;
       }
       JsonValue patch = object_value();
-      set_field(patch, "mode", text_value(mode));
+      set_field(patch, "mode", text_value("stein"));
       std::string settings_error;
       if (int32_t status = save_settings(patch, settings_error); status != NEBULA_OK) {
         error = settings_error;
@@ -2308,7 +2227,7 @@ class Core final : public nebula::Module {
         return NEBULA_E_STATE;
       }
     }
-    begin_job("prepare", "preparing Minecraft 1.8.9");
+    begin_job("prepare", "preparing Minecraft 1.8.9 on Stein Loader");
     if (host().post("core:prepare", &Core::prepare_task, this) == nullptr) {
       end_job(false, "the preparation cannot be started");
       error = "the preparation cannot be started";
@@ -2326,7 +2245,6 @@ class Core final : public nebula::Module {
   void run_prepare() {
     std::string failure;
     do {
-      if (!sync_optifine(failure)) break;
       if (cancel_requested_) {
         failure = "the preparation was cancelled";
         break;
@@ -2346,7 +2264,7 @@ class Core final : public nebula::Module {
     }
     std::string ignored;
     refresh_locked(ignored);
-    end_job(true, "Minecraft 1.8.9 and Forge are prepared");
+    end_job(true, "Minecraft 1.8.9 and Stein Loader are prepared");
     host().emit("core:state", state_json());
   }
 
@@ -2428,89 +2346,6 @@ class Core final : public nebula::Module {
     host().emit("core:state", state_json());
   }
 
-  static void NEBULA_CALL optifine_task(void* user) {
-    if (user == nullptr) return;
-    static_cast<Core*>(user)->run_optifine_install();
-  }
-
-  void run_optifine_install() {
-    std::string source;
-    {
-      std::lock_guard<std::mutex> lock(state_mutex_);
-      source = optifine_source_;
-      optifine_source_.clear();
-    }
-    const std::string request =
-        "{\"gameDir\":" + nebula::json_quote(game_dir_lockfree()) +
-        ",\"source\":" + nebula::json_quote(source) + "}";
-    std::string answer;
-    std::string failure;
-    if (module_call("Nebula.Minecraft", "optifine.install", request, answer, failure) !=
-        NEBULA_OK) {
-      if (failure.empty()) failure = "OptiFine could not be installed automatically";
-      end_job(false, failure);
-      host().emit("core:error",
-                  "{\"code\":\"optifine\",\"message\":" +
-                      nebula::json_quote(failure) + "}");
-      return;
-    }
-    const auto installed = nebula::parse_json(answer, nullptr);
-    if (!installed || !installed->bool_or("installed", false)) {
-      failure = "OptiFine installation did not return a verified installed file";
-      end_job(false, failure);
-      host().emit("core:error",
-                  "{\"code\":\"optifine\",\"message\":" +
-                      nebula::json_quote(failure) + "}");
-      return;
-    }
-    std::string ignored;
-    refresh_locked(ignored);
-    end_job(true, "OptiFine is installed");
-    host().emit("core:state", state_json());
-  }
-
-  int32_t optifine_install(const JsonValue& args, std::string& out, std::string& error) {
-    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
-    {
-      std::lock_guard<std::mutex> lock(run_mutex_);
-      if (job_busy_ || running_) {
-        error = "the launcher is busy";
-        return NEBULA_E_STATE;
-      }
-    }
-    {
-      std::lock_guard<std::mutex> lock(state_mutex_);
-      optifine_source_ = nebula::trim(args.string_or("source"));
-    }
-    begin_job("optifine", "downloading and verifying OptiFine");
-    if (host().post("core:optifine", &Core::optifine_task, this) == nullptr) {
-      {
-        std::lock_guard<std::mutex> lock(state_mutex_);
-        optifine_source_.clear();
-      }
-      end_job(false, "the OptiFine installation cannot be started");
-      error = "the OptiFine installation cannot be started";
-      return NEBULA_E_STATE;
-    }
-    out = state_json();
-    return NEBULA_OK;
-  }
-
-  int32_t optifine_remove(std::string& out, std::string& error) {
-    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
-    std::string answer;
-    if (module_call("Nebula.Minecraft", "optifine.remove",
-                    "{\"gameDir\":" + nebula::json_quote(game_dir_lockfree()) + "}", answer,
-                    error) != NEBULA_OK) {
-      return NEBULA_E_IO;
-    }
-    std::string ignored;
-    refresh_locked(ignored);
-    out = state_json();
-    host().emit("core:state", out);
-    return NEBULA_OK;
-  }
-
   // -------------------------------------------------------------------------
   // Folders and the browser
   // -------------------------------------------------------------------------
@@ -2528,14 +2363,6 @@ class Core final : public nebula::Module {
 
   int32_t shell_open(const JsonValue& args, std::string& out, std::string& error) {
     const std::string which = nebula::lower(nebula::trim(args.string_or("which")));
-    if (which == "page") {
-      if (!open_url(kOptiFinePageURL)) {
-        error = "the browser cannot be opened";
-        return NEBULA_E_UNSUPPORTED;
-      }
-      out = "{\"opened\":" + nebula::json_quote(kOptiFinePageURL) + "}";
-      return NEBULA_OK;
-    }
     if (which == "url") {
       const std::string url = nebula::clean_url(args.string_or("url"));
       if (!nebula::starts_with(url, "https://")) {
@@ -2559,7 +2386,7 @@ class Core final : public nebula::Module {
     } else if (which == "mods") {
       target = nebula::path_join(game_dir_lockfree(), "mods");
     } else {
-      error = "shell.open opens game, mods, logs, install, page or url";
+      error = "shell.open opens game, mods, logs, install or url";
       return NEBULA_E_ARGUMENT;
     }
     std::string answer;
@@ -3105,7 +2932,7 @@ class Core final : public nebula::Module {
     if (offline && token.empty()) token = "0";
     fill("accessToken", text_value(token));
     fill("userType", text_value(offline ? "legacy" : "msa"));
-    fill("versionId", text_value("1.8.9-forge"));
+    fill("versionId", text_value(kSteinProfile));
     fill("assetsIndex", text_value("1.8"));
     fill("clientVersion", text_value(client_version));
     fill("clientSha256", text_value(client_digest));
@@ -3258,11 +3085,11 @@ class Core final : public nebula::Module {
           failure = "the run was cancelled";
           return failure;
         }
-        publish("java", 0, "downloading Java 8");
+        publish("java", 0, "downloading Java 25");
         std::string install_failure;
         path = install_java(install_failure);
         if (path.empty()) {
-          failure = install_failure.empty() ? std::string("Java 8 could not be installed automatically")
+          failure = install_failure.empty() ? std::string("Java 25 could not be installed automatically")
                                             : install_failure;
           if (!java_error.empty()) failure += "; saved Java path was invalid: " + java_error;
           return failure;
@@ -3276,7 +3103,7 @@ class Core final : public nebula::Module {
       if (module_call("Nebula.Minecraft", "java.find",
                       "{\"path\":" + nebula::json_quote(path) + "}", answer,
                       verify_error) != NEBULA_OK) {
-        failure = "the managed Java 8 runtime failed verification: " + verify_error;
+        failure = "the managed Java 25 runtime failed verification: " + verify_error;
         return failure;
       }
       return {};
@@ -3393,13 +3220,12 @@ class Core final : public nebula::Module {
       return {};
     }
     if (step == "prepare") {
-      // The mode decides what is in mods/ before the game starts, and the 1.8.9
-      // profile is Nebula.Minecraft's own command: it fetches Mojang's
-      // metadata, the Forge profile, every library, the natives and the assets,
-      // and answers the class path it assembled. When that module does not
-      // implement it, its own sentence is what the player gets, and the run
-      // stops rather than starting a game that was never prepared.
-      if (!sync_optifine(failure)) return failure;
+      // The 1.8.9-SteinLoader profile is Nebula.Minecraft's own command: it
+      // prepares Mojang's 1.8.9, runs Stein's official installer, fetches every
+      // library and the assets and answers the class path it assembled. When
+      // that module does not implement it, its own sentence is what the player
+      // gets, and the run stops rather than starting a game that was never
+      // prepared.
       std::string error;
       if (module_call("Nebula.Minecraft", "mc.prepare",
                        "{\"gameDir\":" + nebula::json_quote(game_dir) + "}", answer,
@@ -3638,7 +3464,7 @@ class Core final : public nebula::Module {
     if (remembered) {
       const auto kept = nebula::parse_json(normalized_settings(*remembered), nullptr);
       const JsonValue* list = kept ? kept->get("accounts") : nullptr;
-      note(kept && kept->string_or("mode") == "forge-optifine" &&
+      note(kept && kept->string_or("mode") == "stein" &&
                kept->bool_or("skipIntegrity", false) &&
                kept->string_or("accountUUID") == "uuid-1" && list != nullptr &&
                list->is_array() && !list->array.empty(),
@@ -3698,14 +3524,12 @@ class Core final : public nebula::Module {
   JsonValue java_;
   JsonValue client_;
   JsonValue profile_;
-  JsonValue optifine_;
   JsonValue integrity_;
   JsonValue last_launch_;
   JsonValue servers_;
   JsonValue server_status_;
   JsonValue update_;
   JsonValue job_args_;
-  std::string optifine_source_;
   std::string sign_in_state_ = "idle";
   std::string sign_in_detail_;
   void* sign_in_task_ = nullptr;
