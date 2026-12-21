@@ -8,9 +8,10 @@ Nebula Installer  ──installs──►  Nebula Launcher  ──installs──
 ```
 
 * **Installer** puts the launcher on disk. It does not install the client, Java,
-  Minecraft, Forge or a single game library.
-* **Launcher** installs and updates the client, downloads a Java 8 runtime when
-  the machine has none, prepares Minecraft 1.8.9 Forge, and starts the game.
+  Minecraft, Stein Loader or a single game library.
+* **Launcher** installs and updates the client, downloads Stein's Java 25 runtime
+  and installer when the machine has none, prepares Minecraft 1.8.9 on Stein
+  Loader, and starts the game.
 * **Client** is the mod: main menu, ClickGUI, HUD, profiles, settings. It has no
   installer, no launcher and no network access.
 
@@ -116,14 +117,13 @@ existing installation without touching anything else.
 ```
 <gamedir>/                        %APPDATA%\.nebula by default, changeable in the launcher
 ├── mods/
-│   └── NebulaClient-1.0.0.jar    installed and updated by the launcher
+│   └── NebulaClient.steinmod     installed and updated by the launcher
 ├── .nebula/
-│   ├── client.json               the launcher's client record (version, jar, digest)
-│   └── client-files.json         the package's checksum manifest, kept
-├── libraries/ assets/ versions/  filled by the launcher from Mojang and Forge
-├── config/nebula/                the client's settings and profiles — user data
+│   └── client.json                the launcher's client record (version, jar, digest)
+├── libraries/ assets/ versions/  filled by the launcher from Mojang and Stein's release
+├── config/nebula/                 the client's settings and profiles — user data
 ├── saves/ screenshots/ options.txt   the game's, and the player's
-└── versions/1.8.9-forge/1.8.9-forge.json   Forge's own profile
+└── versions/1.8.9-SteinLoader/    Stein Loader's own profile and patched 1.8.9 jar
 ```
 
 The game directory is deliberately not the install folder. The installer owns the
@@ -133,14 +133,14 @@ player and is never part of an installation transaction.
 ## The client package
 
 ```
-nebula-files.json                 checksums, written after the jar
-mods/NebulaClient-<version>.jar   the mod
+NebulaClient.steinmod               the published mod itself (a jar with another extension)
 ```
 
-The launcher downloads it, verifies the archive's SHA-256 against the signed
-manifest, unpacks it into `<gamedir>/.nebula-client-staging`, verifies every entry
-against `nebula-files.json`, and only then moves the jar into `mods/` and writes
-the record. A package that fails any check installs nothing.
+The launcher downloads it, verifies its SHA-256 against the signed manifest,
+reads and checks its `steinmod.json` (`id: nebula`, the entry class, the version)
+before writing a byte, copies it to `<gamedir>/mods/NebulaClient.steinmod`, and
+writes the record from the installed file. A package that fails any check
+installs nothing.
 
 An installed client whose version and jar digest already match the manifest is not
 downloaded again: "do not download what is already verified" is a property of the
@@ -151,12 +151,12 @@ installer, not a hope.
 | What | Who applies it | What it touches |
 | --- | --- | --- |
 | The launcher | the launcher itself (`launcher-manifest.json`) | files inside `<install dir>`; the running `Nebula.exe` is renamed aside and swept next start |
-| The client | the launcher (`client-manifest.json`) | `mods/NebulaClient-*.jar`, `.nebula/client.json`, `.nebula/client-files.json` |
-| Minecraft / Forge / assets | the launcher, from Mojang's and Forge's own metadata | `libraries/`, `assets/`, `versions/` |
+| The client | the launcher (`client-manifest.json`) | `mods/NebulaClient.steinmod`, `.nebula/client.json` |
+| Minecraft / Stein Loader / assets | the launcher, from Mojang's metadata and Stein's official installer | `libraries/`, `assets/`, `versions/1.8.9-SteinLoader/` |
 
 Nothing else is a target. `config/`, `saves/`, `screenshots/`, `options.txt` and
 any other mod in `mods/` are never touched by an update, because no package
-contains them and the launcher deletes only files matching `NebulaClient-*.jar`.
+contains them and the launcher replaces only `NebulaClient.steinmod`.
 
 An update is refused when the signature, the key id, the component, the channel,
 the package size or the package digest does not match. A failed update leaves the
@@ -169,8 +169,8 @@ previous build in place.
 | `client` | the client could not be installed or verified |
 | `not-installed` | the client is not installed in this game directory |
 | `integrity` | the client's files differ; update it, or start anyway |
-| `java` | no Java 8 was found and it could not be downloaded |
-| `prepare` | a Minecraft file could not be fetched or written |
+| `java` | no Java 25 was found and it could not be downloaded |
+| `prepare` | Minecraft 1.8.9 or Stein Loader could not be prepared |
 | `launch` | the process did not start |
 | `launcher-update` | the launcher's own update failed |
 | `cancelled` | the player cancelled |

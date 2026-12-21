@@ -22,9 +22,9 @@ rewrite. The two are independent: no file is shared and neither builds the other
 | `Nebula.Storage.dll` | `launcher.json`, `servers.json`, the client and installation records, file commands confined to the launcher's folders, atomic writes, cache clear, vault forwarded to Security. |
 | `Nebula.Auth.dll` | PKCE, the consumers authority, the token endpoints, the Xbox Live / XSTS / Minecraft chain with the entitlement and the profile, the 127.0.0.1 loopback. |
 | `Nebula.Skins.dll` | the Nebula Skins API (`docs/CONTRACT-SKINS.md`): a Nebula Account's sign-in, link start and poll, `/v1/me`, skins, capes, refresh, logout, and the `nebula.json` the mod reads. |
-| `Nebula.Minecraft.dll` | Java 8 discovery and install, Maven coordinate paths, argument templates, the whole Minecraft 1.8.9 + Forge installation (Mojang's metadata, the client jar, every library from two repositories, the natives, the assets, the Forge installer's own profile), OptiFine install and remove, the client package with its own checksum manifest, the launch command line. |
+| `Nebula.Minecraft.dll` | Java 25 discovery and install, Maven coordinate paths, argument templates, the whole Minecraft 1.8.9 + Stein Loader installation through Stein's official installer (`SteinLoader-Installer.jar`, SHA-256 pinned, run with `--cli` on its own Java 25 runtime), the 1.8.9-SteinLoader profile, `client.check`/`client.install` for `mods/NebulaClient.steinmod`, `profile.remove`, the launch command line with `dev.xavier.stein.bridge.launch.Main` and Stein GFX over OpenGL. |
 | `Nebula.Core.dll` | the coordinator: one state document for the window, the settings, the Microsoft and Nebula accounts with their sessions in the vault, Nebula Skins, the favourites, the five-step run with its progress and cancellation, the launch history, and the handover to the updater. |
-| `Nebula.UI.dll` | the window, on **Qt 6 Widgets**: a painted rail, Home, Versions, Servers, Skins and Settings, the graphite palette and blue/cyan accents of `cpp/design`, grids that reflow with the window, and every control calling a `Nebula.Core` command — Java 8 has its own install button in the window |
+| `Nebula.UI.dll` | the window, on **Qt 6 Widgets**: a painted rail, Home, Versions, Servers, Skins and Settings, the graphite palette and blue/cyan accents of `cpp/design`, grids that reflow with the window, and every control calling a `Nebula.Core` command — Java 25 has its own install button in the window |
 | `NebulaUpdater.exe` | the launcher's own replacement: SHA-256 of the package, staging, a copy of every replaced file, a restore when a write fails, the retired-file sweep, `--repair`, `--rollback`, `--uninstall`, `--selftest`. |
 
 The Go and Wails launcher this project replaces is kept, unchanged, in
@@ -32,6 +32,27 @@ The Go and Wails launcher this project replaces is kept, unchanged, in
 [cpp/docs/GO-CPP-PARITY.md](cpp/docs/GO-CPP-PARITY.md), and what a person
 checks on a real machine is
 [cpp/docs/MANUAL-TESTING-WINDOWS.md](cpp/docs/MANUAL-TESTING-WINDOWS.md).
+
+## Stein Loader, not Forge
+
+The launcher prepares Minecraft 1.8.9 on **Stein Loader**, not Forge. There is no
+Forge profile, no FML tweaker, no Forge Maven library and no `launchwrapper`
+main class. `mc.prepare` fetches Stein's official installer and Java 25 runtime
+(both pinned by SHA-256 from the `stein-project/installer` release), runs
+`SteinLoader-Installer.jar --cli --mc <gamedir> --mods keep`, and then reads the
+version profile the installer wrote:
+
+```
+<gamedir>/versions/1.8.9-SteinLoader/    the patched game jar, its profile and Java 25
+<gamedir>/libraries/dev/xavier/stein/    Stein Bridge and Stein Loader (core + API)
+<gamedir>/libraries/                     LWJGL 3 and the game's own libraries
+```
+
+The game starts on `dev.xavier.stein.bridge.launch.Main` with
+`-Dsteinbridge.gfx.api=opengl`, `--enable-native-access=ALL-UNNAMED` and the
+launcher profile's ZGC heap policy. Stein Bridge, Stein Loader and Stein GFX are
+never placed in `mods/`: `mods/NebulaClient.steinmod` is the only Nebula file
+there, and every other file belongs to the player.
 
 ## Build
 
