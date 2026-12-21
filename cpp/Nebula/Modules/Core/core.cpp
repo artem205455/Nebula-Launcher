@@ -2818,7 +2818,9 @@ class Core final : public nebula::Module {
   int32_t update_repair(const JsonValue& args, std::string& out, std::string& error) {
     if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
     const std::string install = host().path("install");
-    if (!std::filesystem::exists(nebula::fs_path(nebula::path_join(install, "NebulaUpdater.exe"))) {
+    std::error_code updater_error;
+    if (!std::filesystem::exists(
+            nebula::fs_path(nebula::path_join(install, "NebulaUpdater.exe")), updater_error)) {
       error = "NebulaUpdater.exe is not in the installation folder";
       return NEBULA_E_STATE;
     }
