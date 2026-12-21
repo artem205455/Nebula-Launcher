@@ -111,12 +111,6 @@ std::string client_embedded_relative() {
       kClientModFile);
 }
 
-std::string client_boot_relative() {
-  return nebula::path_join(
-      nebula::path_join(nebula::path_join("versions", kSteinProfile), kClientDir),
-      kClientBootDir);
-}
-
 // The client version the launcher used to copy into mods/: it is the launcher's
 // file, and an update removes it now that the client lives in the runtime.
 void remove_old_client_mod(const std::string& game_dir) {
