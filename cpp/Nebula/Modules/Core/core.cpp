@@ -549,7 +549,7 @@ class Core final : public nebula::Module {
     }
     set_field(client, "detail",
               text_value(!installed
-                             ? "the client jar is not in the game folder"
+                             ? "the embedded client is not in the Stein runtime"
                              : (healthy ? "client " + version + " is installed"
                                         : (files_detail.empty()
                                                ? "the client jar does not match its recorded digest"

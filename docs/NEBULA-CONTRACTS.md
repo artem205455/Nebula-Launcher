@@ -67,7 +67,7 @@ belongs to the client's release and is a setting in the launcher
 
 | Path | Written by | Read by |
 | --- | --- | --- |
-| `nebula-client-<v>.zip` → `mods/NebulaClient-<v>.jar`, `nebula-files.json` | Client (`nebulaClientPackage`) | Launcher (`Nebula.Minecraft` `client.install`), Client (`IntegrityChecker`) |
+| `NebulaClient.steinmod` → `versions/1.8.9-SteinLoader/nebula/NebulaClient.steinmod`, `boot/` | Client (`nebulaClientPackage`) | Launcher (`Nebula.Minecraft` `client.install`, `mc.prepare`), Client (`IntegrityChecker`) |
 | `<gamedir>/.nebula/client.json` | Launcher | Client (`InstallRecord`) |
 | `<gamedir>/.nebula/client-files.json` | Launcher (a copy of the package's manifest) | Client (`IntegrityChecker`) |
 
