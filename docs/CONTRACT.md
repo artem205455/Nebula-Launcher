@@ -124,7 +124,7 @@ existing installation without touching anything else.
 ├── saves/ screenshots/ options.txt   the game's, and the player's
 └── versions/1.8.9-SteinLoader/    Stein Loader's own profile and patched 1.8.9 jar
     ├── nebula/
-    │   ├── NebulaClient.steinmod  the embedded client, installed by the launcher
+    │   ├── NebulaClient.jar      the embedded client, installed by the launcher
     │   └── boot/                  its Stein Loader Boot, extracted ahead of steinloader.jar
     └── runtime/                   Java 25
 ```
