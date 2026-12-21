@@ -192,10 +192,15 @@ explainable, so keep it with any report.
 | With a manifest and key configured, and a newer version published | The card names the new version, and **Update the launcher** becomes visible |
 | Press **Update the launcher** | The package is downloaded and its SHA-256 checked; `NebulaUpdater.exe` starts, the launcher closes, the files are replaced and the launcher starts again at the new version |
 | Interrupt the replacement (make one target file read-only) | The updater restores every file it had replaced from `.nebula-backup`, and the launcher starts at the version it had |
+| Settings → Launcher → **Repair the installation** after a release check | The confirmation says the launcher closes and the game folder is not touched; on Yes the package is downloaded and checked, `NebulaUpdater.exe --repair` runs, and the launcher starts again with every mismatched file rewritten |
+| **Repair the installation** before any release check | The status bar says the launcher release is being checked and to press Repair again when it is listed; nothing closes |
+| **Roll back the last update** with a backup present | The confirmation says the backup is restored and the launcher starts again; on Yes the backup is put back and the launcher starts again |
+| **Roll back the last update** with no backup | The status bar says "there is no backup to roll back to…", and the window stays open |
+| **Uninstall the launcher** | The confirmation says the game folder, worlds, mods, screenshots and the client's settings are kept; on Yes Nebula closes, its own files and update record are removed, and it does not start again |
 | `NebulaUpdater.exe --rollback --install <install>` | The backup is put back |
 | `NebulaUpdater.exe --repair --package <zip> --install <install>` | Every file that does not match the package is written again; the ones that match are untouched |
 | `NebulaUpdater.exe --uninstall --install <install>` | `Nebula.exe`, the modules, `NebulaUpdater.exe` (after it exits) and the record are removed; the game folder, its worlds, `mods/`, `screenshots/` and `resourcepacks/` are untouched |
-| `NebulaUpdater.exe --selftest` | Every vector passes: the ZIP reader, the extraction, the path refusals and the record |
+| `NebulaUpdater.exe --selftest` | Every vector passes: the ZIP reader, the extraction, the path refusals, the record, and repair, rollback and uninstall against a temporary folder |
 
 ## 11. What must never happen
 

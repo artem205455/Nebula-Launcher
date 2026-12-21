@@ -96,8 +96,10 @@ Statuses: **done**; **partial** — the code exists but a listed part does not;
 | Client update check and install | `app.go` (`checkClientUpdates`, `runClientInstall`) | `Nebula.Core` `update.check`/`client.install`, `Nebula.Minecraft` `client.install` | done | CI, manual |
 | Launcher update: download, verify, staging, replace, rollback | `internal/install/update.go`, `selfupdate/selfupdate.go` | `Nebula.Core` `update.apply` → `NebulaUpdater.exe` | done | CI (`--selftest`), manual |
 | Retired-file sweep after an update | `internal/install/update.go` (`SweepRetired`) | `NebulaUpdater.exe` (the record's own file list) | done | CI, manual |
-| Repair (re-apply what does not match) | `Nebula-Installer/internal/installer/health.go` | `NebulaUpdater.exe --repair` | done | CI, manual |
-| Uninstall that keeps worlds, mods and screenshots | `Nebula-Installer/internal/uninstall` | `NebulaUpdater.exe --uninstall` (the installer owns the folder) | done | CI, manual |
+| Repair (re-apply what does not match) | `Nebula-Installer/internal/installer/health.go` | `Nebula.Core` `update.repair` → `NebulaUpdater.exe --repair` (checked by `--selftest`) | done | CI (`--selftest`), manual |
+| Rollback to the last backup | `selfupdate/selfupdate.go` | `Nebula.Core` `update.rollback` → `NebulaUpdater.exe --rollback` (checked by `--selftest`) | done | CI (`--selftest`), manual |
+| Uninstall that keeps worlds, mods and screenshots | `Nebula-Installer/internal/uninstall` | `Nebula.Core` `update.uninstall` → `NebulaUpdater.exe --uninstall` (checked by `--selftest`; the installer owns the folder) | done | CI (`--selftest`), manual |
+| The window closes for the updater and the launcher comes back | `app.go` (`emit`, `QuitApp`), Wails restart | `Nebula.UI` `core:quit` subscription; `NebulaUpdater.exe` starts `Nebula.exe` after apply, repair and rollback | done | CI compile, manual |
 
 ## Shared plumbing
 

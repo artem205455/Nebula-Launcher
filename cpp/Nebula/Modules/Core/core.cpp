@@ -21,6 +21,8 @@
 //   client.check {gameDir,version,sha256}
 //   servers.load / servers.save {json}
 //   servers.ping {address,timeoutMs}
+//   update.check / update.apply
+//   update.repair / update.rollback / update.uninstall
 //   run.plan / run.start / run.cancel / run.status
 //
 // A step that a module does not implement is reported as that module's own
@@ -246,6 +248,9 @@ class Core final : public nebula::Module {
     if (command == "shell.open") return shell_open(*document, out, error);
     if (command == "update.check") return update_check(*document, out, error);
     if (command == "update.apply") return update_apply(*document, out, error);
+    if (command == "update.repair") return update_repair(*document, out, error);
+    if (command == "update.rollback") return update_rollback(out, error);
+    if (command == "update.uninstall") return update_uninstall(out, error);
     if (command == "servers.load") return module_call("Nebula.Storage", "servers.load", "{}", out,
                                                      error);
     if (command == "servers.save") return module_call("Nebula.Storage", "servers.save", args, out,
@@ -2705,6 +2710,59 @@ class Core final : public nebula::Module {
     return NEBULA_OK;
   }
 
+  // Whether a file the launcher wrote is on disk and not empty, through
+  // Storage rather than <filesystem> so the answer goes through the same
+  // path conversion every module uses.
+  bool file_exists(const std::string& path) const {
+    std::string answer;
+    std::string error;
+    if (module_call("Nebula.Storage", "stat", "{\"path\":" + nebula::json_quote(path) + "}",
+                    answer, error) != NEBULA_OK) {
+      return false;
+    }
+    const auto document = nebula::parse_json(answer, nullptr);
+    return document && document->bool_or("exists", false) &&
+           document->integer_or("bytes", 0) > 0;
+  }
+
+  // Start NebulaUpdater.exe, which replaces — or restores or removes — the
+  // files that are running, and so waits for this process to exit first. The
+  // window is told to close with `core:quit` after this returns NEBULA_OK: a
+  // launcher that never closed would leave the updater waiting for it.
+  int32_t start_updater(const std::string& arguments, std::string& error) const {
+    const std::string install = host().path("install");
+    const std::string updater = nebula::path_join(install, "NebulaUpdater.exe");
+    std::error_code filesystem_error;
+    if (!std::filesystem::exists(nebula::fs_path(updater), filesystem_error)) {
+      error = "NebulaUpdater.exe is not in the installation folder";
+      return NEBULA_E_STATE;
+    }
+#ifdef _WIN32
+    const std::string command_line = "\"" + updater + "\" --install \"" + install + "\" " +
+                                     arguments + " --wait-pid " +
+                                     std::to_string(GetCurrentProcessId());
+    const std::wstring wide = to_wide(command_line);
+    std::vector<wchar_t> command(wide.begin(), wide.end());
+    command.push_back(L'\0');
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr,
+                        &startup, &process)) {
+      error = "NebulaUpdater.exe cannot be started (error " +
+              std::to_string(GetLastError()) + ")";
+      return NEBULA_E_STATE;
+    }
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    return NEBULA_OK;
+#else
+    (void)arguments;
+    error = "the updater replaces files with CreateProcessW; this build is not Windows";
+    return NEBULA_E_UNSUPPORTED;
+#endif
+  }
+
   // Apply downloads the package, checks the SHA-256 the signed manifest states,
   // and hands the replacement to NebulaUpdater.exe: the files that are running
   // cannot be replaced from inside the launcher itself, and the updater waits
@@ -2744,28 +2802,140 @@ class Core final : public nebula::Module {
       return NEBULA_E_NETWORK;
     }
     end_job(true, "the launcher package is downloaded");
-#ifdef _WIN32
-    const std::string command_line = "\"" + updater + "\" --package \"" + package +
-                                     "\" --install \"" + install + "\" --version \"" + version +
-                                     "\" --wait-pid " + std::to_string(GetCurrentProcessId());
-    STARTUPINFOA startup{};
-    startup.cb = sizeof(startup);
-    PROCESS_INFORMATION process{};
-    if (!CreateProcessA(nullptr, const_cast<char*>(command_line.c_str()), nullptr, nullptr, FALSE, 0,
-                        nullptr, nullptr, &startup, &process)) {
-      error = "NebulaUpdater.exe cannot be started (error " +
-              std::to_string(GetLastError()) + ")";
-      return NEBULA_E_STATE;
-    }
-    CloseHandle(process.hThread);
-    CloseHandle(process.hProcess);
+    const int32_t started = start_updater(
+        "--package \"" + package + "\" --version \"" + version + "\"", error);
+    if (started != NEBULA_OK) return started;
     out = "{\"started\":true,\"version\":" + nebula::json_quote(version) + "}";
     host().emit("core:quit", "{\"restart\":true}");
     return NEBULA_OK;
-#else
-    error = "the update replaces files with CreateProcessW; this build is not Windows";
-    return NEBULA_E_UNSUPPORTED;
-#endif
+  }
+
+  // Repair re-applies the package the last signed check named over the
+  // installation: only the files that do not match are written again, and
+  // NebulaUpdater.exe does the writing after the launcher closes. The package
+  // is downloaded and checked first, so a machine with nothing checked yet is
+  // told to check, not refused with a digest it does not have.
+  int32_t update_repair(const JsonValue& args, std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    const std::string install = host().path("install");
+    std::error_code updater_error;
+    if (!std::filesystem::exists(
+            nebula::fs_path(nebula::path_join(install, "NebulaUpdater.exe")), updater_error)) {
+      error = "NebulaUpdater.exe is not in the installation folder";
+      return NEBULA_E_STATE;
+    }
+    std::string url = nebula::trim(args.string_or("url"));
+    std::string digest = nebula::lower(nebula::trim(args.string_or("sha256")));
+    std::string version = nebula::trim(args.string_or("version"));
+    JsonValue size;
+    const JsonValue* given_size = args.get("size");
+    if (given_size != nullptr && given_size->is_number()) size = *given_size;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      const JsonValue* launcher = update_.get("launcher");
+      const JsonValue* package = launcher != nullptr && launcher->is_object()
+                                     ? launcher->get("package")
+                                     : nullptr;
+      if (package != nullptr && package->is_object()) {
+        if (url.empty()) url = nebula::trim(package->string_or("url"));
+        if (digest.empty()) digest = nebula::lower(nebula::trim(package->string_or("sha256")));
+        if (size.is_null()) {
+          const JsonValue* manifest_size = package->get("size");
+          if (manifest_size != nullptr && manifest_size->is_number()) size = *manifest_size;
+        }
+      }
+      if (version.empty() && launcher != nullptr && launcher->is_object()) {
+        version = nebula::trim(launcher->string_or("latest"));
+      }
+    }
+    if (url.empty() || !nebula::is_hex_digest(digest)) {
+      error = "repair needs the signed launcher package: check for a launcher update first";
+      return NEBULA_E_STATE;
+    }
+    if (version.empty()) version = "repair";
+    {
+      std::lock_guard<std::mutex> lock(run_mutex_);
+      if (job_busy_ || running_) {
+        error = "the launcher is busy";
+        return NEBULA_E_STATE;
+      }
+    }
+    std::string package =
+        nebula::path_join(host().path("cache"), "nebula-launcher-" + version + ".zip");
+    begin_job("launcher", "downloading launcher " + version + " to repair");
+    std::string download_args = "{\"url\":" + nebula::json_quote(url) +
+                                ",\"dest\":" + nebula::json_quote(package) +
+                                ",\"sha256\":" + nebula::json_quote(digest);
+    if (size.is_number()) download_args += ",\"size\":" + nebula::json_write(size);
+    download_args += "}";
+    std::string answer;
+    std::string download_error;
+    if (module_call("Nebula.Network", "download", download_args, answer, download_error) !=
+        NEBULA_OK) {
+      end_job(false, download_error);
+      error = "the launcher package cannot be downloaded: " + download_error;
+      return NEBULA_E_NETWORK;
+    }
+    const int32_t started = start_updater("--package \"" + package + "\" --version \"" +
+                                              version + "\" --sha256 " + digest + " --repair",
+                                          error);
+    if (started != NEBULA_OK) {
+      end_job(false, error);
+      return started;
+    }
+    end_job(true, "the installation is being repaired");
+    out = "{\"started\":true,\"mode\":\"repair\",\"version\":" + nebula::json_quote(version) + "}";
+    host().emit("core:quit", "{\"restart\":true}");
+    return NEBULA_OK;
+  }
+
+  // Roll back puts the backup NebulaUpdater.exe kept before the last update
+  // back in place. Without one there is nothing to start the updater for, and
+  // the window stays open with that sentence rather than closing on a mode
+  // that would refuse.
+  int32_t update_rollback(std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    {
+      std::lock_guard<std::mutex> lock(run_mutex_);
+      if (job_busy_ || running_) {
+        error = "the launcher is busy";
+        return NEBULA_E_STATE;
+      }
+    }
+    const std::string backup =
+        nebula::path_join(nebula::path_join(host().path("install"), ".nebula-backup"), "backup.json");
+    if (!file_exists(backup)) {
+      error = "there is no backup to roll back to: no launcher update has replaced a file";
+      return NEBULA_E_STATE;
+    }
+    if (int32_t status = start_updater("--rollback", error); status != NEBULA_OK) return status;
+    out = "{\"started\":true,\"mode\":\"rollback\"}";
+    host().emit("core:quit", "{\"restart\":true}");
+    return NEBULA_OK;
+  }
+
+  // Uninstall removes the launcher's own files — the executable, the modules
+  // and the record — and stops there: the game folder, its worlds, mods and
+  // screenshots are never a target. The launcher does not come back, so the
+  // window closes without a restart.
+  int32_t update_uninstall(std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    {
+      std::lock_guard<std::mutex> lock(run_mutex_);
+      if (job_busy_ || running_) {
+        error = "the launcher is busy";
+        return NEBULA_E_STATE;
+      }
+    }
+    const std::string record = nebula::path_join(host().path("install"), ".nebula-update.json");
+    if (!file_exists(record)) {
+      error = "this folder holds no launcher record: the launcher was not put here by the installer";
+      return NEBULA_E_STATE;
+    }
+    if (int32_t status = start_updater("--uninstall", error); status != NEBULA_OK) return status;
+    out = "{\"started\":true,\"mode\":\"uninstall\"}";
+    host().emit("core:quit", "{\"restart\":false}");
+    return NEBULA_OK;
   }
 
   // The run the home page remembers: when the game started, as which
