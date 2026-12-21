@@ -26,6 +26,11 @@
 // modules. A file this launcher did not install is never touched, and the game
 // folder — worlds, mods, screenshots, resource packs — is never a target of any
 // mode, including --uninstall.
+//
+// The launcher was closed before any of these modes ran, so after a mode that
+// leaves a launcher to run — apply, repair and rollback, whether they succeeded
+// or not — Nebula.exe is started again. After --uninstall it is gone, so it is
+// not started there.
 #include "hash.hpp"
 #include "text.hpp"
 
@@ -408,6 +413,35 @@ int fail(const std::string& message) {
   return 2;
 }
 
+// The launcher the player closed for this process is started again: an update
+// waits for it to exit so the files can be swapped, and a launcher that never
+// came back would look like a crash. A failure that left the old files in place
+// still has a launcher to run. --uninstall removed it and does not call this.
+bool start_launcher(const std::string& install) {
+#ifdef _WIN32
+  const auto exe = nebula::fs_path(nebula::path_join(install, "Nebula.exe"));
+  std::error_code error;
+  if (!std::filesystem::exists(exe, error)) return false;
+  const auto folder = nebula::fs_path(install);
+  const std::wstring line = L"\"" + exe.wstring() + L"\"";
+  std::vector<wchar_t> command(line.begin(), line.end());
+  command.push_back(L'\0');
+  STARTUPINFOW startup{};
+  startup.cb = sizeof(startup);
+  PROCESS_INFORMATION process{};
+  if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr,
+                      folder.c_str(), &startup, &process)) {
+    return false;
+  }
+  CloseHandle(process.hThread);
+  CloseHandle(process.hProcess);
+  return true;
+#else
+  (void)install;
+  return false;
+#endif
+}
+
 // One stored ZIP, built here so the reader has a real archive to read on every
 // platform and in every build, without a fixture file.
 std::string sample_zip() {
@@ -468,6 +502,25 @@ std::string sample_zip() {
   return out;
 }
 
+struct Options {
+  std::string package;
+  std::string install;
+  std::string version;
+  std::string digest;
+  unsigned long wait_pid = 0;
+  bool backup = false;
+  bool repair = false;
+  bool rollback = false;
+  bool uninstall = false;
+};
+
+// The modes below are defined after the selftest that runs them: the selftest
+// is the check CI runs on every build, so it proves repair, rollback and
+// uninstall on the Linux runner as well as on Windows.
+int repair(const Options& options);
+int uninstall(const Options& options);
+int rollback(const Options& options);
+
 int selftest() {
   int failures = 0;
   auto check = [&failures](bool ok, const char* name) {
@@ -504,6 +557,59 @@ int selftest() {
   Record loaded;
   check(read_record(root, loaded) && loaded.version == "1.0.0" && loaded.files.size() == 2,
         "record read");
+
+  // Repair writes back the file whose bytes do not match the package, keeps
+  // the file that already matches, and never removes what the package does
+  // not name.
+  const std::string install = nebula::path_join(root, "install");
+  const std::string hello_path = nebula::path_join(install, "mods/hello.txt");
+  const std::string keep_path = nebula::path_join(install, "mods/keep.txt");
+  check(write_text(hello_path, "tampered\n", error) && write_text(keep_path, "kept\n", error),
+        "repair fixture");
+  Options repair_options;
+  repair_options.install = install;
+  repair_options.package = archive;
+  repair_options.repair = true;
+  check(repair(repair_options) == 0, "repair runs");
+  std::string repaired_text;
+  check(read_text(hello_path, repaired_text) && repaired_text == "Nebula updater selftest\n",
+        "repair rewrites a changed file");
+  std::string kept_text;
+  check(read_text(keep_path, kept_text) && kept_text == "kept\n", "repair keeps a foreign file");
+
+  // Roll back puts the backed-up file back, and uninstall removes the files
+  // the record names and nothing else.
+  const std::string backup = nebula::path_join(install, kBackupDir);
+  check(write_text(nebula::path_join(backup, "Nebula.exe"), "old launcher\n", error) &&
+            write_text(nebula::path_join(backup, "backup.json"),
+                       "{\"version\":\"0.9.0\",\"files\":[\"Nebula.exe\"]}", error) &&
+            write_text(nebula::path_join(install, "Nebula.exe"), "new launcher\n", error),
+        "backup fixture");
+  Options rollback_options;
+  rollback_options.install = install;
+  rollback_options.rollback = true;
+  check(rollback(rollback_options) == 0, "rollback runs");
+  std::string rolled_back;
+  check(read_text(nebula::path_join(install, "Nebula.exe"), rolled_back) &&
+            rolled_back == "old launcher\n",
+        "rollback restores the backup");
+  check(write_text(nebula::path_join(install, kRecordFile),
+                   record_text(Record{std::string("1.0.0"),
+                                      std::vector<std::string>{"Nebula.exe", "mods/hello.txt"}},
+                               "installed"),
+                   error),
+        "uninstall record");
+  Options uninstall_options;
+  uninstall_options.install = install;
+  uninstall_options.uninstall = true;
+  check(uninstall(uninstall_options) == 0, "uninstall runs");
+  std::string gone;
+  check(!read_text(nebula::path_join(install, "Nebula.exe"), gone) &&
+            !read_text(nebula::path_join(install, kRecordFile), gone) &&
+            !read_text(hello_path, gone) && read_text(keep_path, kept_text) &&
+            kept_text == "kept\n",
+        "uninstall keeps the game folder");
+
   std::filesystem::remove_all(nebula::fs_path(root), ignored);
   if (failures != 0) {
     std::fprintf(stderr, "nebula-updater: %d selftest vector(s) failed\n", failures);
@@ -512,18 +618,6 @@ int selftest() {
   std::printf("nebula-updater: every vector passed\n");
   return 0;
 }
-
-struct Options {
-  std::string package;
-  std::string install;
-  std::string version;
-  std::string digest;
-  unsigned long wait_pid = 0;
-  bool backup = false;
-  bool repair = false;
-  bool rollback = false;
-  bool uninstall = false;
-};
 
 bool parse(int argc, char** argv, Options& options, bool& selftest_run, std::string& error) {
   for (int index = 1; index < argc; ++index) {
@@ -639,12 +733,19 @@ int apply(const Options& options) {
   }
 
   // 4. The replacement itself: one file at a time, and every one of them has
-  //    a copy on disk before the next one is touched.
+  //    a copy on disk before the next one is touched. A failure restores what
+  //    was already replaced, so the folder holds one complete launcher again.
   for (const std::string& file : staged) {
     const auto source = nebula::safe_join(staging, file);
     const auto target = nebula::safe_join(options.install, file);
-    if (!source || !target) return fail("a staged file cannot be read: " + file);
-    if (!move_file(*source, *target, error)) return fail(error);
+    if (!source || !target) {
+      restore(options.install, backup_record);
+      return fail("a staged file cannot be read: " + file);
+    }
+    if (!move_file(*source, *target, error)) {
+      restore(options.install, backup_record);
+      return fail(error);
+    }
   }
   std::printf("nebula-updater: %d file(s) replaced\n", static_cast<int>(staged.size()));
 
@@ -678,6 +779,7 @@ int apply(const Options& options) {
   current.files = staged;
   if (!write_text(nebula::path_join(options.install, kRecordFile),
                   record_text(current, "installed"), error)) {
+    restore(options.install, backup_record);
     return fail(error);
   }
   std::filesystem::remove_all(nebula::fs_path(staging), ignored);
@@ -786,8 +888,16 @@ int main(int argc, char** argv) {
       return 4;
     }
   }
-  if (options.uninstall) return uninstall(options);
-  if (options.rollback) return rollback(options);
-  if (options.repair) return repair(options);
-  return apply(options);
+  int status = 0;
+  if (options.uninstall) {
+    status = uninstall(options);
+  } else if (options.rollback) {
+    status = rollback(options);
+  } else if (options.repair) {
+    status = repair(options);
+  } else {
+    status = apply(options);
+  }
+  if (!options.uninstall) start_launcher(options.install);
+  return status;
 }

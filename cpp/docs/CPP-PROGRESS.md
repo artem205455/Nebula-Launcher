@@ -235,8 +235,8 @@ The Go and Wails launcher is kept, unchanged, in `Nebula-Launcher-Legacy`.
 | `Nebula.Auth.dll` | PKCE, the consumers authority, the token endpoints, the Xbox Live / XSTS / Minecraft chain, entitlement, profile, the loopback |
 | `Nebula.Skins.dll` | the Nebula Skins API: link start/poll, `/v1/me`, skins, capes, refresh, logout, `nebula.json` for the mod |
 | `Nebula.Minecraft.dll` | Java 8 discovery and install, Maven paths, argument templates, the 1.8.9 Forge install (Mojang's metadata, client jar, every library from two repositories, natives, assets, the Forge installer's own profile), OptiFine install/remove, `client.check`/`client.install`, `profile.remove`, the launch command line |
-| `Nebula.Core.dll` | `state`, `refresh`, `settings.*`, `account.*`, `skins.*`, `servers.*`, `profile.*`, `client.*`, `optifine.*`, `shell.open`, `update.check`/`update.apply`, `run.*`, the launch history with the game's own exit code and uptime, and the session renewal a launch needs |
-| `Nebula.UI.dll` | **Qt 6 Widgets**: Home, Versions, Servers, Skins, Settings; the graphite palette and blue/cyan accents of `cpp/design`; every control calls a `Nebula.Core` command; a build with no Qt carries the module as a refusal |
+| `Nebula.Core.dll` | `state`, `refresh`, `settings.*`, `account.*`, `skins.*`, `servers.*`, `profile.*`, `client.*`, `optifine.*`, `shell.open`, `update.check`/`update.apply`/`update.repair`/`update.rollback`/`update.uninstall`, `run.*`, the launch history with the game's own exit code and uptime, and the session renewal a launch needs |
+| `Nebula.UI.dll` | **Qt 6 Widgets**: Home, Versions, Servers, Skins, Settings; the graphite palette and blue/cyan accents of `cpp/design`; every control calls a `Nebula.Core` command; the Launcher page carries the recovery controls (repair, roll back, uninstall), and the window closes when Core emits `core:quit`; a build with no Qt carries the module as a refusal |
 | `NebulaUpdater.exe` | SHA-256 of the package, staging that is never the installation, a copy of every replaced file, a restore when a write fails, the retired-file sweep, `--repair`, `--rollback`, `--uninstall`, `--selftest` |
 
 ## How the window talks to the launcher
@@ -256,12 +256,37 @@ action that changed the disk. The events are `core:state`, `core:progress`,
 through `Nebula.Network` (which checks the SHA-256), finds
 `NebulaUpdater.exe` in the install folder, and starts it with `--package
 <cache>\nebula-launcher-<version>.zip --install <install> --version <version>
---sha256 <sha256> --wait-pid <launcher pid>`. The updater waits for the launcher
-to exit, verifies the package again, unpacks it into `<install>\.nebula-staging`,
-copies every file it will replace into `<install>\.nebula-backup`, moves each
-staged file into place, removes the files the previous version had and this one
-does not, and writes `<install>\.nebula-update.json`. On the first failed move it
-puts the backup back, and the launcher starts at the version it had.
+--wait-pid <launcher pid>`. The updater waits for the launcher to exit, verifies
+the package again, unpacks it into `<install>\.nebula-staging`, copies every
+file it will replace into `<install>\.nebula-backup`, moves each staged file into
+place, removes the files the previous version had and this one does not, and
+writes `<install>\.nebula-update.json`. On the first failed move it puts the
+backup back and starts the launcher again at the version it had; a successful
+update starts the new launcher.
+
+The recovery commands use the same updater and the same handoff:
+
+* `update.repair {url?, sha256?, size?, version?}` — without arguments it uses
+  the package the last signed launcher check named; a machine with no check gets
+  the sentence "repair needs the signed launcher package: check for a launcher
+  update first". The package is downloaded and verified, then
+  `NebulaUpdater.exe --repair --package <zip> --version <version> --sha256
+  <sha256> --wait-pid <pid>` rewrites only the files that do not match and
+  starts the launcher again.
+* `update.rollback` — refused before the window closes when
+  `<install>\.nebula-backup\backup.json` is absent; otherwise
+  `NebulaUpdater.exe --rollback --wait-pid <pid>` restores the backup and
+  starts the launcher again.
+* `update.uninstall` — refused when `<install>\.nebula-update.json` is absent;
+  otherwise `NebulaUpdater.exe --uninstall --wait-pid <pid>` removes the files
+  the record names and the record, keeping the game folder, and does not start
+  the launcher again.
+
+The window subscribes to `core:quit`: Core emits it with `{"restart":true}` for
+an apply, repair or rollback and with `{"restart":false}` for an uninstall, and
+the window closes on the Qt thread (`QMetaObject::invokeMethod`), which is what
+lets the waiting updater touch the running files. `NebulaUpdater.exe --selftest`
+proves repair, rollback and uninstall on the Linux runner as well as on Windows.
 
 ## The window and Java 8, at `dd35122`
 
@@ -279,7 +304,7 @@ which is why four cards were squeezed until their text was clipped.
 | Versions | the 1.8.9-forge profile with `prepare`, `client.install`, `refresh` and `remove`; OptiFine install from the player's own file, remove, the official page; what is on disk |
 | Servers | add, remove and one Server List Ping for every favourite, with each server's own players, version and latency |
 | Skins | link start and poll, cancel, disconnect, refresh, a PNG chosen from disk, upload classic or slim, delete, the texture history |
-| Settings | the game folder, Java 8 (install, choose, find again), the client check, memory, the game window, the JVM arguments (refused when they carry a class path), animations, the launcher's own update, the logs, the installation record, start anyway, and the versions |
+| Settings | the game folder, Java 25 (install, choose, find again), the client check, memory, the game window, the JVM arguments (refused when they carry a class path), animations, the launcher's own update, the recovery controls (repair the installation, roll back the last update, uninstall the launcher), the logs, the installation record, start anyway, and the versions |
 
 Java 8 was the one facility that existed and was never used. `Nebula.Minecraft`
 `java.install` downloads Adoptium's Windows x64 JRE, checks the SHA-256 Adoptium

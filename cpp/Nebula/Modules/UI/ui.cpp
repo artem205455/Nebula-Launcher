@@ -42,6 +42,7 @@
 #include <QtCore/QAbstractAnimation>
 #include <QtCore/QEasingCurve>
 #include <QtCore/QEvent>
+#include <QtCore/QMetaObject>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QPointF>
@@ -1185,6 +1186,62 @@ class LauncherWindow final : public QMainWindow {
                    ",\"sha256\":" + nebula::json_quote(package->string_or("sha256")) +
                    ",\"size\":" + std::to_string(package->integer_or("size", 0)) +
                    ",\"version\":" + nebula::json_quote(client->string_or("version")) + "}");
+  }
+
+  // Repair rewrites the launcher files that do not match the signed release the
+  // last check named. Without a check there is no verified package to repair
+  // from, so the check is asked for first and the page says so instead of
+  // refusing with a sentence about a digest the launcher does not have yet.
+  void repair_launcher() {
+    const JsonValue* info = node("update").get("launcher");
+    const JsonValue* package =
+        info != nullptr && info->is_object() ? info->get("package") : nullptr;
+    if (package == nullptr || !package->is_object() || package->string_or("url").empty()) {
+      if (act("update.check", "{\"component\":\"launcher\"}")) {
+        statusBar()->showMessage(
+            "checking the launcher release: press Repair again when it is listed", 8000);
+      }
+      return;
+    }
+    if (QMessageBox::question(this, "Repair the installation",
+                              "Write the launcher files that do not match the signed release "
+                              "again?\n\nThe launcher closes while NebulaUpdater.exe repairs "
+                              "it, and starts again afterwards. Worlds, mods, screenshots "
+                              "and the game folder are not touched.") != QMessageBox::Yes) {
+      return;
+    }
+    act("update.repair",
+        "{\"url\":" + nebula::json_quote(package->string_or("url")) +
+            ",\"sha256\":" + nebula::json_quote(package->string_or("sha256")) +
+            ",\"size\":" + std::to_string(package->integer_or("size", 0)) +
+            ",\"version\":" + nebula::json_quote(info->string_or("latest")) + "}");
+  }
+
+  // Roll back puts the backup NebulaUpdater.exe kept before the last update
+  // back. Core refuses before the window closes when there is no backup, so
+  // the sentence is shown instead of a launcher that disappears for nothing.
+  void rollback_launcher() {
+    if (QMessageBox::question(this, "Roll back the launcher",
+                              "Put the backup from the last launcher update back in place?"
+                              "\n\nThe launcher closes while NebulaUpdater.exe restores it, "
+                              "and starts again afterwards.") != QMessageBox::Yes) {
+      return;
+    }
+    act("update.rollback", "{}");
+  }
+
+  // Uninstall removes the launcher's own files and the record, and keeps the
+  // game folder: worlds, mods, screenshots and the client's settings are never
+  // a target. The launcher does not start again after this.
+  void uninstall_launcher() {
+    if (QMessageBox::question(this, "Uninstall the launcher",
+                              "Close Nebula and remove its own files — Nebula.exe, the "
+                              "modules and the update record?\n\nThe game folder, worlds, "
+                              "mods, screenshots and the client's settings are not touched. "
+                              "Nebula does not start again after this.") != QMessageBox::Yes) {
+      return;
+    }
+    act("update.uninstall", "{}");
   }
 
   // A Java runtime the player picked themselves. It is checked by starting it:
@@ -2359,6 +2416,37 @@ class LauncherWindow final : public QMainWindow {
         card_row("Version", "Launcher releases ship apart from the client", launcher_control));
     launcher_page_layout->addWidget(launcher);
 
+    // --- recovery ----------------------------------------------------------
+    auto* recovery = card();
+    auto* recovery_layout = new QVBoxLayout(recovery);
+    recovery_layout->setContentsMargins(16, 14, 16, 14);
+    recovery_layout->setSpacing(8);
+    recovery_layout->addWidget(text_label("RECOVERY", "eyebrow"));
+    recovery_layout->addWidget(
+        text_label("Repair writes back the launcher files that do not match the last signed "
+                   "release. Roll back puts the backup from the last update back. Uninstall "
+                   "removes the launcher's own files and the update record, keeping the game "
+                   "folder — worlds, mods and screenshots. The launcher closes while "
+                   "NebulaUpdater.exe works.",
+                   "hint", true));
+    auto* recovery_actions = new QHBoxLayout();
+    recovery_actions->setSpacing(6);
+    auto* repair_button = button("Repair the installation");
+    QObject::connect(repair_button, &QPushButton::clicked, this, [this] { repair_launcher(); });
+    auto* rollback_button = button("Roll back the last update");
+    QObject::connect(rollback_button, &QPushButton::clicked, this,
+                     [this] { rollback_launcher(); });
+    auto* uninstall_button = button("Uninstall the launcher");
+    uninstall_button->setProperty("danger", true);
+    QObject::connect(uninstall_button, &QPushButton::clicked, this,
+                     [this] { uninstall_launcher(); });
+    recovery_actions->addWidget(repair_button);
+    recovery_actions->addWidget(rollback_button);
+    recovery_actions->addWidget(uninstall_button);
+    recovery_actions->addStretch(1);
+    recovery_layout->addLayout(recovery_actions);
+    launcher_page_layout->addWidget(recovery);
+
     // --- diagnostics ------------------------------------------------------
     auto* advanced = card();
     auto* advanced_layout = new QVBoxLayout(advanced);
@@ -2606,6 +2694,12 @@ class UI final : public nebula::Module {
     };
     LauncherWindow window(call, [] {});
     window.show();
+    // Core asks the window to close when NebulaUpdater.exe is about to replace
+    // or remove the files that are running: the updater waits for this process
+    // to exit before it touches them, so a window that never closed would
+    // leave the update waiting. The queued call closes the window on this
+    // thread after the command that emitted the event has returned.
+    void* subscription = host().subscribe("core:quit", &UI::core_quit, &window);
 
     // The window reads the state Core publishes: its own poll is what keeps the
     // bar moving while a preparation runs, and every action refreshes it.
@@ -2613,8 +2707,15 @@ class UI final : public nebula::Module {
     const auto document = nebula::parse_json(state, nullptr);
     if (document && document->is_object()) window.apply_state(*document);
     application.exec();
+    host().unsubscribe(subscription);
     out = "{\"closed\":true}";
     return NEBULA_OK;
+  }
+
+  static void NEBULA_CALL core_quit(void* user, NebulaStr, NebulaStr) {
+    auto* window = static_cast<LauncherWindow*>(user);
+    if (window == nullptr) return;
+    QMetaObject::invokeMethod(window, [window] { window->close(); }, Qt::QueuedConnection);
   }
 
   std::string state_json() {
