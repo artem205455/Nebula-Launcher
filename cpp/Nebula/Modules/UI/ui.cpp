@@ -1170,8 +1170,10 @@ class LauncherWindow final : public QMainWindow {
     }
     const JsonValue* client = node("update").get("client");
     const JsonValue* package = package_of();
+    const std::string latest =
+        client != nullptr && client->is_object() ? client->string_or("latest") : std::string();
     if (client == nullptr || package == nullptr || !package->is_object() ||
-        package->string_or("url").empty()) {
+        package->string_or("url").empty() || latest.empty()) {
       const JsonValue* info = client != nullptr ? client->get("message") : nullptr;
       statusBar()->showMessage(
           info != nullptr && info->is_string()
@@ -1185,7 +1187,7 @@ class LauncherWindow final : public QMainWindow {
                "{\"url\":" + nebula::json_quote(package->string_or("url")) +
                    ",\"sha256\":" + nebula::json_quote(package->string_or("sha256")) +
                    ",\"size\":" + std::to_string(package->integer_or("size", 0)) +
-                   ",\"version\":" + nebula::json_quote(client->string_or("version")) + "}");
+                   ",\"version\":" + nebula::json_quote(latest) + "}");
   }
 
   // Repair rewrites the launcher files that do not match the signed release the

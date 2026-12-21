@@ -3279,14 +3279,36 @@ class Core final : public nebula::Module {
       return {};
     }
     if (step == "client") {
-      // Play owns the complete first-run path. It verifies the signed release,
-      // checks the installed jar against its jar digest, and downloads the
-      // package when it is missing, damaged or behind the stable release.
+      // Play owns the complete first-run path. A healthy installed client is
+      // what an offline player has: when the release host cannot be reached,
+      // it is enough to launch what is on disk. Otherwise the signed release
+      // is verified, the installed jar is checked against its jar digest, and
+      // the package is downloaded when it is missing, damaged or behind the
+      // stable release.
+      std::string installed_version = nebula::trim(launch_args_.string_or("clientVersion"));
+      std::string installed_digest =
+          nebula::lower(nebula::trim(launch_args_.string_or("clientSha256")));
+      bool healthy = false;
+      if (!installed_version.empty() && nebula::is_hex_digest(installed_digest)) {
+        std::string check_answer;
+        std::string check_error;
+        if (module_call("Nebula.Minecraft", "client.check",
+                        "{\"gameDir\":" + nebula::json_quote(game_dir) +
+                            ",\"version\":" + nebula::json_quote(installed_version) +
+                            ",\"sha256\":" + nebula::json_quote(installed_digest) + "}",
+                        check_answer, check_error) == NEBULA_OK) {
+          const auto check = nebula::parse_json(check_answer, nullptr);
+          healthy = check && check->bool_or("healthy", false);
+        }
+      }
       JsonValue release_args = object_value();
       set_field(release_args, "component", text_value("client"));
       std::string release_text;
       std::string release_error;
-      if (update_check_now(release_args, release_text, release_error) != NEBULA_OK) {
+      const int32_t release_status =
+          update_check_now(release_args, release_text, release_error);
+      if (release_status != NEBULA_OK) {
+        if (release_status == NEBULA_E_NETWORK && healthy) return {};
         failure = release_error.empty() ? "the signed client release could not be checked"
                                         : release_error;
         return failure;
@@ -3311,23 +3333,6 @@ class Core final : public nebula::Module {
                       ? release->string_or("message", "the signed client release has no usable package")
                       : "the signed client release is not a valid document";
         return failure;
-      }
-
-      std::string installed_version = nebula::trim(launch_args_.string_or("clientVersion"));
-      std::string installed_digest =
-          nebula::lower(nebula::trim(launch_args_.string_or("clientSha256")));
-      bool healthy = false;
-      if (!installed_version.empty() && nebula::is_hex_digest(installed_digest)) {
-        std::string check_answer;
-        std::string check_error;
-        if (module_call("Nebula.Minecraft", "client.check",
-                        "{\"gameDir\":" + nebula::json_quote(game_dir) +
-                            ",\"version\":" + nebula::json_quote(installed_version) +
-                            ",\"sha256\":" + nebula::json_quote(installed_digest) + "}",
-                        check_answer, check_error) == NEBULA_OK) {
-          const auto check = nebula::parse_json(check_answer, nullptr);
-          healthy = check && check->bool_or("healthy", false);
-        }
       }
 
       const bool update_available = release->bool_or("available", false);
@@ -3458,11 +3463,26 @@ class Core final : public nebula::Module {
       failure = "the launch command carries no arguments";
       return failure;
     }
-    std::string command = line;
-    STARTUPINFOA startup{};
+    // The log carries the command line with the session token redacted: the
+    // window's checklist and a bug report need the class path and the flags,
+    // and the redacted form is the one Nebula.Minecraft built for the log.
+    const JsonValue* logged = document->get("log");
+    if (logged != nullptr && logged->is_array()) {
+      std::string logged_line;
+      for (const JsonValue& argument : logged->array) {
+        if (!argument.is_string()) continue;
+        if (!logged_line.empty()) logged_line += ' ';
+        logged_line += quote_argument(argument.text);
+      }
+      if (!logged_line.empty()) host().info("launch: " + logged_line);
+    }
+    const std::wstring wide = to_wide(line);
+    std::vector<wchar_t> command(wide.begin(), wide.end());
+    command.push_back(L'\0');
+    STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
-    if (!CreateProcessA(nullptr, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr,
+    if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr,
                         &startup, &process)) {
       failure = "the game cannot be started (error " + std::to_string(GetLastError()) + ")";
       return failure;
