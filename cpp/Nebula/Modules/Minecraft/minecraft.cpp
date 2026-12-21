@@ -1815,6 +1815,11 @@ class Minecraft final : public nebula::Module {
     if (int32_t status = ensure_stein(game_dir, profile, error); status != NEBULA_OK) {
       return status;
     }
+    // Stein's official installer is given `--mods keep`, and its Loader,
+    // Bridge and GFX belong in libraries/ and the runtime: anything it (or an
+    // older launcher) put in mods/ under those names is removed again before
+    // the class path is built, while the player's own mods stay as they are.
+    remove_separate_mods(game_dir);
 
     stage("libraries");
     std::vector<std::string> classpath;
