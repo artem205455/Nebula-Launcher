@@ -22,7 +22,7 @@ rewrite. The two are independent: no file is shared and neither builds the other
 | `Nebula.Storage.dll` | `launcher.json`, `servers.json`, the client and installation records, file commands confined to the launcher's folders, atomic writes, cache clear, vault forwarded to Security. |
 | `Nebula.Auth.dll` | PKCE, the consumers authority, the token endpoints, the Xbox Live / XSTS / Minecraft chain with the entitlement and the profile, the 127.0.0.1 loopback. |
 | `Nebula.Skins.dll` | the Nebula Skins API (`docs/CONTRACT-SKINS.md`): a Nebula Account's sign-in, link start and poll, `/v1/me`, skins, capes, refresh, logout, and the `nebula.json` the mod reads. |
-| `Nebula.Minecraft.dll` | Java 25 discovery and install, Maven coordinate paths, argument templates, the whole Minecraft 1.8.9 + Stein Loader installation through Stein's official installer (`SteinLoader-Installer.jar`, SHA-256 pinned, run with `--cli` on its own Java 25 runtime), the 1.8.9-SteinLoader profile, `client.check`/`client.install` for the embedded `versions/1.8.9-SteinLoader/nebula/NebulaClient.steinmod`, its extracted Stein Loader boot ahead of `steinloader.jar`, `profile.remove`, the launch command line with `dev.xavier.stein.bridge.launch.Main` and Stein GFX over OpenGL. |
+| `Nebula.Minecraft.dll` | Java 25 discovery and install, Maven coordinate paths, argument templates, the whole Minecraft 1.8.9 + Stein Loader installation through Stein's official installer (`SteinLoader-Installer.jar`, SHA-256 pinned, run with `--cli` on its own Java 25 runtime), the 1.8.9-SteinLoader profile, `client.check`/`client.install` for the embedded `versions/1.8.9-SteinLoader/nebula/NebulaClient.jar`, its extracted Stein Loader boot ahead of `steinloader.jar`, `profile.remove`, the launch command line with `dev.xavier.stein.bridge.launch.Main` and Stein GFX over OpenGL. |
 | `Nebula.Core.dll` | the coordinator: one state document for the window, the settings, the Microsoft and Nebula accounts with their sessions in the vault, Nebula Skins, the favourites, the five-step run with its progress and cancellation, the launch history, and the handover to the updater. |
 | `Nebula.UI.dll` | the window, on **Qt 6 Widgets**: a painted rail, Home, Versions, Servers, Skins and Settings, the graphite palette and blue/cyan accents of `cpp/design`, grids that reflow with the window, and every control calling a `Nebula.Core` command — Java 25 has its own install button in the window |
 | `NebulaUpdater.exe` | the launcher's own replacement: SHA-256 of the package, staging, a copy of every replaced file, a restore when a write fails, the retired-file sweep, `--repair`, `--rollback`, `--uninstall`, `--selftest`. |
@@ -52,7 +52,7 @@ The game starts on `dev.xavier.stein.bridge.launch.Main` with
 `-Dsteinbridge.gfx.api=opengl`, `--enable-native-access=ALL-UNNAMED` and the
 launcher profile's ZGC heap policy. Nebula Client is **embedded in the Stein
 runtime**, not installed in `mods/`:
-`versions/1.8.9-SteinLoader/nebula/NebulaClient.steinmod`, with its Stein
+`versions/1.8.9-SteinLoader/nebula/NebulaClient.jar`, with its Stein
 Loader `Boot` extracted to `versions/1.8.9-SteinLoader/nebula/boot` and placed
 first on the class path, ahead of `steinloader.jar`. That Boot implements Stein
 Loader's built-in `ModSource` and adds the client as a built-in mod. Stein

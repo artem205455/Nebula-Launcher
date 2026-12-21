@@ -92,11 +92,13 @@ const char kSteinProfileName[] = "Stein Loader 1.8.9";
 const char kSteinInstallManifest[] = "stein-loader-install.json";
 const char kSteinRuntimeMark[] = "stein-runtime.txt";
 const char kClientModFile[] = "NebulaClient.steinmod";
+const char kClientRuntimeFile[] = "NebulaClient.jar";
 // Nebula Client is a built-in component of the Stein runtime, not a file in
-// the game's mods folder. The launcher puts the published .steinmod inside
-// the runtime version folder, extracts its Stein Loader Boot class into a
-// directory ahead of steinloader.jar, and that Boot adds the embedded client
-// to the Loader's built-in mods. mods/ belongs to the player.
+// the game's mods folder. The launcher installs the published .steinmod
+// inside the runtime version folder as NebulaClient.jar, extracts its Stein
+// Loader Boot class into a directory ahead of steinloader.jar, and that Boot
+// adds the embedded client to the Loader's built-in mods. mods/ belongs to
+// the player.
 const char kClientDir[] = "nebula";
 const char kClientBootDir[] = "boot";
 const char kClientBootExtract[] = "boot-extract";
@@ -108,7 +110,7 @@ const char kClientBootResult[] = "dev/xavier/stein/loader/Boot$Result.class";
 std::string client_embedded_relative() {
   return nebula::path_join(
       nebula::path_join(nebula::path_join("versions", kSteinProfile), kClientDir),
-      kClientModFile);
+      kClientRuntimeFile);
 }
 
 // The client version the launcher used to copy into mods/: it is the launcher's
@@ -1614,7 +1616,7 @@ class Minecraft final : public nebula::Module {
                             std::string& boot, std::string& error) const {
     boot.clear();
     const std::string nebula_dir = nebula::path_join(version_dir, kClientDir);
-    const std::string client = nebula::path_join(nebula_dir, kClientModFile);
+    const std::string client = nebula::path_join(nebula_dir, kClientRuntimeFile);
     if (!file_exists(client)) {
       return true;
     }
@@ -2303,6 +2305,7 @@ class Minecraft final : public nebula::Module {
                         std::string(kClientModFile) == "NebulaClient.steinmod";
     const bool embedded = std::string(kClientDir) == "nebula" &&
                           std::string(kClientBootDir) == "boot" &&
+                          std::string(kClientRuntimeFile) == "NebulaClient.jar" &&
                           std::string(kClientBootClass) ==
                               "dev/xavier/stein/loader/Boot.class" &&
                           std::string(kClientBootResult) ==
