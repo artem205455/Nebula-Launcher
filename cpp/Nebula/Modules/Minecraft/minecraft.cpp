@@ -363,15 +363,6 @@ bool refused_jvm_argument(std::string_view argument) {
   return false;
 }
 
-void set_field(JsonValue& object, std::string_view key, JsonValue value) {
-  for (auto& field : object.object) {
-    if (field.first != key) continue;
-    field.second = std::move(value);
-    return;
-  }
-  object.object.emplace_back(std::string(key), std::move(value));
-}
-
 JsonValue string_value(std::string text) {
   JsonValue value;
   value.kind = JsonValue::Kind::String;
@@ -1301,7 +1292,7 @@ class Minecraft final : public nebula::Module {
       return NEBULA_E_INTEGRITY;
     }
     const auto document = nebula::parse_json(text, nullptr);
-    if (document == nullptr || !stein_profile_ok(*document)) {
+    if (!document || !stein_profile_ok(*document)) {
       error = "the 1.8.9-SteinLoader profile is not the one Stein Loader publishes";
       return NEBULA_E_INTEGRITY;
     }
