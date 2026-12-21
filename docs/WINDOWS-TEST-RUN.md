@@ -77,7 +77,6 @@ answer, not a failed check.
 | In the game | The Nebula main menu, `RSHIFT` for the ClickGUI, `RCONTROL` for the HUD editor, settings that survive a relaunch | what did not appear |
 | Quit the game | Home names the last launch, its mode, client, exit code and duration | the values |
 | **Update the launcher** | `NebulaUpdater.exe` starts, the launcher exits, the files are replaced, and it starts at the new version | whether it started again, and `.nebula-update.json` |
-| Interrupt an update (kill it while `NebulaUpdater.exe` runs) | The next start is the version it had, with `.nebula-backup` still there | the files that were left |
 | Skins | Connect, the code, `/v1/me`, set a skin, a cape, remove, disconnect | the answer the Skins service gave |
 | OptiFine (Forge + OptiFine) | Save the jar from `optifine.net/downloads`, **Choose the file**, then **Play**; a jar put in `mods/` by hand is left alone in plain Forge mode | the file it accepted or refused |
 | Servers | Add a favourite, **Check all**, the player count and latency of each | the answer for a server that is offline |
