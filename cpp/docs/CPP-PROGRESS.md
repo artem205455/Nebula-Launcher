@@ -39,7 +39,7 @@ manifest, package and `SHA256SUMS`), `actionlint` and `gitleaks`.
 
 Nebula Client is no longer installed in the game's `mods/` folder. The launcher
 installs the published `.steinmod` inside the Stein runtime,
-`versions/1.8.9-SteinLoader/nebula/NebulaClient.steinmod`, and extracts the
+`versions/1.8.9-SteinLoader/nebula/NebulaClient.jar`, and extracts the
 client's Stein Loader Boot (`dev/xavier/stein/loader/Boot.class` and
 `Boot$Result.class`) into `versions/1.8.9-SteinLoader/nebula/boot`.
 

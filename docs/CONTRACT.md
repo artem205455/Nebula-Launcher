@@ -124,7 +124,7 @@ existing installation without touching anything else.
 ├── saves/ screenshots/ options.txt   the game's, and the player's
 └── versions/1.8.9-SteinLoader/    Stein Loader's own profile and patched 1.8.9 jar
     ├── nebula/
-    │   ├── NebulaClient.steinmod  the embedded client, installed by the launcher
+    │   ├── NebulaClient.jar      the embedded client, installed by the launcher
     │   └── boot/                  its Stein Loader Boot, extracted ahead of steinloader.jar
     └── runtime/                   Java 25
 ```
@@ -143,7 +143,7 @@ The launcher downloads it, verifies its SHA-256 against the signed manifest,
 reads and checks its `steinmod.json` (`id: nebula`, the entry class, the version)
 and its embedded Stein Loader Boot before writing a byte, installs it inside the
 Stein runtime as
-`<gamedir>/versions/1.8.9-SteinLoader/nebula/NebulaClient.steinmod`, and writes
+`<gamedir>/versions/1.8.9-SteinLoader/nebula/NebulaClient.jar`, and writes
 the record from the installed file. `mc.prepare` extracts the Boot classes to
 `<gamedir>/versions/1.8.9-SteinLoader/nebula/boot` and puts that directory
 first on the game's class path, ahead of `steinloader.jar`; there the runtime's
@@ -162,7 +162,7 @@ installer, not a hope.
 | What | Who applies it | What it touches |
 | --- | --- | --- |
 | The launcher | the launcher itself (`launcher-manifest.json`) | files inside `<install dir>`; the running `Nebula.exe` is renamed aside and swept next start |
-| The client | the launcher (`client-manifest.json`) | `versions/1.8.9-SteinLoader/nebula/NebulaClient.steinmod`, its `boot/`, `.nebula/client.json` |
+| The client | the launcher (`client-manifest.json`) | `versions/1.8.9-SteinLoader/nebula/NebulaClient.jar`, its `boot/`, `.nebula/client.json` |
 | Minecraft / Stein Loader / assets | the launcher, from Mojang's metadata and Stein's official installer | `libraries/`, `assets/`, `versions/1.8.9-SteinLoader/` |
 
 Nothing else is a target. `config/`, `saves/`, `screenshots/`, `options.txt` and
