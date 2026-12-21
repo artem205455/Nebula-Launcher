@@ -1,10 +1,11 @@
 // The Nebula icon: decode the installer's original PNG and write a multi-frame
 // ICO for both Windows executables.
 //
-// The picture is never redrawn here. The PNG is the 1024x1024 mark the installer
-// ships; this tool only resamples it with an area average to the sizes Windows
-// uses for Explorer, the taskbar and the large-icon view. Frames are PNGs,
-// which Windows 10 and 11 read at any of these sizes. The inflate is the same
+// The picture is never redrawn here. The PNG is the product's mark (the
+// launcher's 1360x1157 mark is padded with transparent pixels to a square);
+// this tool only resamples it with an area average to the sizes Windows uses
+// for Explorer, the taskbar and the large-icon view. Frames are PNGs, which
+// Windows 10 and 11 read at any of these sizes. The inflate is the same
 // vendored puff.c the launcher uses for ZIP entries: no new dependency.
 //
 //   nebula-icon --src <logo.png> --out <app.ico>
@@ -119,8 +120,8 @@ bool decode_png(const std::string& path, Png& image, std::string& error) {
     error = path + " is not an 8-bit non-interlaced RGB/RGBA PNG";
     return false;
   }
-  if (image.width != image.height || image.width < kSizes.back()) {
-    error = path + " is not a square of at least 256px";
+  if (image.width < kSizes.back() || image.height < kSizes.back()) {
+    error = path + " is smaller than 256px";
     return false;
   }
   const int channels = colour_type == 6 ? 4 : 3;
@@ -170,6 +171,26 @@ bool decode_png(const std::string& path, Png& image, std::string& error) {
     }
   }
   return true;
+}
+
+// Pads a non-square mark with transparent pixels to a square canvas, centred
+// and without scaling: the icon keeps the mark's own proportions. The original
+// PNG is never redrawn; only the transparent margin is added around it.
+Png pad_to_square(const Png& image) {
+  if (image.width == image.height) return image;
+  Png square;
+  square.width = std::max(image.width, image.height);
+  square.height = square.width;
+  square.rgba.assign(size_t(square.width) * square.height * 4, 0);
+  const int offset_x = (square.width - image.width) / 2;
+  const int offset_y = (square.height - image.height) / 2;
+  for (int y = 0; y < image.height; ++y) {
+    const uint8_t* src = image.rgba.data() + size_t(y) * image.width * 4;
+    uint8_t* dst = square.rgba.data() +
+                   (size_t(y + offset_y) * square.width + offset_x) * 4;
+    std::copy(src, src + size_t(image.width) * 4, dst);
+  }
+  return square;
 }
 
 // Alpha-weighted area average: transparent edges survive, and no dark fringe
@@ -289,8 +310,9 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "nebula-icon: %s\n", error.c_str());
     return 1;
   }
+  Png square = pad_to_square(image);
   std::vector<std::vector<uint8_t>> frames;
-  for (int size : kSizes) frames.push_back(encode_png(rescale(image, size), size));
+  for (int size : kSizes) frames.push_back(encode_png(rescale(square, size), size));
 
   std::vector<uint8_t> ico(6 + 16 * frames.size(), 0);
   ico[2] = 1;  // type: icon

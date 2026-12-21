@@ -59,6 +59,10 @@ constexpr size_t kMaxJvmArgumentChars = 800;
 
 const char kForgeTweakClass[] = "net.minecraftforge.fml.common.launcher.FMLTweaker";
 const char kLaunchMainClass[] = "net.minecraft.launchwrapper.Launch";
+// Stein GFX draws the Nebula interface over OpenGL, the primary graphics API.
+// The launch carries the choice explicitly, so a saved Vulkan preference in
+// the Stein video options cannot switch the game away from OpenGL.
+const char kSteinGfxOpenGL[] = "-Dsteinbridge.gfx.api=opengl";
 
 // Everything the install talks to. All of it is official, public and HTTPS, and
 // every one of these addresses is the Go launcher's own (internal/config).
@@ -733,6 +737,7 @@ class Minecraft final : public nebula::Module {
     }
 
     std::vector<std::string> jvm_arguments;
+    bool gfx_api_chosen = false;
     const JsonValue* jvm_value = args.get("jvmArgs");
     if (jvm_value != nullptr && jvm_value->is_array()) {
       size_t total = 0;
@@ -750,6 +755,7 @@ class Minecraft final : public nebula::Module {
           error = "a JVM argument may not name the class path or the jar: " + entry.text;
           return NEBULA_E_ARGUMENT;
         }
+        if (entry.text.rfind("-Dsteinbridge.gfx.api=", 0) == 0) gfx_api_chosen = true;
         jvm_arguments.push_back(entry.text);
       }
     }
@@ -757,6 +763,9 @@ class Minecraft final : public nebula::Module {
     std::vector<std::string> command;
     command.push_back(java);
     command.push_back("-Xmx" + std::to_string(memory) + "M");
+    // OpenGL is the product's graphics API: every launch names it, unless the
+    // caller already chose one explicitly.
+    if (!gfx_api_chosen) command.push_back(kSteinGfxOpenGL);
     const std::string natives = args.string_or("nativesDir");
     if (!natives.empty()) command.push_back("-Djava.library.path=" + natives);
     for (const std::string& argument : jvm_arguments) command.push_back(argument);

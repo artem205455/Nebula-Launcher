@@ -1,6 +1,6 @@
 name: cpp
 
-# The C++ rewrite, built and tested on the project's own Debian 13 x64 runner.
+# The C++ rewrite, built and tested on GitHub-hosted ubuntu-latest runners.
 #
 #   test   native GCC build, CTest, the manifest the release tool writes, and
 #          `Nebula --selftest`, which loads Nebula.Security through the C ABI
@@ -9,10 +9,10 @@ name: cpp
 #          exports of every DLL checked by objdump and the manifest written
 #          against the Windows files
 #
-# No GitHub-hosted runner, and no Qt yet: these are the bootstrap, the engine,
-# the shared layer and the modules that do not link Qt. This repository holds
-# only the C++ project; the Go and Wails launcher is kept, unchanged, in
-# artem205455/Nebula-Launcher-Legacy, with its own Go CI.
+# The jobs install the toolchain they need (cmake, g++, mingw-w64, Qt 6 through
+# aqtinstall) on the hosted runner; no self-hosted runner is required. This
+# repository holds only the C++ project; the Go and Wails launcher is kept,
+# unchanged, in artem205455/Nebula-Launcher-Legacy, with its own Go CI.
 on:
   push:
     branches: [main]
@@ -31,7 +31,7 @@ concurrency:
 jobs:
   test:
     name: test
-    runs-on: [self-hosted, linux, x64]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -114,7 +114,7 @@ jobs:
 
   build:
     name: build
-    runs-on: [self-hosted, linux, x64]
+    runs-on: ubuntu-latest
     needs: test
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -144,6 +144,23 @@ jobs:
             echo "CROSS_OBJDUMP=$objdump_bin" >> "$GITHUB_ENV"
             "$cxx" --version | head -1
             exit 0
+          fi
+
+          # Ubuntu's hosted image has no mingw by default, and its passwordless
+          # sudo can install the distribution's own mingw-w64 package.
+          if command -v sudo >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
+            export DEBIAN_FRONTEND=noninteractive
+            sudo apt-get update -qq || true
+            sudo apt-get install -y -qq mingw-w64 || true
+            if cxx=$(pick x86_64-w64-mingw32-g++ x86_64-w64-mingw32-g++-posix x86_64-w64-mingw32-g++-win32); then
+              cc=$(pick x86_64-w64-mingw32-gcc x86_64-w64-mingw32-gcc-posix x86_64-w64-mingw32-gcc-win32)
+              objdump_bin=$(pick x86_64-w64-mingw32-objdump)
+              echo "CROSS_CC=$cc" >> "$GITHUB_ENV"
+              echo "CROSS_CXX=$cxx" >> "$GITHUB_ENV"
+              echo "CROSS_OBJDUMP=$objdump_bin" >> "$GITHUB_ENV"
+              "$cxx" --version | head -1
+              exit 0
+            fi
           fi
 
           folder="$RUNNER_TEMP/mingw"
@@ -531,7 +548,10 @@ jobs:
           echo "SHA256SUMS names $(wc -l < SHA256SUMS) shipped files:"
           cat SHA256SUMS
 
+      # The build has already passed every check by this point; a storage quota
+      # on the account must not turn that into a failed build.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        continue-on-error: true
         with:
           name: nebula-cpp-windows
           path: |
