@@ -72,7 +72,7 @@ Statuses: **done**; **partial** — the code exists but a listed part does not;
 | --- | --- | --- | --- | --- |
 | Installed client status and jar | `internal/client/client.go` | `Nebula.Minecraft` `client.check`, `Nebula.Core` `discover_client` | done | CI |
 | Install a published package, record it | `internal/client/client.go` | `Nebula.Minecraft` `client.install`, `Nebula.Storage` `record.save` | done | CI (Win build), manual |
-| Integrity pass over the package's files | `internal/install/integrity.go`, `client.Verify` | `Nebula.Minecraft` `check_files`: every file of `nebula-files.json` hashed, with missing, changed, extra, an unreadable manifest and a path outside the game folder told apart; `Nebula.Core` carries the counts and the sentence | done | CI (six vectors in `selftest`), manual |
+| Integrity pass: embedded jar and separate files | `internal/install/integrity.go`, `client.Verify` | `Nebula.Minecraft` `client.check`: the embedded jar digest, and Nebula/Stein files in `mods/` reported as extra; `Nebula.Core` carries the counts and the sentence | done | CI (`client-check` and `mods-clean` vectors in `selftest`), manual |
 | "Start anyway" after a mismatch | `app.go` (`ForceStart`) | `Nebula.Core` settings `skipIntegrity`, the window's banner | done | Win, manual |
 | Install record (`<gamedir>/.nebula/client.json`) | `internal/install/state.go` | `Nebula.Storage` `record.load/save`, `Nebula.Minecraft` `client.install` | done | CI |
 

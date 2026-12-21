@@ -515,8 +515,9 @@ struct Options {
 };
 
 // The modes below are defined after the selftest that runs them: the selftest
-// is the check CI runs on every build, so it proves repair, rollback and
-// uninstall on the Linux runner as well as on Windows.
+// is the check CI runs on every build, so it proves apply, repair, rollback
+// and uninstall on the Linux runner as well as on Windows.
+int apply(const Options& options);
 int repair(const Options& options);
 int uninstall(const Options& options);
 int rollback(const Options& options);
@@ -609,6 +610,105 @@ int selftest() {
             !read_text(hello_path, gone) && read_text(keep_path, kept_text) &&
             kept_text == "kept\n",
         "uninstall keeps the game folder");
+
+  // A wrong digest refuses an update before unpacking and leaves every file
+  // exactly as it was; a real update replaces the package file, retires the
+  // previous version's file and backs up what it replaces.
+  const std::string update_dir = nebula::path_join(root, "update-install");
+  const std::string update_hello = nebula::path_join(update_dir, "mods/hello.txt");
+  const std::string update_retired = nebula::path_join(update_dir, "mods/retired.txt");
+  const std::string update_player = nebula::path_join(update_dir, "mods/player.jar");
+  check(write_text(update_hello, "old client\n", error) &&
+            write_text(update_retired, "old file\n", error) &&
+            write_text(update_player, "player mod\n", error),
+        "apply fixture");
+  Options refused_apply;
+  refused_apply.install = update_dir;
+  refused_apply.package = archive;
+  refused_apply.version = "2.0.0";
+  refused_apply.digest = std::string(64, '0');
+  check(apply(refused_apply) != 0, "apply refuses a wrong digest");
+  std::string unchanged;
+  check(read_text(update_hello, unchanged) && unchanged == "old client\n" &&
+            read_text(update_retired, unchanged) && unchanged == "old file\n",
+        "apply leaves files on a wrong digest");
+  check(write_text(nebula::path_join(update_dir, kRecordFile),
+                   record_text(Record{std::string("1.0.0"),
+                                      std::vector<std::string>{"mods/retired.txt",
+                                                               "mods/hello.txt"}},
+                               "installed"),
+                   error),
+        "apply record fixture");
+  Options good_apply;
+  good_apply.install = update_dir;
+  good_apply.package = archive;
+  good_apply.version = "2.0.0";
+  check(apply(good_apply) == 0, "apply runs");
+  std::string updated;
+  Record updated_record;
+  check(read_text(update_hello, updated) && updated == "Nebula updater selftest\n" &&
+            !read_text(update_retired, updated) &&
+            read_text(update_player, updated) && updated == "player mod\n" &&
+            read_record(update_dir, updated_record) && updated_record.version == "2.0.0" &&
+            updated_record.files.size() == 1 &&
+            updated_record.files[0] == nebula::path_join("mods", "hello.txt"),
+        "apply replaces and retires");
+  std::string backup_text;
+  check(read_text(nebula::path_join(nebula::path_join(update_dir, kBackupDir),
+                                    "mods/hello.txt"),
+                  backup_text) &&
+            backup_text == "old client\n" &&
+            read_text(nebula::path_join(nebula::path_join(update_dir, kBackupDir),
+                                        "backup.json"),
+                      backup_text) &&
+            backup_text.find(nebula::path_join("mods", "hello.txt")) != std::string::npos &&
+            backup_text.find("retired.txt") == std::string::npos,
+        "apply backup");
+
+  // A repair with a wrong digest refuses before touching a mismatched file;
+  // a rollback with no backup and an uninstall with no record name the
+  // condition instead of changing the folder.
+  Options refused_repair;
+  refused_repair.install = update_dir;
+  refused_repair.package = archive;
+  refused_repair.repair = true;
+  refused_repair.digest = std::string(64, '0');
+  check(write_text(update_hello, "damaged\n", error) && repair(refused_repair) != 0 &&
+            read_text(update_hello, updated) && updated == "damaged\n",
+        "repair refuses a wrong digest");
+  const std::string no_backup = nebula::path_join(root, "no-backup");
+  Options no_backup_rollback;
+  no_backup_rollback.install = no_backup;
+  no_backup_rollback.rollback = true;
+  check(rollback(no_backup_rollback) != 0, "rollback needs a backup");
+  const std::string no_record = nebula::path_join(root, "no-record");
+  const std::string no_record_file = nebula::path_join(no_record, "untouched.txt");
+  check(write_text(no_record_file, "kept\n", error), "no-record fixture");
+  Options no_record_uninstall;
+  no_record_uninstall.install = no_record;
+  no_record_uninstall.uninstall = true;
+  std::string kept;
+  check(uninstall(no_record_uninstall) == 0 && read_text(no_record_file, kept) &&
+            kept == "kept\n",
+        "uninstall without a record");
+
+  // Uninstall removes the files the record names; the running updater itself
+  // stays, and a NebulaUpdater.exe in the record is reported as staying.
+  check(write_text(nebula::path_join(update_dir, "NebulaUpdater.exe"), "updater\n", error) &&
+            write_text(nebula::path_join(update_dir, kRecordFile),
+                       record_text(Record{std::string("2.0.0"),
+                                          std::vector<std::string>{"NebulaUpdater.exe",
+                                                                   "mods/hello.txt"}},
+                                   "installed"),
+                       error),
+        "uninstall updater record");
+  Options updater_uninstall;
+  updater_uninstall.install = update_dir;
+  updater_uninstall.uninstall = true;
+  check(uninstall(updater_uninstall) == 0 &&
+            read_text(nebula::path_join(update_dir, "NebulaUpdater.exe"), kept) &&
+            kept == "updater\n",
+        "uninstall keeps the running updater");
 
   std::filesystem::remove_all(nebula::fs_path(root), ignored);
   if (failures != 0) {

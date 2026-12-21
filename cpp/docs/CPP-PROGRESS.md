@@ -53,12 +53,19 @@ official Loader then adapts and starts it exactly as it does any mod. The client
 marks its `ModInfo` `BUILTIN` once the Loader has started the mods, so it is
 shown with the game's parts and cannot be switched off.
 
-No `.steinmod` is written to `mods/`; an old `mods/NebulaClient.steinmod` from
-the previous layout is the launcher's own file and is removed when the client
-moves into the runtime. `client.check` now verifies the embedded path (so an
-installation with only the old `mods/` copy is reinstalled), `client.install`
-validates `steinmod.json` and the Boot classes before writing, and
-`launch.command` keeps the `boot` directory ahead of `steinloader.jar`.
+No `.steinmod` is written to `mods/`; an old `mods/NebulaClient.steinmod`, an
+earlier `mods/NebulaClient-*.jar` and a separate Stein Loader, Bridge or GFX
+jar from an older layout are the launcher's own files and are removed when the
+client moves into the runtime, leaving the player's other mods untouched.
+`client.check` verifies the embedded path and reports any remaining separate
+Nebula or Stein file in `mods/` as extra (so an installation with only the
+old `mods/` copy is reinstalled), `client.install` validates `steinmod.json`
+and the Boot classes before writing, and `launch.command` keeps the `boot`
+directory ahead of `steinloader.jar` and always appends
+`-Dsteinbridge.gfx.api=opengl` after the player's JVM arguments, so Stein GFX
+draws on OpenGL. The module's `selftest` proves the layout path, the cleanup
+of legacy `mods/` files, the stray-file detection and the boot-first class
+path on every CI run.
 
 ## The two repositories
 
