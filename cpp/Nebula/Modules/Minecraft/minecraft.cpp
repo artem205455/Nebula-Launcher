@@ -30,13 +30,16 @@
 #include "hash.hpp"
 #include "text.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -113,15 +116,73 @@ std::string client_embedded_relative() {
       kClientRuntimeFile);
 }
 
-// The client version the launcher used to copy into mods/: it is the launcher's
-// file, and an update removes it now that the client lives in the runtime.
-void remove_old_client_mod(const std::string& game_dir) {
-  const std::string old =
-      nebula::path_join(nebula::path_join(game_dir, "mods"), kClientModFile);
+// The names mods/ may not hold any more: a separate Nebula Client (its old
+// .steinmod or the earlier .jar) or a separate Stein Loader, Bridge or GFX jar.
+// The runtime already provides all of them, and Stein Loader would load a
+// second copy of the client from mods/.
+std::string folded_mod_name(std::string_view name) {
+  std::string out;
+  for (const char c : name) {
+    if (c == '-' || c == '_' || c == ' ') continue;
+    out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  }
+  return out;
+}
+
+bool mod_name_has_suffix(std::string_view name, std::string_view suffix) {
+  return name.size() >= suffix.size() &&
+         name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
+
+bool is_separate_client_mod(std::string_view name) {
+  const std::string lower = nebula::lower(name);
+  if (!mod_name_has_suffix(lower, ".jar") && !mod_name_has_suffix(lower, ".steinmod")) {
+    return false;
+  }
+  return nebula::starts_with(folded_mod_name(name), "nebulaclient");
+}
+
+bool is_separate_stein_mod(std::string_view name) {
+  if (!mod_name_has_suffix(nebula::lower(name), ".jar")) return false;
+  const std::string folded = folded_mod_name(name);
+  return nebula::starts_with(folded, "steinloader") ||
+         nebula::starts_with(folded, "steinbridge") ||
+         nebula::starts_with(folded, "steingfx");
+}
+
+std::vector<std::string> separate_mod_files(const std::string& game_dir) {
+  std::vector<std::string> names;
+  const std::string mods = nebula::path_join(game_dir, "mods");
   std::error_code filesystem_error;
-  if (std::filesystem::is_regular_file(nebula::fs_path(old), filesystem_error)) {
-    filesystem_error.clear();
-    std::filesystem::remove(nebula::fs_path(old), filesystem_error);
+  if (!std::filesystem::is_directory(nebula::fs_path(mods), filesystem_error)) return names;
+  for (const auto& entry :
+       std::filesystem::directory_iterator(nebula::fs_path(mods), filesystem_error)) {
+    if (filesystem_error) break;
+    std::error_code entry_error;
+    if (!entry.is_regular_file(entry_error)) continue;
+    const std::string name = nebula::utf8_path(entry.path().filename());
+    if (!is_separate_client_mod(name) && !is_separate_stein_mod(name)) continue;
+    names.push_back(name);
+  }
+  std::sort(names.begin(), names.end());
+  return names;
+}
+
+// The files an earlier launcher put into mods/ are the launcher's own, and
+// they are removed now that the client and Stein live in the runtime. Every
+// other mod in mods/ belongs to the player and is never touched.
+void remove_separate_mods(const std::string& game_dir) {
+  const std::string mods = nebula::path_join(game_dir, "mods");
+  std::error_code filesystem_error;
+  if (!std::filesystem::is_directory(nebula::fs_path(mods), filesystem_error)) return;
+  for (const auto& entry :
+       std::filesystem::directory_iterator(nebula::fs_path(mods), filesystem_error)) {
+    if (filesystem_error) break;
+    std::error_code entry_error;
+    if (!entry.is_regular_file(entry_error)) continue;
+    const std::string name = nebula::utf8_path(entry.path().filename());
+    if (!is_separate_client_mod(name) && !is_separate_stein_mod(name)) continue;
+    std::filesystem::remove(entry.path(), entry_error);
   }
 }
 
@@ -580,12 +641,19 @@ class Minecraft final : public nebula::Module {
     }
     const std::string relative = client_embedded_relative();
     const std::string jar = nebula::path_join(game_dir, relative);
+    const std::vector<std::string> separate = separate_mod_files(game_dir);
+    std::string problems;
+    for (const std::string& name : separate) {
+      if (!problems.empty()) problems += ",";
+      problems += nebula::json_quote("mods/" + name + " is a separate Nebula/Stein file in mods/");
+    }
     std::error_code filesystem_error;
     if (!std::filesystem::is_regular_file(nebula::fs_path(jar), filesystem_error)) {
       out = std::string("{\"installed\":false,\"healthy\":false,\"jarHealthy\":false") +
             ",\"jar\":" + nebula::json_quote(jar) +
-            ",\"files\":{\"status\":\"unchecked\",\"detail\":\"the embedded client is not installed\"" +
-            ",\"checked\":0,\"mismatched\":0,\"missing\":0,\"extra\":0,\"problems\":[]}}";
+            ",\"files\":{\"status\":\"unchecked\",\"detail\":\"the embedded client is not "
+            "installed\",\"checked\":0,\"mismatched\":0,\"missing\":0,\"extra\":" +
+            std::to_string(separate.size()) + ",\"problems\":[" + problems + "]}}";
       return NEBULA_OK;
     }
     std::string answer;
@@ -604,18 +672,28 @@ class Minecraft final : public nebula::Module {
       error = "Nebula.Security answered without a digest for " + jar;
       return NEBULA_E_INTEGRITY;
     }
-    const bool healthy = nebula::constant_time_equal(expected, hex);
-    const std::string detail =
-        healthy ? "the embedded Nebula Client matches its recorded SHA-256"
-                : "the embedded Nebula Client does not match its recorded SHA-256";
+    const bool jar_healthy = nebula::constant_time_equal(expected, hex);
+    std::string detail;
+    if (!jar_healthy) {
+      detail = "the embedded Nebula Client does not match its recorded SHA-256";
+    } else if (!separate.empty()) {
+      detail = "mods/" + separate.front() + " is a separate Nebula/Stein file in mods/";
+      if (separate.size() > 1) {
+        detail += " (and " + std::to_string(separate.size() - 1) + " more)";
+      }
+    } else {
+      detail = "the embedded Nebula Client matches its recorded SHA-256";
+    }
+    const bool healthy = jar_healthy && separate.empty();
     out = std::string("{\"installed\":true,\"healthy\":") + (healthy ? "true" : "false") +
-          ",\"jarHealthy\":" + (healthy ? "true" : "false") +
+          ",\"jarHealthy\":" + (jar_healthy ? "true" : "false") +
           ",\"jar\":" + nebula::json_quote(jar) +
           ",\"sha256\":" + nebula::json_quote(hex) +
           ",\"files\":{\"status\":" + nebula::json_quote(healthy ? "ok" : "mismatch") +
           ",\"detail\":" + nebula::json_quote(detail) +
-          ",\"checked\":1,\"mismatched\":" + (healthy ? "0" : "1") +
-          ",\"missing\":0,\"extra\":0,\"problems\":[]}}";
+          ",\"checked\":1,\"mismatched\":" + (jar_healthy ? "0" : "1") +
+          ",\"missing\":0,\"extra\":" + std::to_string(separate.size()) +
+          ",\"problems\":[" + problems + "]}}";
     return NEBULA_OK;
   }
 
@@ -682,7 +760,6 @@ class Minecraft final : public nebula::Module {
     }
 
     std::vector<std::string> jvm_arguments;
-    bool gfx_api_chosen = false;
     const JsonValue* jvm_value = args.get("jvmArgs");
     if (jvm_value != nullptr && jvm_value->is_array()) {
       size_t total = 0;
@@ -700,7 +777,9 @@ class Minecraft final : public nebula::Module {
           error = "a JVM argument may not name the class path or the jar: " + entry.text;
           return NEBULA_E_ARGUMENT;
         }
-        if (entry.text.rfind("-Dsteinbridge.gfx.api=", 0) == 0) gfx_api_chosen = true;
+        // The launcher decides the graphics API: a player argument cannot
+        // switch Stein GFX away from OpenGL.
+        if (entry.text.rfind("-Dsteinbridge.gfx.api=", 0) == 0) continue;
         jvm_arguments.push_back(entry.text);
       }
     }
@@ -727,12 +806,13 @@ class Minecraft final : public nebula::Module {
     if (!has_jvm("--enable-native-access=")) {
       command.push_back("--enable-native-access=ALL-UNNAMED");
     }
-    // OpenGL is the product's graphics API: every launch names it, unless the
-    // caller already chose one explicitly.
-    if (!gfx_api_chosen) command.push_back(kSteinGfxOpenGL);
     const std::string natives = args.string_or("nativesDir");
     if (!natives.empty()) command.push_back("-Djava.library.path=" + natives);
     for (const std::string& argument : jvm_arguments) command.push_back(argument);
+    // OpenGL is the product's graphics API: every launch names it after the
+    // player's own JVM arguments, so neither a saved Vulkan preference in the
+    // Stein video options nor a stale argument can switch the game away.
+    command.push_back(kSteinGfxOpenGL);
     command.push_back("-cp");
     command.push_back(classpath);
     command.push_back(args.string_or("mainClass", kLaunchMainClass));
@@ -1620,7 +1700,7 @@ class Minecraft final : public nebula::Module {
     if (!file_exists(client)) {
       return true;
     }
-    remove_old_client_mod(game_dir);
+    remove_separate_mods(game_dir);
     boot = nebula::path_join(nebula_dir, kClientBootDir);
     const std::string mark = nebula::path_join(boot, kClientBootMarker);
     const std::string digest = nebula::file_digest(client, nebula::DigestKind::Sha256);
@@ -1697,6 +1777,10 @@ class Minecraft final : public nebula::Module {
     own_ = 0;
     last_ = 0;
     last_emitted_ = -1;
+    // An older launcher wrote the client or a Stein jar into mods/: the
+    // embedded runtime does not load it from there, so preparation removes
+    // those launcher-owned files before anything is started.
+    remove_separate_mods(game_dir);
 
     const std::string versions = nebula::path_join(game_dir, "versions");
     const std::string libraries_root = nebula::path_join(game_dir, "libraries");
@@ -1951,7 +2035,7 @@ class Minecraft final : public nebula::Module {
     }
     // The client used to live in mods/NebulaClient.steinmod. That file is the
     // launcher's, and it is removed now that the client lives in the runtime.
-    remove_old_client_mod(game_dir);
+    remove_separate_mods(game_dir);
     // The record the client reads (integrity/InstallRecord.java): `jar` is the
     // .steinmod path relative to the game folder, `sha256` is the package's
     // digest and `jarSha256` is the installed file's, which is what the client
@@ -2019,7 +2103,7 @@ class Minecraft final : public nebula::Module {
       error = "the profile folder cannot be removed: " + filesystem_error.message();
       return NEBULA_E_IO;
     }
-    remove_old_client_mod(game_dir);
+    remove_separate_mods(game_dir);
     const std::string libraries =
         nebula::path_join(nebula::path_join(nebula::path_join(game_dir, "libraries"),
                                             "dev"), "xavier");
@@ -2244,7 +2328,7 @@ class Minecraft final : public nebula::Module {
            ",\"problems\":[" + problems + "]}";
   }
 
-  static int32_t selftest(std::string& out, std::string& error) {
+  int32_t selftest(std::string& out, std::string& error) {
     std::string path;
     const bool maven = maven_relative_path("dev.xavier.stein:steinloader:0.2.4", path, error) &&
                        path == "dev/xavier/stein/steinloader/0.2.4/steinloader-0.2.4.jar";
@@ -2311,6 +2395,156 @@ class Minecraft final : public nebula::Module {
                           std::string(kClientBootResult) ==
                               "dev/xavier/stein/loader/Boot$Result.class";
 
+    // The embedded runtime: the client lives in the Stein version folder, and
+    // mods/ holds neither a separate client nor a separate Stein jar. A launch
+    // puts the extracted Stein Loader boot first on the class path and always
+    // asks Stein GFX for OpenGL.
+    const std::string expected_relative = nebula::path_join(
+        nebula::path_join(nebula::path_join("versions", kSteinProfile), kClientDir),
+        kClientRuntimeFile);
+    const std::string scratch = nebula::path_join(
+        nebula::utf8_path(std::filesystem::temp_directory_path()), "nebula-minecraft-selftest");
+    std::error_code fixture_error;
+    std::filesystem::remove_all(nebula::fs_path(scratch), fixture_error);
+    auto write_fixture = [](const std::string& path, const std::string& text) {
+      std::error_code ignored;
+      std::filesystem::create_directories(nebula::fs_path(nebula::parent_path(path)), ignored);
+      std::ofstream output(nebula::fs_path(path), std::ios::binary | std::ios::trunc);
+      if (!output) return false;
+      output << text;
+      return static_cast<bool>(output);
+    };
+    auto exists = [](const std::string& path) {
+      std::error_code ignored;
+      return std::filesystem::is_regular_file(nebula::fs_path(path), ignored);
+    };
+    const std::string mods = nebula::path_join(scratch, "mods");
+    const std::string old_steinmod = nebula::path_join(mods, "NebulaClient.steinmod");
+    const std::string old_jar = nebula::path_join(mods, "NebulaClient-1.0.0.jar");
+    const std::string old_bridge = nebula::path_join(mods, "SteinBridge-0.1.38.jar");
+    const std::string player_mod = nebula::path_join(mods, "othermod-1.0.jar");
+    const bool fixture = write_fixture(old_steinmod, "legacy") &&
+                         write_fixture(old_jar, "legacy") &&
+                         write_fixture(old_bridge, "legacy") &&
+                         write_fixture(player_mod, "player");
+    const std::vector<std::string> before_cleanup = separate_mod_files(scratch);
+    remove_separate_mods(scratch);
+    const std::vector<std::string> after_cleanup = separate_mod_files(scratch);
+    const bool mods_clean = fixture && before_cleanup.size() == 3 && after_cleanup.empty() &&
+                            !exists(old_steinmod) && !exists(old_jar) && !exists(old_bridge) &&
+                            exists(player_mod);
+
+    // The client check hashes the embedded jar and also reports a separate
+    // Nebula or Stein file in mods/, so a stray file cannot pass as healthy.
+    const std::string embedded_jar =
+        nebula::path_join(nebula::path_join(nebula::path_join(nebula::path_join(scratch, "versions"),
+                                                             kSteinProfile),
+                                           kClientDir),
+                          kClientRuntimeFile);
+    std::string jar_digest;
+    std::string digest_error;
+    const bool hashed = write_fixture(embedded_jar, "embedded client") &&
+                        digest_file(embedded_jar, "sha256", jar_digest, digest_error) == NEBULA_OK;
+    auto run_client_check = [this, &scratch](const std::string& digest) {
+      const std::string check_args = "{\"gameDir\":" + nebula::json_quote(scratch) +
+                                     ",\"version\":\"1.0.0\",\"sha256\":" +
+                                     nebula::json_quote(digest) + "}";
+      const auto parsed_args = nebula::parse_json(check_args, nullptr);
+      std::string check_text;
+      std::string check_error;
+      if (!parsed_args || client_check(*parsed_args, check_text, check_error) != NEBULA_OK) {
+        return JsonValue{};
+      }
+      return nebula::parse_json(check_text, nullptr).value_or(JsonValue{});
+    };
+    const JsonValue clean_check = hashed ? run_client_check(jar_digest) : JsonValue{};
+    const JsonValue* clean_files = clean_check.get("files");
+    const bool client_clean = clean_check.is_object() &&
+                              clean_check.bool_or("installed", false) &&
+                              clean_check.bool_or("healthy", false) &&
+                              clean_files != nullptr &&
+                              clean_files->integer_or("extra", -1) == 0;
+    const bool stray_written = write_fixture(old_steinmod, "legacy");
+    const JsonValue stray_check =
+        hashed && stray_written ? run_client_check(jar_digest) : JsonValue{};
+    const JsonValue* stray_files = stray_check.get("files");
+    const bool stray_detected =
+        stray_check.is_object() && stray_check.bool_or("installed", false) &&
+        !stray_check.bool_or("healthy", true) && stray_files != nullptr &&
+        stray_files->integer_or("extra", 0) == 1 &&
+        stray_files->string_or("detail") ==
+            "mods/NebulaClient.steinmod is a separate Nebula/Stein file in mods/";
+    remove_separate_mods(scratch);
+    const JsonValue repaired_check = hashed ? run_client_check(jar_digest) : JsonValue{};
+    const bool client_repaired =
+        repaired_check.is_object() && repaired_check.bool_or("healthy", false);
+    const bool client_check_ok =
+        hashed && client_clean && stray_detected && client_repaired;
+
+    const std::string boot = nebula::path_join(
+        nebula::path_join(nebula::path_join(nebula::path_join(scratch, "versions"), kSteinProfile),
+                          kClientDir),
+        kClientBootDir);
+    const std::string stein_loader =
+        nebula::path_join(nebula::path_join(nebula::path_join(scratch, "libraries"),
+                                            "dev/xavier/stein/steinloader/0.2.4"),
+                          "steinloader-0.2.4.jar");
+    const std::string game_jar =
+        nebula::path_join(nebula::path_join(nebula::path_join(scratch, "versions"), kSteinProfile),
+                          std::string(kSteinProfile) + ".jar");
+    const bool boot_fixture =
+        write_fixture(nebula::path_join(boot, kClientBootClass), "boot") &&
+        write_fixture(nebula::path_join(boot, kClientBootResult), "boot");
+    const std::string launch_args =
+        std::string("{\"java\":\"/java/bin/java\",\"memoryMB\":2048,\"width\":854,") +
+        "\"height\":480,\"gameDir\":" + nebula::json_quote(scratch) +
+        ",\"assetsDir\":" + nebula::json_quote(nebula::path_join(scratch, "assets")) +
+        ",\"username\":\"Steve\",\"accessToken\":\"selftest-token\",\"uuid\":\"uuid\"" +
+        ",\"classpath\":[" + nebula::json_quote(stein_loader) + "," +
+        nebula::json_quote(game_jar) + "]" +
+        ",\"jvmArgs\":[\"-Dsteinbridge.gfx.api=vulkan\",\"-XX:+UseG1GC\"]}";
+    const auto launch_input = nebula::parse_json(launch_args, nullptr);
+    std::string launch_text;
+    std::string launch_error;
+    const bool launch_built =
+        boot_fixture && launch_input &&
+        launch_command(*launch_input, launch_text, launch_error) == NEBULA_OK;
+    const auto launched = launch_built ? nebula::parse_json(launch_text, nullptr) : std::nullopt;
+    bool boot_first = false;
+    bool opengl_only = false;
+    bool player_flag = false;
+    bool classpath_clean = true;
+    if (launched && launched->is_object()) {
+      const JsonValue* argv = launched->get("argv");
+      if (argv != nullptr && argv->is_array()) {
+        const std::string separator = nebula::path_separator() == '\\' ? ";" : ":";
+        for (size_t index = 0; index < argv->array.size(); ++index) {
+          const JsonValue& entry = argv->array[index];
+          if (!entry.is_string()) continue;
+          if (entry.text == kSteinGfxOpenGL) opengl_only = true;
+          if (entry.text.rfind("-Dsteinbridge.gfx.api=", 0) == 0 &&
+              entry.text != kSteinGfxOpenGL) {
+            opengl_only = false;
+          }
+          if (entry.text == "-XX:+UseG1GC") player_flag = true;
+          if (entry.text == "-cp" && index + 1 < argv->array.size()) {
+            const std::string classpath = argv->array[index + 1].text;
+            const size_t boot_at = classpath.find(boot);
+            const size_t loader_at = classpath.find("steinloader");
+            boot_first = nebula::starts_with(classpath, boot + separator) &&
+                         boot_at != std::string::npos &&
+                         (loader_at == std::string::npos || boot_at < loader_at);
+            if (classpath.find(nebula::path_join(scratch, "mods")) != std::string::npos) {
+              classpath_clean = false;
+            }
+          }
+        }
+      }
+    }
+    const bool embedded_launch =
+        launch_built && boot_first && opengl_only && player_flag && classpath_clean;
+    std::filesystem::remove_all(nebula::fs_path(scratch), fixture_error);
+
     // A failure names the vector that failed: "the module failed its own
     // vectors" is a sentence that costs another CI round to understand.
     std::string failed;
@@ -2330,6 +2564,10 @@ class Minecraft final : public nebula::Module {
     note(profile, "profile");
     note(pinned, "pinned");
     note(embedded, "embedded");
+    note(client_embedded_relative() == expected_relative, "embedded-path");
+    note(mods_clean, "mods-clean");
+    note(client_check_ok, "client-check");
+    note(embedded_launch, "embedded-launch");
 
     // The install's own vectors: the shares add up to the whole bar, a library
     // rule is read the way Mojang means it, and a percentage never carries a
