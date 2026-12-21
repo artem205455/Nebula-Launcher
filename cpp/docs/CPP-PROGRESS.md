@@ -26,7 +26,7 @@ launcher profile's ZGC heap policy.
 
 Forge, the FML tweaker, `launchwrapper`, `ensure_forge`, the Forge Maven
 fallback, the Adoptium Java 8 download and the OptiFine mode are removed from
-`Nebula.Minecraft`, `Nebula.Core` and `Nebula.UI`. The client is installed as
+`Nebula.Minecraft`, `Nebula.Core` and `Nebula.UI`. The client was installed as
 `mods/NebulaClient.steinmod` (its published Stein mod) and checked through its
 `steinmod.json`; the old unpacked `NebulaClient-<version>.jar` and
 `nebula-files.json` package layout are gone.
@@ -34,6 +34,31 @@ fallback, the Adoptium Java 8 download and the OptiFine mode are removed from
 The four jobs passed on PR #40 (`feature/stein-loader`): `test` (native GCC,
 CTest and every module's `--selftest`), `build` (Windows x64 with Qt 6, exports,
 manifest, package and `SHA256SUMS`), `actionlint` and `gitleaks`.
+
+## Embedded Nebula Client (built-in Stein Loader component)
+
+Nebula Client is no longer installed in the game's `mods/` folder. The launcher
+installs the published `.steinmod` inside the Stein runtime,
+`versions/1.8.9-SteinLoader/nebula/NebulaClient.steinmod`, and extracts the
+client's Stein Loader Boot (`dev/xavier/stein/loader/Boot.class` and
+`Boot$Result.class`) into `versions/1.8.9-SteinLoader/nebula/boot`.
+
+`mc.prepare` verifies the package digest, extracts the Boot classes, and puts
+the `boot` directory **first** on the class path, ahead of `steinloader.jar`.
+The runtime's `dev.xavier.stein.loader.Boot` implements Stein Loader's
+`dev.xavier.stein.loader.launch.ModSource`: it calls the Loader's own
+`ModDiscovery`, `ModCache`, `ModPatch` and `Dependencies`, adds the embedded
+client as a built-in `ModInfo` (id `nebula`) and returns it as a `BootMod`; the
+official Loader then adapts and starts it exactly as it does any mod. The client
+marks its `ModInfo` `BUILTIN` once the Loader has started the mods, so it is
+shown with the game's parts and cannot be switched off.
+
+No `.steinmod` is written to `mods/`; an old `mods/NebulaClient.steinmod` from
+the previous layout is the launcher's own file and is removed when the client
+moves into the runtime. `client.check` now verifies the embedded path (so an
+installation with only the old `mods/` copy is reinstalled), `client.install`
+validates `steinmod.json` and the Boot classes before writing, and
+`launch.command` keeps the `boot` directory ahead of `steinloader.jar`.
 
 ## The two repositories
 

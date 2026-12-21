@@ -92,6 +92,36 @@ const char kSteinProfileName[] = "Stein Loader 1.8.9";
 const char kSteinInstallManifest[] = "stein-loader-install.json";
 const char kSteinRuntimeMark[] = "stein-runtime.txt";
 const char kClientModFile[] = "NebulaClient.steinmod";
+// Nebula Client is a built-in component of the Stein runtime, not a file in
+// the game's mods folder. The launcher puts the published .steinmod inside
+// the runtime version folder, extracts its Stein Loader Boot class into a
+// directory ahead of steinloader.jar, and that Boot adds the embedded client
+// to the Loader's built-in mods. mods/ belongs to the player.
+const char kClientDir[] = "nebula";
+const char kClientBootDir[] = "boot";
+const char kClientBootExtract[] = "boot-extract";
+const char kClientBootMarker[] = "nebula-boot.txt";
+const char kClientBootPackage[] = "dev/xavier/stein/loader";
+const char kClientBootClass[] = "dev/xavier/stein/loader/Boot.class";
+const char kClientBootResult[] = "dev/xavier/stein/loader/Boot$Result.class";
+
+std::string client_embedded_relative() {
+  return nebula::path_join(
+      nebula::path_join(nebula::path_join("versions", kSteinProfile), kClientDir),
+      kClientModFile);
+}
+
+// The client version the launcher used to copy into mods/: it is the launcher's
+// file, and an update removes it now that the client lives in the runtime.
+void remove_old_client_mod(const std::string& game_dir) {
+  const std::string old =
+      nebula::path_join(nebula::path_join(game_dir, "mods"), kClientModFile);
+  std::error_code filesystem_error;
+  if (std::filesystem::is_regular_file(nebula::fs_path(old), filesystem_error)) {
+    filesystem_error.clear();
+    std::filesystem::remove(nebula::fs_path(old), filesystem_error);
+  }
+}
 
 constexpr int64_t kMaxMetadataBytes = 8ll << 20;
 constexpr int64_t kMaxIndexBytes = 64ll << 20;
@@ -528,10 +558,11 @@ class Minecraft final : public nebula::Module {
     return libraries != nullptr && libraries->is_array() && !libraries->array.empty();
   }
 
-  // The installed client mod, hashed by Nebula.Security: this module never
+  // The installed embedded client, hashed by Nebula.Security: this module never
   // keeps a second digest implementation, and never trusts a record without
-  // checking the file it names. The published client is one .steinmod file; its
-  // SHA-256 is the digest the signed manifest states.
+  // checking the file it names. The published client is one .steinmod file,
+  // installed inside the Stein runtime; its SHA-256 is the digest the signed
+  // manifest states.
   int32_t client_check(const JsonValue& args, std::string& out, std::string& error) const {
     const std::string game_dir = args.string_or("gameDir");
     const std::string expected = nebula::lower(args.string_or("sha256"));
@@ -545,13 +576,13 @@ class Minecraft final : public nebula::Module {
       error = "client.check needs the SHA-256 the client manifest states";
       return NEBULA_E_ARGUMENT;
     }
-    const std::string relative = std::string("mods/") + kClientModFile;
+    const std::string relative = client_embedded_relative();
     const std::string jar = nebula::path_join(game_dir, relative);
     std::error_code filesystem_error;
     if (!std::filesystem::is_regular_file(nebula::fs_path(jar), filesystem_error)) {
       out = std::string("{\"installed\":false,\"healthy\":false,\"jarHealthy\":false") +
             ",\"jar\":" + nebula::json_quote(jar) +
-            ",\"files\":{\"status\":\"unchecked\",\"detail\":\"the client mod is not installed\"" +
+            ",\"files\":{\"status\":\"unchecked\",\"detail\":\"the embedded client is not installed\"" +
             ",\"checked\":0,\"mismatched\":0,\"missing\":0,\"extra\":0,\"problems\":[]}}";
       return NEBULA_OK;
     }
@@ -560,7 +591,7 @@ class Minecraft final : public nebula::Module {
         "Nebula.Security", "digest",
         "{\"algorithm\":\"sha256\",\"path\":" + nebula::json_quote(jar) + "}", answer);
     if (status != NEBULA_OK) {
-      error = "the client mod cannot be hashed: " + answer;
+      error = "the embedded client cannot be hashed: " + answer;
       return status;
     }
     const auto digest = nebula::parse_json(answer, nullptr);
@@ -573,8 +604,8 @@ class Minecraft final : public nebula::Module {
     }
     const bool healthy = nebula::constant_time_equal(expected, hex);
     const std::string detail =
-        healthy ? "the installed NebulaClient.steinmod matches its recorded SHA-256"
-                : "NebulaClient.steinmod does not match its recorded SHA-256";
+        healthy ? "the embedded Nebula Client matches its recorded SHA-256"
+                : "the embedded Nebula Client does not match its recorded SHA-256";
     out = std::string("{\"installed\":true,\"healthy\":") + (healthy ? "true" : "false") +
           ",\"jarHealthy\":" + (healthy ? "true" : "false") +
           ",\"jar\":" + nebula::json_quote(jar) +
@@ -631,6 +662,21 @@ class Minecraft final : public nebula::Module {
       }
       if (!classpath.empty()) classpath += nebula::path_separator() == '\\' ? ";" : ":";
       classpath += entry.text;
+    }
+    // The runtime's boot directory carries the Stein Loader Boot that adds the
+    // embedded Nebula Client; it has to be read before steinloader.jar, whose
+    // own Boot it replaces on the class path. A preparation already puts it
+    // first, so it is added only when the caller did not.
+    const std::string boot = nebula::path_join(
+        nebula::path_join(nebula::path_join(nebula::path_join(game_dir, "versions"), version_id),
+                          kClientDir),
+        kClientBootDir);
+    std::error_code boot_error;
+    if (std::filesystem::is_regular_file(
+            nebula::fs_path(nebula::path_join(boot, kClientBootClass)), boot_error) &&
+        classpath.rfind(boot, 0) != 0) {
+      const std::string separator = nebula::path_separator() == '\\' ? ";" : ":";
+      classpath = boot + separator + classpath;
     }
 
     std::vector<std::string> jvm_arguments;
@@ -1557,6 +1603,83 @@ class Minecraft final : public nebula::Module {
     return NEBULA_OK;
   }
 
+  // The embedded Nebula Client: its .steinmod stays inside the runtime, but
+  // its Stein Loader Boot class has to be on the game's class path before
+  // steinloader.jar. It is extracted into versions/<profile>/nebula/boot and
+  // returned; an old copy in mods/ is removed (the launcher used to own it).
+  // Returns true when there is no embedded client (boot left empty) or when the
+  // boot directory is ready; false with error when the client exists but its
+  // boot classes cannot be prepared.
+  bool ensure_embedded_boot(const std::string& game_dir, const std::string& version_dir,
+                            std::string& boot, std::string& error) const {
+    boot.clear();
+    const std::string nebula_dir = nebula::path_join(version_dir, kClientDir);
+    const std::string client = nebula::path_join(nebula_dir, kClientModFile);
+    if (!file_exists(client)) {
+      return true;
+    }
+    remove_old_client_mod(game_dir);
+    boot = nebula::path_join(nebula_dir, kClientBootDir);
+    const std::string mark = nebula::path_join(boot, kClientBootMarker);
+    const std::string digest = nebula::file_digest(client, nebula::DigestKind::Sha256);
+    if (!nebula::is_hex_digest(digest)) {
+      error = "the embedded client cannot be hashed: " + client;
+      return false;
+    }
+    std::string stamped;
+    if (read_text(mark, stamped) && nebula::trim(stamped) == digest &&
+        file_exists(nebula::path_join(boot, kClientBootClass)) &&
+        file_exists(nebula::path_join(boot, kClientBootResult))) {
+      return true;
+    }
+    std::error_code filesystem_error;
+    std::filesystem::remove_all(nebula::fs_path(boot), filesystem_error);
+    const std::string scratch = nebula::path_join(nebula_dir, kClientBootExtract);
+    filesystem_error.clear();
+    std::filesystem::remove_all(nebula::fs_path(scratch), filesystem_error);
+    if (make_dir(scratch, error) != NEBULA_OK) return false;
+    std::string answer;
+    std::string extract_error;
+    if (bridge("Nebula.Network", "zip.extract",
+               "{\"archive\":" + nebula::json_quote(client) +
+                   ",\"dest\":" + nebula::json_quote(scratch) + "}",
+               answer, extract_error) != NEBULA_OK) {
+      error = "the embedded client's Stein Loader boot cannot be extracted: " + extract_error;
+      return false;
+    }
+    const std::string from = nebula::path_join(scratch, kClientBootPackage);
+    const std::string to = nebula::path_join(boot, kClientBootPackage);
+    filesystem_error.clear();
+    if (!std::filesystem::is_directory(nebula::fs_path(from), filesystem_error)) {
+      std::filesystem::remove_all(nebula::fs_path(scratch), filesystem_error);
+      error = "the embedded client carries no " + std::string(kClientBootPackage);
+      return false;
+    }
+    std::filesystem::create_directories(nebula::fs_path(nebula::parent_path(to)),
+                                        filesystem_error);
+    if (filesystem_error) {
+      error = "the embedded client's boot folder cannot be created: " + filesystem_error.message();
+      return false;
+    }
+    std::filesystem::copy(nebula::fs_path(from), nebula::fs_path(to),
+                          std::filesystem::copy_options::recursive |
+                              std::filesystem::copy_options::overwrite_existing,
+                          filesystem_error);
+    if (filesystem_error) {
+      error = "the embedded client's boot classes cannot be copied: " + filesystem_error.message();
+      return false;
+    }
+    filesystem_error.clear();
+    std::filesystem::remove_all(nebula::fs_path(scratch), filesystem_error);
+    if (!file_exists(nebula::path_join(boot, kClientBootClass)) ||
+        !file_exists(nebula::path_join(boot, kClientBootResult))) {
+      error = "the embedded client's boot classes are incomplete";
+      return false;
+    }
+    if (write_text(mark, digest + "\n", error) != NEBULA_OK) return false;
+    return true;
+  }
+
   // mc.prepare: the whole Minecraft 1.8.9 on Stein Loader installation, in
   // five stages — Mojang's own 1.8.9, Stein Loader's official installer
   // (Bridge, Loader, LWJGL 3, the Patcher and Java 25), the profile's
@@ -1617,6 +1740,9 @@ class Minecraft final : public nebula::Module {
       return status;
     }
 
+    std::string boot;
+    if (!ensure_embedded_boot(game_dir, version_dir, boot, error)) return NEBULA_E_IO;
+
     stage("natives");
     if (int32_t status = ensure_natives(natives_dir, profile, error); status != NEBULA_OK) {
       return status;
@@ -1643,6 +1769,7 @@ class Minecraft final : public nebula::Module {
       return NEBULA_E_INTEGRITY;
     }
     classpath.push_back(client_jar);
+    if (!boot.empty()) classpath.insert(classpath.begin(), boot);
 
     std::string list;
     for (const std::string& entry : classpath) {
@@ -1719,11 +1846,11 @@ class Minecraft final : public nebula::Module {
   }
 
   // client.install: the published Nebula Client .steinmod, whose SHA-256 comes
-  // from a signed manifest Core has already verified. A .steinmod is a jar with
-  // another extension: it is written into mods/ as it is, never unpacked, and
-  // its own steinmod.json is checked before a byte is copied. The record the
-  // launcher and the mod share is written from the file that is now on disk,
-  // never from the package's name.
+  // from a signed manifest Core has already verified. It is installed inside the
+  // Stein runtime (versions/1.8.9-SteinLoader/nebula/), never in mods/: its own
+  // steinmod.json and its embedded Stein Loader Boot are checked before a byte
+  // is copied. The record the launcher and the client share is written from the
+  // file that is now on disk, never from the package's name.
   int32_t client_install(const JsonValue& args, std::string& out, std::string& error) const {
     const std::string game_dir = nebula::trim(args.string_or("gameDir"));
     const std::string url = nebula::trim(args.string_or("url"));
@@ -1780,9 +1907,13 @@ class Minecraft final : public nebula::Module {
     if (zip_entries(archive, entries, error) != NEBULA_OK) return NEBULA_E_INTEGRITY;
     bool entry = false;
     bool bundles_game = false;
+    bool boot_class = false;
+    bool boot_result = false;
     for (const JsonValue& item : entries.array) {
       const std::string file_name = item.string_or("name");
       if (file_name == "com/nebula/client/Nebula.class") entry = true;
+      if (file_name == kClientBootClass) boot_class = true;
+      if (file_name == kClientBootResult) boot_result = true;
       if (nebula::starts_with(file_name, "net/minecraft/") ||
           nebula::starts_with(file_name, "net/minecraftforge/")) {
         bundles_game = true;
@@ -1792,26 +1923,33 @@ class Minecraft final : public nebula::Module {
       error = "the client package carries no com/nebula/client/Nebula.class";
       return NEBULA_E_INTEGRITY;
     }
+    if (!boot_class || !boot_result) {
+      error = "the client package carries no Stein Loader Boot for the embedded runtime";
+      return NEBULA_E_INTEGRITY;
+    }
     if (bundles_game) {
       error = "the client package bundles game classes; it must be the mod alone";
       return NEBULA_E_INTEGRITY;
     }
-    const std::string relative = std::string("mods/") + kClientModFile;
+    const std::string relative = client_embedded_relative();
     const std::string jar = nebula::path_join(game_dir, relative);
-    if (make_dir(nebula::path_join(game_dir, "mods"), error) != NEBULA_OK) {
+    if (make_dir(nebula::parent_path(jar), error) != NEBULA_OK) {
       return NEBULA_E_IO;
     }
     if (!copy_file_atomic(archive, jar, error)) return NEBULA_E_IO;
     uint64_t bytes = 0;
     bool directory = false;
     if (!stat_file(jar, bytes, directory) || directory || bytes == 0) {
-      error = "the client mod is not on disk after the copy: " + jar;
+      error = "the embedded client is not on disk after the copy: " + jar;
       return NEBULA_E_INTEGRITY;
     }
     std::string jar_digest;
     if (digest_file(jar, "sha256", jar_digest, error) != NEBULA_OK) {
       return NEBULA_E_INTEGRITY;
     }
+    // The client used to live in mods/NebulaClient.steinmod. That file is the
+    // launcher's, and it is removed now that the client lives in the runtime.
+    remove_old_client_mod(game_dir);
     // The record the client reads (integrity/InstallRecord.java): `jar` is the
     // .steinmod path relative to the game folder, `sha256` is the package's
     // digest and `jarSha256` is the installed file's, which is what the client
@@ -1879,6 +2017,7 @@ class Minecraft final : public nebula::Module {
       error = "the profile folder cannot be removed: " + filesystem_error.message();
       return NEBULA_E_IO;
     }
+    remove_old_client_mod(game_dir);
     const std::string libraries =
         nebula::path_join(nebula::path_join(nebula::path_join(game_dir, "libraries"),
                                             "dev"), "xavier");
@@ -2162,6 +2301,12 @@ class Minecraft final : public nebula::Module {
                         std::string(kLaunchMainClass) ==
                             "dev.xavier.stein.bridge.launch.Main" &&
                         std::string(kClientModFile) == "NebulaClient.steinmod";
+    const bool embedded = std::string(kClientDir) == "nebula" &&
+                          std::string(kClientBootDir) == "boot" &&
+                          std::string(kClientBootClass) ==
+                              "dev/xavier/stein/loader/Boot.class" &&
+                          std::string(kClientBootResult) ==
+                              "dev/xavier/stein/loader/Boot$Result.class";
 
     // A failure names the vector that failed: "the module failed its own
     // vectors" is a sentence that costs another CI round to understand.
@@ -2181,6 +2326,7 @@ class Minecraft final : public nebula::Module {
     note(jvm, "jvm");
     note(profile, "profile");
     note(pinned, "pinned");
+    note(embedded, "embedded");
 
     // The install's own vectors: the shares add up to the whole bar, a library
     // rule is read the way Mojang means it, and a percentage never carries a
