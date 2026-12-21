@@ -77,8 +77,8 @@ bootstrap then has to accept.
 
 ## What the checks say
 
-`.github/workflows/cpp.yml` runs on the project's own Debian 13 x64 runner, with
-no GitHub-hosted runner:
+`.github/workflows/cpp.yml` runs on GitHub-hosted `ubuntu-latest` runners; no
+self-hosted runner is required, and the jobs install the toolchain they need:
 
 * `test` — the native GCC build with warnings as errors, `ctest` (the shared
   vectors, the manifest fixture, and `Nebula.exe --selftest`, which loads every
