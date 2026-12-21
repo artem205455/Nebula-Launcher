@@ -548,19 +548,7 @@ jobs:
           echo "SHA256SUMS names $(wc -l < SHA256SUMS) shipped files:"
           cat SHA256SUMS
 
-      # The build has already passed every check by this point; a storage quota
-      # on the account must not turn that into a failed build.
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        continue-on-error: true
-        with:
-          name: nebula-cpp-windows
-          path: |
-            build/windows/Nebula.exe
-            build/windows/NebulaUpdater.exe
-            build/windows/*.dll
-            build/windows/platforms/*.dll
-            build/windows/tls/*.dll
-            build/windows/manifest.json
-            build/windows/SHA256SUMS
-          if-no-files-found: error
-          retention-days: 14
+      # Nothing is uploaded to Actions Artifacts: the build job assembles the
+      # package in build/windows and proves it complete in place — the EXEs, the
+      # modules, the Qt closure, the manifest and SHA256SUMS — and the run keeps
+      # no copy between runs.

@@ -7,9 +7,18 @@ real network and a window on a screen.
 
 ## 0. The package to test
 
-The workflow's `build` job uploads one artefact, `nebula-cpp-windows`, on the
-run's own page (Actions → the run → Artifacts). Unzip it into **one folder with
-no spaces in its path**, for example `C:\NebulaTest`, and check that it holds:
+The `build` job assembles the package in `build/windows` — both EXEs, the
+modules, the Qt runtime and everything it imports, its platform and TLS plugins,
+the C++ runtime, `manifest.json` and `SHA256SUMS` — and proves it complete in
+place. It uploads nothing to Actions Artifacts, so the run page shows the
+checks and the file list, not a download.
+
+To test on Windows, build the same folder with the commands in the README's
+Build section and the `build` job's steps in `.github/workflows/cpp.yml`:
+cross-compile the tree with mingw-w64 against Qt 6, copy the Qt runtime and the
+import closure next to the launcher, write `manifest.json` and `SHA256SUMS`.
+Copy that folder into **one folder with no spaces in its path**, for example
+`C:\NebulaTest`, and check that it holds:
 
 | File | What it is |
 | --- | --- |

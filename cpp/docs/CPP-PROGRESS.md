@@ -3,6 +3,10 @@
 This file is the running record of the migration from Go/Wails to C++20. It is
 updated with every stage, and the next session starts by reading it.
 
+The Actions artifacts those earlier runs kept were deleted when CI stopped
+uploading artifacts; the artifact links below record the run they came from, not
+a download that still exists.
+
 The Go and Wails implementation is **no longer in this repository**: it is kept,
 unchanged, in `artem205455/Nebula-Launcher-Legacy`. This repository holds only
 the C++20 project, and that Go launcher is its behavioural reference:
@@ -100,7 +104,7 @@ honest: no sign-in, game, OptiFine, skins or update result is claimed by CI.
 
 Every part is implemented, the parity table has no partial row left, and the
 Windows job builds the whole tree — `Nebula.UI` against Qt 6 included — and
-publishes `nebula-cpp-windows`. `main` and `feature/cpp20-modular-rewrite` carry
+assembles the package in `build/windows`. `main` and `feature/cpp20-modular-rewrite` carry
 the same commits: the feature branch is fast-forwarded from `main` after every
 stage.
 
@@ -169,8 +173,8 @@ What the Windows job checks, and why:
   without them starts on the runner and nowhere else;
 * the four runtime DLLs come from Debian's mingw packages, and the three C++
   ones from the same GCC that compiled the modules;
-* `SHA256SUMS` names every file in the package, and the artefact
-  `nebula-cpp-windows` is the folder those checks passed on.
+* `SHA256SUMS` names every file in the package, and the folder in
+  `build/windows` is what those checks passed on.
 
 The Go and Wails launcher is kept, unchanged, in `Nebula-Launcher-Legacy`.
 
@@ -306,8 +310,9 @@ What is still open in this contract:
    real sign-in, of a real launch, of the window or of a Java 8 download exists,
    and none is claimed. That now includes the layout at every window size, the
    rail, the fade, the Java 8 tile's Install and Choose buttons, and a Play on a
-   machine with no Java at all. The artefact `nebula-cpp-windows` of the run for
-   `dd35122` is what those checks start from.
+   machine with no Java at all. The package the `build` job assembles from the
+   tree at `dd35122` is what those checks start from — section 0 of that file
+   says how to build it, since CI uploads no artifacts.
 
 ## What cost the most, and what to remember
 
