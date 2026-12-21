@@ -1765,7 +1765,7 @@ class Minecraft final : public nebula::Module {
       return NEBULA_E_INTEGRITY;
     }
     const auto steinmod = nebula::parse_json(manifest_text, nullptr);
-    if (steinmod == nullptr || !steinmod->is_object() ||
+    if (!steinmod || !steinmod->is_object() ||
         steinmod->string_or("id") != "nebula" ||
         steinmod->string_or("entry") != "com.nebula.client.Nebula") {
       error = "the client package is not the Nebula Stein mod";
