@@ -20,9 +20,11 @@ on:
   pull_request:
     paths: ['cpp/**', '.github/workflows/cpp.yml']
   workflow_dispatch:
+  release:
+    types: [published]
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: cpp-${{ github.ref }}
@@ -552,3 +554,79 @@ jobs:
       # package in build/windows and proves it complete in place — the EXEs, the
       # modules, the Qt closure, the manifest and SHA256SUMS — and the run keeps
       # no copy between runs.
+
+      # Assemble a self-contained Windows x64 release folder. Keep the Qt
+      # platform/TLS plugin layout intact and include the project notices.
+      - name: Package Windows release
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import shutil
+          from pathlib import Path
+          from zipfile import ZIP_DEFLATED, ZipFile
+
+          source = Path("build/windows")
+          root = Path("build/release")
+          root.mkdir(parents=True, exist_ok=True)
+
+          # Ship only runtime files, not CMake metadata, import libraries or
+          # intermediate build products from the CMake build directory.
+          for name in ("Nebula.exe", "NebulaUpdater.exe", "manifest.json", "SHA256SUMS"):
+              path = source / name
+              if not path.is_file():
+                  raise SystemExit(f"Required release file is missing: {path}")
+              shutil.copy2(path, root / name)
+
+          for path in source.glob("*.dll"):
+              shutil.copy2(path, root / path.name)
+
+          for folder in ("platforms", "tls"):
+              source_folder = source / folder
+              if source_folder.is_dir():
+                  target_folder = root / folder
+                  target_folder.mkdir(parents=True, exist_ok=True)
+                  for path in source_folder.glob("*.dll"):
+                      shutil.copy2(path, target_folder / path.name)
+
+          for name in ("LICENSE", "THIRD-PARTY-NOTICES.md", "README.md"):
+              shutil.copy2(Path(name), root / name)
+
+          output = Path("build") / f"Nebula-Launcher-{os.environ.get('GITHUB_REF_NAME', 'windows-build')}-windows-x64.zip"
+          output.parent.mkdir(parents=True, exist_ok=True)
+          with ZipFile(output, "w", ZIP_DEFLATED, compresslevel=9) as archive:
+              for path in sorted(root.rglob("*")):
+                  if path.is_file():
+                      archive.write(path, path.relative_to(root).as_posix())
+
+          print(f"Created {output} ({output.stat().st_size} bytes)")
+          PY
+          test -s "build/Nebula-Launcher-${GITHUB_REF_NAME}-windows-x64.zip"
+
+      # Keep a short-lived build available for manual testing from PR runs.
+      # This is separate from GitHub Release assets.
+      - name: Upload Windows test package
+        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Nebula-Launcher-Windows-x64
+          path: |
+            build/Nebula-Launcher-${{ github.ref_name }}-windows-x64.zip
+            build/windows/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+
+      # Releases are uploaded only after a human publishes a GitHub Release.
+      # No Actions artifacts are created or retained.
+      - name: Attach package to GitHub Release
+        if: github.event_name == 'release' && github.event.action == 'published'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release upload "${GITHUB_REF_NAME}" \
+            "build/Nebula-Launcher-${GITHUB_REF_NAME}-windows-x64.zip" \
+            "build/windows/SHA256SUMS" \
+            --repo "${GITHUB_REPOSITORY}" --clobber
