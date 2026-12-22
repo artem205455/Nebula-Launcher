@@ -561,16 +561,45 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cp LICENSE THIRD-PARTY-NOTICES.md README.md build/windows/
           python3 - <<'PY'
+          import os
+          import shutil
           from pathlib import Path
           from zipfile import ZIP_DEFLATED, ZipFile
-          root = Path("build/windows")
-          output = Path("build") / f"Nebula-Launcher-{__import__('os').environ.get('GITHUB_REF_NAME', 'windows-build')}-windows-x64.zip"
+
+          source = Path("build/windows")
+          root = Path("build/release")
+          root.mkdir(parents=True, exist_ok=True)
+
+          # Ship only runtime files, not CMake metadata, import libraries or
+          # intermediate build products from the CMake build directory.
+          for name in ("Nebula.exe", "NebulaUpdater.exe", "manifest.json", "SHA256SUMS"):
+              path = source / name
+              if not path.is_file():
+                  raise SystemExit(f"Required release file is missing: {path}")
+              shutil.copy2(path, root / name)
+
+          for path in source.glob("*.dll"):
+              shutil.copy2(path, root / path.name)
+
+          for folder in ("platforms", "tls"):
+              source_folder = source / folder
+              if source_folder.is_dir():
+                  target_folder = root / folder
+                  target_folder.mkdir(parents=True, exist_ok=True)
+                  for path in source_folder.glob("*.dll"):
+                      shutil.copy2(path, target_folder / path.name)
+
+          for name in ("LICENSE", "THIRD-PARTY-NOTICES.md", "README.md"):
+              shutil.copy2(Path(name), root / name)
+
+          output = Path("build") / f"Nebula-Launcher-{os.environ.get('GITHUB_REF_NAME', 'windows-build')}-windows-x64.zip"
+          output.parent.mkdir(parents=True, exist_ok=True)
           with ZipFile(output, "w", ZIP_DEFLATED, compresslevel=9) as archive:
               for path in sorted(root.rglob("*")):
                   if path.is_file():
                       archive.write(path, path.relative_to(root).as_posix())
+
           print(f"Created {output} ({output.stat().st_size} bytes)")
           PY
           test -s "build/Nebula-Launcher-${GITHUB_REF_NAME}-windows-x64.zip"
