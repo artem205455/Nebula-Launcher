@@ -20,9 +20,11 @@ on:
   pull_request:
     paths: ['cpp/**', '.github/workflows/cpp.yml']
   workflow_dispatch:
+  release:
+    types: [published]
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: cpp-${{ github.ref }}
@@ -552,3 +554,37 @@ jobs:
       # package in build/windows and proves it complete in place — the EXEs, the
       # modules, the Qt closure, the manifest and SHA256SUMS — and the run keeps
       # no copy between runs.
+
+      # Assemble a self-contained Windows x64 release folder. Keep the Qt
+      # platform/TLS plugin layout intact and include the project notices.
+      - name: Package Windows release
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp LICENSE THIRD-PARTY-NOTICES.md README.md build/windows/
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZIP_DEFLATED, ZipFile
+          root = Path("build/windows")
+          output = Path("build") / f"Nebula-Launcher-{__import__('os').environ.get('GITHUB_REF_NAME', 'windows-build')}-windows-x64.zip"
+          with ZipFile(output, "w", ZIP_DEFLATED, compresslevel=9) as archive:
+              for path in sorted(root.rglob("*")):
+                  if path.is_file():
+                      archive.write(path, path.relative_to(root).as_posix())
+          print(f"Created {output} ({output.stat().st_size} bytes)")
+          PY
+          test -s "build/Nebula-Launcher-${GITHUB_REF_NAME}-windows-x64.zip"
+
+      # Releases are uploaded only after a human publishes a GitHub Release.
+      # No Actions artifacts are created or retained.
+      - name: Attach package to GitHub Release
+        if: github.event_name == 'release' && github.event.action == 'published'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release upload "${GITHUB_REF_NAME}" \
+            "build/Nebula-Launcher-${GITHUB_REF_NAME}-windows-x64.zip" \
+            "build/windows/SHA256SUMS" \
+            --repo "${GITHUB_REPOSITORY}" --clobber
