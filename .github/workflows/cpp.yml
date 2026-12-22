@@ -604,6 +604,19 @@ jobs:
           PY
           test -s "build/Nebula-Launcher-${GITHUB_REF_NAME}-windows-x64.zip"
 
+      # Keep a short-lived build available for manual testing from PR runs.
+      # This is separate from GitHub Release assets.
+      - name: Upload Windows test package
+        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@0b7f8abb1508181956e8e162db84b466c27e18f3 # v4
+        with:
+          name: Nebula-Launcher-Windows-x64
+          path: |
+            build/Nebula-Launcher-${{ github.ref_name }}-windows-x64.zip
+            build/windows/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+
       # Releases are uploaded only after a human publishes a GitHub Release.
       # No Actions artifacts are created or retained.
       - name: Attach package to GitHub Release
