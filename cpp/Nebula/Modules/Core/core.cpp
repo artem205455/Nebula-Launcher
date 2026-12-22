@@ -2663,10 +2663,14 @@ class Core final : public nebula::Module {
     if (released.empty()) released = document->string_or("releasedAt");
     set_field(info, "releasedAt", text_value(released));
     if (package != nullptr && package->is_object()) {
-      const std::string format = nebula::lower(nebula::trim(package->string_or("format", "zip")));
-      if (format != "zip" || package->bool_or("encrypted", false)) {
-        const std::string message =
-            "the signed " + component + " package must be an unencrypted ZIP archive";
+      const bool is_client = component == "client";
+      const std::string expected_format = is_client ? "jar" : "zip";
+      const std::string format = nebula::lower(nebula::trim(
+          package->string_or("format", is_client ? "" : "zip")));
+      if (format != expected_format || package->bool_or("encrypted", false)) {
+        const std::string message = is_client
+                                        ? "the signed client package must be an unencrypted Stein mod (JAR)"
+                                        : "the signed launcher package must be an unencrypted ZIP archive";
         set_field(info, "message", text_value(message));
         set_update(component, info);
         error = message;
