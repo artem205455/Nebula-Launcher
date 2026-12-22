@@ -608,7 +608,7 @@ jobs:
       # This is separate from GitHub Release assets.
       - name: Upload Windows test package
         if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@0b7f8abb1508181956e8e162db84b466c27e18f3 # v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: Nebula-Launcher-Windows-x64
           path: |
