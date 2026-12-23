@@ -62,6 +62,7 @@
 #include <QtGui/QPaintEvent>
 #include <QtGui/QPainter>
 #include <QtGui/QPixmap>
+#include "nebula_ui_logo.h"
 #include <QtGui/QShortcut>
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
@@ -118,15 +119,22 @@ using nebula::JsonValue;
 const char kStyle[] = R"QSS(
 * { outline: none; }
 QWidget {
-  background: #0a0b13; color: #e8eef7; font-size: 13px;
+  background: #100e18; color: #f0ebfa; font-size: 13px;
   font-family: "Segoe UI", "Inter", sans-serif;
   selection-background-color: #1d4ed8; selection-color: #ffffff;
 }
-QWidget#sidebar { background: #12131c; border-right: 1px solid rgba(140,168,205,26); }
+QWidget#sidebar { background: #12101b; border-right: 1px solid #2b253b; }
+QWidget#workspaceBar { background: #15121f; border-bottom: 1px solid #302840; }
+QWidget#pageHeader { background: #1c1729; border: 1px solid #382e4c; border-radius: 14px; }
+QWidget#pageHeader QLabel, QWidget#workspaceBar QLabel { background: transparent; }
+QLabel#workspaceName { color: #f1edff; font-size: 14px; font-weight: 700; }
+QLabel#workspaceContext { color: #c8bbeb; font-size: 12px; }
+QLabel[role="navGroup"] { color: #a79aba; font-size: 11px; font-weight: 700; padding: 6px 10px 3px; }
+QStatusBar { background: #15121f; color: #c3b6dc; border-top: 1px solid #302840; }
 QWidget#card, QWidget#tile, QWidget#hero, QWidget#account {
-  border: 1px solid rgba(140,168,205,30); border-radius: 12px; background: #17181f;
+  border: 1px solid rgba(140,168,205,30); border-radius: 12px; background: #1b1727;
 }
-QWidget#tile { background: #1a1b27; }
+QWidget#tile { background: #211a30; }
 QWidget#hero {
   border: 1px solid #484066; border-radius: 20px;
   background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #29233e, stop:0.57 #1a1927, stop:1 #151620);
@@ -140,13 +148,13 @@ QWidget#account { border-radius: 10px; background: #10121c; }
 QWidget#banner { background: #1a1420; border: 1px solid #4a2b45; border-radius: 12px; }
 QWidget#hairline { background: rgba(140,168,205,26); }
 QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; border: none; }
-QTabWidget::pane { border: 1px solid rgba(140,168,205,30); border-radius: 12px; background: #17181f; top: -1px; }
+QTabWidget::pane { border: 1px solid rgba(140,168,205,30); border-radius: 12px; background: #1b1727; top: -1px; }
 QTabBar::tab { background: #10121c; color: #adbbd1; border: 1px solid rgba(140,168,205,24); padding: 10px 18px; margin-right: 5px; border-top-left-radius: 8px; border-top-right-radius: 8px; }
 QTabBar::tab:selected { background: #14243a; color: #f3f7ff; border-color: rgba(53,184,255,90); }
 QTabBar::tab:hover:!selected { color: #d5e0ee; background: #202333; }
 QLabel { background: transparent; }
 QLabel[role="eyebrow"] { color: #a3b2c7; font-size: 11px; font-weight: 700; }
-QLabel[role="title"] { color: #f3f7ff; font-size: 24px; font-weight: 700; }
+QLabel[role="title"] { color: #f3f7ff; font-size: 28px; font-weight: 700; }
 QLabel[role="sub"] { color: #93a1b4; font-size: 13px; }
 QLabel[role="label"] { color: #e8eef7; font-weight: 600; }
 QLabel[role="hint"] { color: #adbbd1; font-size: 12px; }
@@ -210,7 +218,7 @@ QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {
 }
 QLineEdit::placeholder { color: #63728a; }
 QComboBox QAbstractItemView {
-  background: #17181f; border: 1px solid rgba(140,168,205,44);
+  background: #1b1727; border: 1px solid rgba(140,168,205,44);
   selection-background-color: #1d4ed8; selection-color: #ffffff;
   border-radius: 9px; padding: 4px;
 }
@@ -242,7 +250,7 @@ QScrollBar::handle:vertical:hover { background: #2f4368; }
 QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 QToolTip {
-  background: #17181f; color: #e8eef7; border: 1px solid rgba(140,168,205,44); padding: 4px;
+  background: #1b1727; color: #e8eef7; border: 1px solid rgba(140,168,205,44); padding: 4px;
 }
 )QSS";
 
@@ -343,8 +351,9 @@ QWidget* card_row(const QString& label, const QString& hint, QWidget* control) {
 
 QWidget* page_header(const QString& eyebrow, const QString& title, const QString& sub) {
   auto* head = new QWidget();
+  head->setObjectName("pageHeader");
   auto* layout = new QVBoxLayout(head);
-  layout->setContentsMargins(2, 0, 2, 2);
+  layout->setContentsMargins(19, 13, 19, 14);
   layout->setSpacing(3);
   layout->addWidget(text_label(eyebrow, "eyebrow"));
   layout->addWidget(text_label(title, "title"));
@@ -441,7 +450,7 @@ class NavButton final : public QPushButton {
     setCursor(Qt::PointingHandCursor);
     setToolTip(name);
     setObjectName("nav");
-    setMinimumHeight(46);
+    setMinimumHeight(40);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
   }
 
@@ -459,17 +468,17 @@ class NavButton final : public QPushButton {
     const bool current = isChecked();
     if (current || underMouse()) {
       painter.setPen(Qt::NoPen);
-      painter.setBrush(current ? QColor(0x18, 0x2a, 0x44) : QColor(0xff, 0xff, 0xff, 12));
+      painter.setBrush(current ? QColor(0x33, 0x26, 0x4b) : QColor(0xff, 0xff, 0xff, 12));
       painter.drawRoundedRect(box, 10, 10);
     }
     if (current) {
       painter.setPen(Qt::NoPen);
-      painter.setBrush(QColor(0x35, 0xb8, 0xff));
+      painter.setBrush(QColor(0xbc, 0xa6, 0xff));
       painter.drawRoundedRect(QRectF(box.left(), box.top() + 11.0, 3.0, box.height() - 22.0),
                               1.5, 1.5);
     }
     if (hasFocus()) {
-      QPen focus(QColor(0x35, 0xb8, 0xff));
+      QPen focus(QColor(0xbc, 0xa6, 0xff));
       focus.setWidthF(1.2);
       painter.setPen(focus);
       painter.setBrush(Qt::NoBrush);
@@ -557,19 +566,15 @@ class NavButton final : public QPushButton {
   bool compact_ = false;
 };
 
-// The window's own icon comes from the EXE's real icon resource: Explorer,
-// Properties, the taskbar and the title bar then show the same picture. A PNG
-// beside the executable would be a second source an update could forget.
 QIcon brand_icon() {
-#ifdef _WIN32
-  HICON handle = LoadIcon(GetModuleHandle(nullptr), MAKEINTRESOURCE(1));
-  if (handle != nullptr) {
-    const QImage image = QImage::fromHICON(handle);
-    DestroyIcon(handle);
-    if (!image.isNull()) return QIcon(QPixmap::fromImage(image));
-  }
-#endif
-  return QApplication::windowIcon();
+  static const QIcon icon = [] {
+    QPixmap pixmap;
+    if (!pixmap.loadFromData(kNebulaUiLogo, static_cast<uint>(sizeof(kNebulaUiLogo)), "PNG")) {
+      return QIcon();
+    }
+    return QIcon(pixmap);
+  }();
+  return icon;
 }
 
 // The skin is one 64x64 (or 64x32) texture, and the window draws the player
@@ -639,7 +644,24 @@ class LauncherWindow final : public QMainWindow {
     pages_->addWidget(build_skins());
     pages_->addWidget(build_settings());
     pages_->addWidget(build_about());
-    layout->addWidget(pages_, 1);
+    auto* workspace = new QWidget();
+    auto* workspace_layout = new QVBoxLayout(workspace);
+    workspace_layout->setContentsMargins(0, 0, 0, 0);
+    workspace_layout->setSpacing(0);
+    auto* workspace_bar = new QWidget();
+    workspace_bar->setObjectName("workspaceBar");
+    auto* workspace_row = new QHBoxLayout(workspace_bar);
+    workspace_row->setContentsMargins(26, 11, 26, 11);
+    workspace_name_ = new QLabel();
+    workspace_name_->setObjectName("workspaceName");
+    auto* workspace_context = new QLabel("Java Edition   /   1.8.9");
+    workspace_context->setObjectName("workspaceContext");
+    workspace_row->addWidget(workspace_name_);
+    workspace_row->addStretch(1);
+    workspace_row->addWidget(workspace_context);
+    workspace_layout->addWidget(workspace_bar);
+    workspace_layout->addWidget(pages_, 1);
+    layout->addWidget(workspace, 1);
     setCentralWidget(central);
     statusBar()->showMessage("Ready");
     set_page(0);
@@ -1333,6 +1355,7 @@ class LauncherWindow final : public QMainWindow {
   void set_page(int index) {
     if (index < 0 || index >= static_cast<int>(nav_.size())) return;
     for (int i = 0; i < static_cast<int>(nav_.size()); ++i) nav_[i]->setChecked(i == index);
+    workspace_name_->setText(nav_[index]->text());
     pages_->setCurrentIndex(index);
     fade_in(pages_->currentWidget(), flag(state_, "animations", true));
   }
@@ -1344,6 +1367,7 @@ class LauncherWindow final : public QMainWindow {
     if (account_box_ != nullptr) account_box_->setVisible(!rail_);
     if (side_version_ != nullptr) side_version_->setVisible(!rail_);
     for (NavButton* item : nav_) item->set_compact(rail_);
+    for (QLabel* label : nav_groups_) label->setVisible(!rail_);
   }
 
   void load_texture(const QString& url, std::function<void(const QImage&)> done) {
@@ -1378,7 +1402,7 @@ class LauncherWindow final : public QMainWindow {
     const QIcon icon = brand_icon();
     if (!icon.isNull()) {
       mark->setObjectName("markImage");
-      mark->setPixmap(icon.pixmap(32, 32));
+      mark->setPixmap(icon.pixmap(38, 38));
     } else {
       mark->setObjectName("mark");
       mark->setText("N");
@@ -1407,6 +1431,12 @@ class LauncherWindow final : public QMainWindow {
                  {NavButton::Glyph::Settings, "Settings"},
                  {NavButton::Glyph::About, "About"}};
     for (int index = 0; index < 7; ++index) {
+      if (index == 0 || index == 3 || index == 5) {
+        const auto group_name = index == 0 ? "PLAY" : (index == 3 ? "COMMUNITY" : "SYSTEM");
+        auto* group = text_label(group_name, "navGroup");
+        nav_groups_.push_back(group);
+        layout->addWidget(group);
+      }
       auto* item = new NavButton(pages[index].glyph, qt(pages[index].name));
       QObject::connect(item, &QPushButton::clicked, this, [this, index] { set_page(index); });
       nav_.push_back(item);
@@ -2571,6 +2601,8 @@ class LauncherWindow final : public QMainWindow {
   QLabel* brand_sub_ = nullptr;
   QWidget* account_box_ = nullptr;
   QLabel* side_version_ = nullptr;
+  QLabel* workspace_name_ = nullptr;
+  std::vector<QLabel*> nav_groups_;
 
   FlowGrid* tile_grid_ = nullptr;
   FlowGrid* version_grid_ = nullptr;

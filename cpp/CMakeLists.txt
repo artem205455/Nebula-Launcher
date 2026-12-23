@@ -301,6 +301,13 @@ if(NEBULA_WITH_QT)
       "NEBULA_WITH_QT is on and NEBULA_QT_ROOT (or CROSS_QT) does not name a Qt 6 tree")
   endif()
   add_library(Nebula.UI SHARED Nebula/Modules/UI/ui.cpp)
+  set(NEBULA_UI_LOGO "${CMAKE_CURRENT_SOURCE_DIR}/Nebula/Modules/UI/logo.png")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${NEBULA_UI_LOGO}")
+  file(READ "${NEBULA_UI_LOGO}" NEBULA_UI_LOGO_HEX HEX)
+  string(REGEX REPLACE "(..)" "0x\\1," NEBULA_UI_LOGO_BYTES "${NEBULA_UI_LOGO_HEX}")
+  file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/nebula_ui_logo.h"
+    "inline constexpr unsigned char kNebulaUiLogo[] = {${NEBULA_UI_LOGO_BYTES}};\n")
+  target_include_directories(Nebula.UI PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
   # The import libraries are named the way a mingw Qt build names them, which
   # is either `libQt6X.a` or `libQt6X.dll.a`: both are looked for, and a tree
   # that carries neither is a configuration error rather than a link that
