@@ -122,12 +122,20 @@ QWidget {
   font-family: "Segoe UI", "Inter", sans-serif;
   selection-background-color: #1d4ed8; selection-color: #ffffff;
 }
-QWidget#sidebar { background: #0b1017; border-right: 1px solid rgba(140,168,205,26); }
+QWidget#sidebar { background: #12131c; border-right: 1px solid rgba(140,168,205,26); }
 QWidget#card, QWidget#tile, QWidget#hero, QWidget#account {
   border: 1px solid rgba(140,168,205,30); border-radius: 12px; background: #17181f;
 }
-QWidget#tile { background: #202128; }
-QWidget#hero { border-radius: 16px; background: #17181f; }
+QWidget#tile { background: #1a1b27; }
+QWidget#hero {
+  border: 1px solid #484066; border-radius: 20px;
+  background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #29233e, stop:0.57 #1a1927, stop:1 #151620);
+}
+QWidget#launchActions { border-radius: 14px; background: #191827; border: 1px solid #38344e; }
+QWidget#hero QLabel, QWidget#launchActions QLabel { background: transparent; }
+QWidget#hero QLabel#pill, QWidget#hero QLabel#pillMuted { background: #242137; }
+QPushButton#quickSettings { color: #c8c1f4; border-color: #484163; background: #252139; }
+QPushButton#quickSettings:hover { background: #353052; border-color: #9f94ff; }
 QWidget#account { border-radius: 10px; background: #10121c; }
 QWidget#banner { background: #1a1420; border: 1px solid #4a2b45; border-radius: 12px; }
 QWidget#hairline { background: rgba(140,168,205,26); }
@@ -149,7 +157,7 @@ QLabel[role="warn"] { color: #ffc46b; font-size: 12px; }
 QLabel[role="error"] { color: #ff8a8a; font-size: 12px; }
 QLabel[role="accent"] { color: #a3a5ff; font-weight: 700; }
 QLabel#brand { color: #f3f7ff; font-size: 16px; font-weight: 800; }
-QLabel#brandSub { color: #6f7f96; font-size: 10px; font-weight: 700; }
+QLabel#brandSub { color: #b0a8c9; font-size: 10px; font-weight: 700; }
 QLabel#heroName { color: #f3f7ff; font-size: 19px; font-weight: 700; }
 QLabel#heroHint { color: #93a1b4; font-size: 12px; }
 QLabel#sideName { color: #dfe8f4; font-size: 12px; font-weight: 600; }
@@ -162,11 +170,11 @@ QLabel#markImage { background: transparent; border: none; }
 QLabel#pill, QLabel#pillOff, QLabel#pillMuted {
   border-radius: 8px; padding: 2px 8px; font-size: 11px; font-weight: 700;
 }
-QLabel#pill { background: rgba(47,124,246,26); border: 1px solid rgba(53,184,255,64); color: #8fd8ff; }
+QLabel#pill { background: rgba(47,124,246,26); border: 1px solid rgba(53,184,255,64); color: #ccbeff; }
 QLabel#pillOff { background: rgba(255,196,107,20); border: 1px solid rgba(255,196,107,58); color: #ffc46b; }
 QLabel#pillMuted { background: rgba(140,168,205,16); border: 1px solid rgba(140,168,205,44); color: #9aa7b8; }
-QLabel#dotOk { background: #58d19a; border-radius: 4px; }
-QLabel#dotWarn { background: #ffc46b; border-radius: 4px; }
+QWidget#hero QLabel#dotOk, QLabel#dotOk { background: #58d19a; border-radius: 4px; }
+QWidget#hero QLabel#dotWarn, QLabel#dotWarn { background: #ffc46b; border-radius: 4px; }
 QPushButton {
   background: #202333; border: 1px solid rgba(140,168,205,40); border-radius: 9px;
   padding: 7px 14px; color: #d5e0ee; font-weight: 600;
@@ -176,7 +184,7 @@ QPushButton:pressed { background: #0e1723; border-color: rgba(47,124,246,130); }
 QPushButton:disabled { color: #5a6879; background: #10121c; border-color: rgba(140,168,205,16); }
 QPushButton:focus { border-color: #a3a5ff; }
 QPushButton[primary="true"] {
-  background: #5148bf; border: 1px solid #8279ed; color: #ffffff; font-weight: 700;
+  background: #594bbf; border: 1px solid #8279ed; color: #ffffff; font-weight: 700;
 }
 QPushButton[primary="true"]:hover { background: #6056d4; border-color: #a3a5ff; }
 QPushButton[primary="true"]:pressed { background: #453aa4; }
@@ -185,7 +193,7 @@ QPushButton[danger="true"] { background: #241722; border-color: #5c3a4c; color: 
 QPushButton[danger="true"]:hover { background: #33202e; border-color: #8f5570; }
 QPushButton#nav { background: transparent; border: none; padding: 0; }
 QPushButton#play {
-  background: #5148bf; border: 1px solid #a3a5ff; border-radius: 14px; color: #ffffff;
+  background: #594bbf; border: 1px solid #a3a5ff; border-radius: 14px; color: #ffffff;
   font-size: 19px; font-weight: 800;
 }
 QPushButton#play:hover { background: #6056d4; }
@@ -1485,13 +1493,13 @@ class LauncherWindow final : public QMainWindow {
     auto* content = new QWidget();
     auto* layout = new QVBoxLayout(content);
     layout->setSpacing(14);
-    layout->addWidget(page_header("PLAY", "Launch Minecraft",
+    layout->addWidget(page_header("LIBRARY", "Play Minecraft",
                                  "Nebula Client · Minecraft 1.8.9 · Stein Loader"));
 
     // --- the hero ---------------------------------------------------------
     auto* hero = new QWidget();
     hero->setObjectName("hero");
-    hero->setMinimumHeight(196);
+    hero->setMinimumHeight(206);
     auto* hero_layout = new QHBoxLayout(hero);
     hero_layout->setContentsMargins(26, 22, 26, 22);
     hero_layout->setSpacing(24);
@@ -1569,7 +1577,10 @@ class LauncherWindow final : public QMainWindow {
     left->addStretch(1);
     hero_layout->addLayout(left, 1);
 
-    auto* right = new QVBoxLayout();
+    auto* actions = new QWidget();
+    actions->setObjectName("launchActions");
+    auto* right = new QVBoxLayout(actions);
+    right->setContentsMargins(15, 14, 15, 14);
     right->setSpacing(8);
     right->setAlignment(Qt::AlignCenter);
     play_ = button("Play", false);
@@ -1583,7 +1594,11 @@ class LauncherWindow final : public QMainWindow {
     play_hint_->setMaximumWidth(268);
     right->addWidget(play_, 0, Qt::AlignHCenter);
     right->addWidget(play_hint_);
-    hero_layout->addLayout(right, 0);
+    auto* settings = button("Launch settings");
+    settings->setObjectName("quickSettings");
+    QObject::connect(settings, &QPushButton::clicked, this, [this] { set_page(5); });
+    right->addWidget(settings);
+    hero_layout->addWidget(actions, 0, Qt::AlignVCenter);
     layout->addWidget(hero);
 
     // --- the launch bar ---------------------------------------------------
