@@ -84,6 +84,8 @@
 #include <QtWidgets/QListWidget>
 #include <QtWidgets/QListWidgetItem>
 #include <QtWidgets/QMainWindow>
+#include <QtWidgets/QMenu>
+#include <QtWidgets/QWidgetAction>
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QProgressBar>
 #include <QtWidgets/QPushButton>
@@ -119,27 +121,25 @@ using nebula::JsonValue;
 const char kStyle[] = R"QSS(
 * { outline: none; }
 QWidget {
-  background: #100e18; color: #f0ebfa; font-size: 13px;
+  background: #141922; color: #f0ebfa; font-size: 13px;
   font-family: "Segoe UI", "Inter", sans-serif;
   selection-background-color: #1d4ed8; selection-color: #ffffff;
 }
-QWidget#sidebar { background: #12101b; border-right: 1px solid #2b253b; }
-QWidget#workspaceBar { background: #15121f; border-bottom: 1px solid #302840; }
-QWidget#pageHeader { background: #1c1729; border: 1px solid #382e4c; border-radius: 14px; }
-QWidget#pageHeader QLabel, QWidget#workspaceBar QLabel { background: transparent; }
-QLabel#workspaceName { color: #f1edff; font-size: 14px; font-weight: 700; }
-QLabel#workspaceContext { color: #c8bbeb; font-size: 12px; }
-QLabel[role="navGroup"] { color: #a79aba; font-size: 11px; font-weight: 700; padding: 6px 10px 3px; }
+QWidget#navigation { background: #222631; border-bottom: 1px solid #3c4656; }
+QMenu { background: #232936; border: 1px solid #455064; padding: 6px; }
+QLabel[role="heroTitle"] { color: #f5f8ff; font-weight: 800; font-size: 40px; }
+QWidget#pageHeader { background: #1b2530; border: 1px solid #344b5b; border-radius: 14px; }
+QWidget#pageHeader QLabel, QWidget#navigation QLabel { background: transparent; }
 QStatusBar { background: #15121f; color: #c3b6dc; border-top: 1px solid #302840; }
 QWidget#card, QWidget#tile, QWidget#hero, QWidget#account {
-  border: 1px solid rgba(140,168,205,30); border-radius: 12px; background: #1b1727;
+  border: 1px solid rgba(140,168,205,30); border-radius: 12px; background: #1d2632;
 }
-QWidget#tile { background: #211a30; }
+QWidget#tile { background: #212d3a; }
 QWidget#hero {
-  border: 1px solid #484066; border-radius: 20px;
-  background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #29233e, stop:0.57 #1a1927, stop:1 #151620);
+  border: 1px solid #45596f; border-radius: 20px;
+  background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #223b4b, stop:0.57 #20303d, stop:1 #1b222e);
 }
-QWidget#launchActions { border-radius: 14px; background: #191827; border: 1px solid #38344e; }
+QWidget#launchActions { border-radius: 14px; background: #192633; border: 1px solid #3a4d60; }
 QWidget#hero QLabel, QWidget#launchActions QLabel { background: transparent; }
 QWidget#hero QLabel#pill, QWidget#hero QLabel#pillMuted { background: #242137; }
 QPushButton#quickSettings { color: #c8c1f4; border-color: #484163; background: #252139; }
@@ -148,7 +148,7 @@ QWidget#account { border-radius: 10px; background: #10121c; }
 QWidget#banner { background: #1a1420; border: 1px solid #4a2b45; border-radius: 12px; }
 QWidget#hairline { background: rgba(140,168,205,26); }
 QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; border: none; }
-QTabWidget::pane { border: 1px solid rgba(140,168,205,30); border-radius: 12px; background: #1b1727; top: -1px; }
+QTabWidget::pane { border: 1px solid rgba(140,168,205,30); border-radius: 12px; background: #1d2632; top: -1px; }
 QTabBar::tab { background: #10121c; color: #adbbd1; border: 1px solid rgba(140,168,205,24); padding: 10px 18px; margin-right: 5px; border-top-left-radius: 8px; border-top-right-radius: 8px; }
 QTabBar::tab:selected { background: #14243a; color: #f3f7ff; border-color: rgba(53,184,255,90); }
 QTabBar::tab:hover:!selected { color: #d5e0ee; background: #202333; }
@@ -192,20 +192,20 @@ QPushButton:pressed { background: #0e1723; border-color: rgba(47,124,246,130); }
 QPushButton:disabled { color: #5a6879; background: #10121c; border-color: rgba(140,168,205,16); }
 QPushButton:focus { border-color: #a3a5ff; }
 QPushButton[primary="true"] {
-  background: #594bbf; border: 1px solid #8279ed; color: #ffffff; font-weight: 700;
+  background: #176779; border: 1px solid #59bdc9; color: #ffffff; font-weight: 700;
 }
-QPushButton[primary="true"]:hover { background: #6056d4; border-color: #a3a5ff; }
-QPushButton[primary="true"]:pressed { background: #453aa4; }
+QPushButton[primary="true"]:hover { background: #1e7f90; border-color: #a3a5ff; }
+QPushButton[primary="true"]:pressed { background: #135563; }
 QPushButton[primary="true"]:disabled { background: #16233a; border-color: #1e2f49; color: #56688a; }
 QPushButton[danger="true"] { background: #241722; border-color: #5c3a4c; color: #ffb4c8; }
 QPushButton[danger="true"]:hover { background: #33202e; border-color: #8f5570; }
 QPushButton#nav { background: transparent; border: none; padding: 0; }
 QPushButton#play {
-  background: #594bbf; border: 1px solid #a3a5ff; border-radius: 14px; color: #ffffff;
+  background: #176779; border: 1px solid #a3a5ff; border-radius: 14px; color: #ffffff;
   font-size: 19px; font-weight: 800;
 }
-QPushButton#play:hover { background: #6056d4; }
-QPushButton#play:pressed { background: #453aa4; }
+QPushButton#play:hover { background: #1e7f90; }
+QPushButton#play:pressed { background: #135563; }
 QPushButton#play:disabled { background: #292944; border-color: #454566; color: #cbcbee; }
 QLineEdit, QComboBox, QSpinBox {
   background: #10121c; border: 1px solid rgba(140,168,205,44); border-radius: 9px;
@@ -218,7 +218,7 @@ QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {
 }
 QLineEdit::placeholder { color: #63728a; }
 QComboBox QAbstractItemView {
-  background: #1b1727; border: 1px solid rgba(140,168,205,44);
+  background: #1d2632; border: 1px solid rgba(140,168,205,44);
   selection-background-color: #1d4ed8; selection-color: #ffffff;
   border-radius: 9px; padding: 4px;
 }
@@ -241,7 +241,7 @@ QCheckBox::indicator {
   border: 1px solid rgba(140,168,205,64); background: #10121c;
 }
 QCheckBox::indicator:hover { border-color: #a3a5ff; }
-QCheckBox::indicator:checked { background: #8279ed; border-color: #a3a5ff; }
+QCheckBox::indicator:checked { background: #59bdc9; border-color: #a3a5ff; }
 QCheckBox::indicator:disabled { background: #10121c; border-color: rgba(140,168,205,16); }
 QStatusBar { background: #0b1017; color: #adbbd1; border-top: 1px solid rgba(140,168,205,26); }
 QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
@@ -250,7 +250,7 @@ QScrollBar::handle:vertical:hover { background: #2f4368; }
 QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 QToolTip {
-  background: #1b1727; color: #e8eef7; border: 1px solid rgba(140,168,205,44); padding: 4px;
+  background: #1d2632; color: #e8eef7; border: 1px solid rgba(140,168,205,44); padding: 4px;
 }
 )QSS";
 
@@ -408,8 +408,13 @@ class FlowGrid final : public QGridLayout {
   }
 
   void add(QWidget* widget) {
+    const auto index = static_cast<int>(widgets_.size());
     widgets_.push_back(widget);
-    reflow(columns_ > 0 ? columns_ : 1);
+    if (columns_ == 0) {
+      reflow(1);
+    } else {
+      addWidget(widget, index / columns_, index % columns_);
+    }
   }
 
   void reflow(int columns) {
@@ -468,17 +473,17 @@ class NavButton final : public QPushButton {
     const bool current = isChecked();
     if (current || underMouse()) {
       painter.setPen(Qt::NoPen);
-      painter.setBrush(current ? QColor(0x33, 0x26, 0x4b) : QColor(0xff, 0xff, 0xff, 12));
+      painter.setBrush(current ? QColor(0x23, 0x3c, 0x48) : QColor(0xff, 0xff, 0xff, 12));
       painter.drawRoundedRect(box, 10, 10);
     }
     if (current) {
       painter.setPen(Qt::NoPen);
-      painter.setBrush(QColor(0xbc, 0xa6, 0xff));
+      painter.setBrush(QColor(0x82, 0xe3, 0xdf));
       painter.drawRoundedRect(QRectF(box.left(), box.top() + 11.0, 3.0, box.height() - 22.0),
                               1.5, 1.5);
     }
     if (hasFocus()) {
-      QPen focus(QColor(0xbc, 0xa6, 0xff));
+      QPen focus(QColor(0x82, 0xe3, 0xdf));
       focus.setWidthF(1.2);
       painter.setPen(focus);
       painter.setBrush(Qt::NoBrush);
@@ -632,10 +637,10 @@ class LauncherWindow final : public QMainWindow {
     network_ = new QNetworkAccessManager(this);
 
     auto* central = new QWidget();
-    auto* layout = new QHBoxLayout(central);
+    auto* layout = new QVBoxLayout(central);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
-    layout->addWidget(build_sidebar(), 0);
+    layout->addWidget(build_navigation());
     pages_ = new QStackedWidget();
     pages_->addWidget(build_home());
     pages_->addWidget(build_news());
@@ -644,24 +649,7 @@ class LauncherWindow final : public QMainWindow {
     pages_->addWidget(build_skins());
     pages_->addWidget(build_settings());
     pages_->addWidget(build_about());
-    auto* workspace = new QWidget();
-    auto* workspace_layout = new QVBoxLayout(workspace);
-    workspace_layout->setContentsMargins(0, 0, 0, 0);
-    workspace_layout->setSpacing(0);
-    auto* workspace_bar = new QWidget();
-    workspace_bar->setObjectName("workspaceBar");
-    auto* workspace_row = new QHBoxLayout(workspace_bar);
-    workspace_row->setContentsMargins(26, 11, 26, 11);
-    workspace_name_ = new QLabel();
-    workspace_name_->setObjectName("workspaceName");
-    auto* workspace_context = new QLabel("Java Edition   /   1.8.9");
-    workspace_context->setObjectName("workspaceContext");
-    workspace_row->addWidget(workspace_name_);
-    workspace_row->addStretch(1);
-    workspace_row->addWidget(workspace_context);
-    workspace_layout->addWidget(workspace_bar);
-    workspace_layout->addWidget(pages_, 1);
-    layout->addWidget(workspace, 1);
+    layout->addWidget(pages_, 1);
     setCentralWidget(central);
     statusBar()->showMessage("Ready");
     set_page(0);
@@ -1124,16 +1112,10 @@ class LauncherWindow final : public QMainWindow {
   void resizeEvent(QResizeEvent* event) override {
     QMainWindow::resizeEvent(event);
     const int width = event->size().width();
-    const int columns = width >= 1340 ? 4 : (width >= 1050 ? 2 : 1);
-    if (tile_grid_ != nullptr) tile_grid_->reflow(columns);
+    if (tile_grid_ != nullptr) tile_grid_->reflow(1);
     const int pairs = width >= 1010 ? 2 : 1;
     for (FlowGrid* grid : {version_grid_, servers_grid_, skins_grid_}) {
       if (grid != nullptr) grid->reflow(pairs);
-    }
-    const bool rail = width < 1060;
-    if (rail != rail_) {
-      rail_ = rail;
-      apply_rail();
     }
   }
 
@@ -1355,19 +1337,8 @@ class LauncherWindow final : public QMainWindow {
   void set_page(int index) {
     if (index < 0 || index >= static_cast<int>(nav_.size())) return;
     for (int i = 0; i < static_cast<int>(nav_.size()); ++i) nav_[i]->setChecked(i == index);
-    workspace_name_->setText(nav_[index]->text());
     pages_->setCurrentIndex(index);
     fade_in(pages_->currentWidget(), flag(state_, "animations", true));
-  }
-
-  void apply_rail() {
-    if (sidebar_ != nullptr) sidebar_->setFixedWidth(rail_ ? 84 : 244);
-    if (brand_label_ != nullptr) brand_label_->setVisible(!rail_);
-    if (brand_sub_ != nullptr) brand_sub_->setVisible(!rail_);
-    if (account_box_ != nullptr) account_box_->setVisible(!rail_);
-    if (side_version_ != nullptr) side_version_->setVisible(!rail_);
-    for (NavButton* item : nav_) item->set_compact(rail_);
-    for (QLabel* label : nav_groups_) label->setVisible(!rail_);
   }
 
   void load_texture(const QString& url, std::function<void(const QImage&)> done) {
@@ -1385,41 +1356,32 @@ class LauncherWindow final : public QMainWindow {
     });
   }
 
-  QWidget* build_sidebar() {
-    auto* sidebar = new QWidget();
-    sidebar_ = sidebar;
-    sidebar->setObjectName("sidebar");
-    sidebar->setFixedWidth(244);
-    auto* layout = new QVBoxLayout(sidebar);
-    layout->setContentsMargins(14, 16, 14, 14);
-    layout->setSpacing(4);
+  QWidget* build_navigation() {
+    auto* navigation = new QWidget();
+    navigation->setObjectName("navigation");
+    auto* layout = new QVBoxLayout(navigation);
+    layout->setContentsMargins(24, 12, 24, 0);
+    layout->setSpacing(8);
 
     auto* brand_row = new QHBoxLayout();
-    brand_row->setSpacing(10);
+    brand_row->setSpacing(11);
     auto* mark = new QLabel();
-    mark->setFixedSize(38, 38);
-    mark->setAlignment(Qt::AlignCenter);
-    const QIcon icon = brand_icon();
-    if (!icon.isNull()) {
-      mark->setObjectName("markImage");
-      mark->setPixmap(icon.pixmap(38, 38));
-    } else {
-      mark->setObjectName("mark");
-      mark->setText("N");
-    }
-    auto* brand_texts = new QVBoxLayout();
-    brand_texts->setSpacing(0);
-    brand_label_ = new QLabel("NEBULA");
-    brand_label_->setObjectName("brand");
-    brand_sub_ = new QLabel("LAUNCHER");
-    brand_sub_->setObjectName("brandSub");
-    brand_texts->addWidget(brand_label_);
-    brand_texts->addWidget(brand_sub_);
+    mark->setFixedSize(34, 34);
+    mark->setObjectName("markImage");
+    mark->setPixmap(brand_icon().pixmap(34, 34));
     brand_row->addWidget(mark);
-    brand_row->addLayout(brand_texts, 1);
+    auto* brand = new QLabel("Nebula");
+    brand->setObjectName("brand");
+    brand_row->addWidget(brand);
+    brand_row->addStretch(1);
+    auto* account_button = button("Account");
+    auto* account_menu = new QMenu(account_button);
+    account_button->setMenu(account_menu);
+    brand_row->addWidget(account_button);
     layout->addLayout(brand_row);
-    layout->addSpacing(12);
 
+    auto* tabs = new QHBoxLayout();
+    tabs->setSpacing(6);
     const struct {
       NavButton::Glyph glyph;
       const char* name;
@@ -1431,22 +1393,16 @@ class LauncherWindow final : public QMainWindow {
                  {NavButton::Glyph::Settings, "Settings"},
                  {NavButton::Glyph::About, "About"}};
     for (int index = 0; index < 7; ++index) {
-      if (index == 0 || index == 3 || index == 5) {
-        const auto group_name = index == 0 ? "PLAY" : (index == 3 ? "COMMUNITY" : "SYSTEM");
-        auto* group = text_label(group_name, "navGroup");
-        nav_groups_.push_back(group);
-        layout->addWidget(group);
-      }
       auto* item = new NavButton(pages[index].glyph, qt(pages[index].name));
       QObject::connect(item, &QPushButton::clicked, this, [this, index] { set_page(index); });
       nav_.push_back(item);
-      layout->addWidget(item);
+      tabs->addWidget(item, 1);
     }
-    layout->addStretch(1);
+    layout->addLayout(tabs);
 
     auto* account = new QWidget();
     account->setObjectName("account");
-    account_box_ = account;
+    account->setMinimumWidth(270);
     auto* account_layout = new QVBoxLayout(account);
     account_layout->setContentsMargins(10, 10, 10, 10);
     account_layout->setSpacing(6);
@@ -1489,12 +1445,10 @@ class LauncherWindow final : public QMainWindow {
     account_layout->addWidget(menu_sign_in_);
     account_layout->addWidget(menu_refresh_);
     account_layout->addWidget(menu_sign_out_);
-    layout->addWidget(account);
-    side_version_ = new QLabel("Launcher 1.0.0");
-    side_version_->setObjectName("sideHint");
-    side_version_->setAlignment(Qt::AlignCenter);
-    layout->addWidget(side_version_);
-    return sidebar;
+    auto* account_action = new QWidgetAction(account_menu);
+    account_action->setDefaultWidget(account);
+    account_menu->addAction(account_action);
+    return navigation;
   }
 
   QWidget* page_of(QWidget* content) {
@@ -1523,16 +1477,26 @@ class LauncherWindow final : public QMainWindow {
     auto* content = new QWidget();
     auto* layout = new QVBoxLayout(content);
     layout->setSpacing(14);
-    layout->addWidget(page_header("LIBRARY", "Play Minecraft",
-                                 "Nebula Client · Minecraft 1.8.9 · Stein Loader"));
+    auto* dashboard = new QHBoxLayout();
+    dashboard->setSpacing(18);
+    auto* launch_column = new QVBoxLayout();
+    launch_column->setSpacing(14);
+    auto* status_column = new QVBoxLayout();
+    status_column->setSpacing(12);
+    status_column->addWidget(text_label("Installation", "title"));
+    dashboard->addLayout(launch_column, 3);
+    dashboard->addLayout(status_column, 2);
+    layout->addLayout(dashboard);
 
     // --- the hero ---------------------------------------------------------
     auto* hero = new QWidget();
     hero->setObjectName("hero");
-    hero->setMinimumHeight(206);
-    auto* hero_layout = new QHBoxLayout(hero);
+    hero->setMinimumHeight(340);
+    auto* hero_layout = new QVBoxLayout(hero);
     hero_layout->setContentsMargins(26, 22, 26, 22);
-    hero_layout->setSpacing(24);
+    hero_layout->setSpacing(14);
+    hero_layout->addWidget(text_label("Minecraft Java Edition", "eyebrow"));
+    hero_layout->addWidget(text_label("Play Minecraft", "heroTitle"));
 
     auto* left = new QVBoxLayout();
     left->setSpacing(12);
@@ -1628,8 +1592,8 @@ class LauncherWindow final : public QMainWindow {
     settings->setObjectName("quickSettings");
     QObject::connect(settings, &QPushButton::clicked, this, [this] { set_page(5); });
     right->addWidget(settings);
-    hero_layout->addWidget(actions, 0, Qt::AlignVCenter);
-    layout->addWidget(hero);
+    hero_layout->addWidget(actions);
+    launch_column->addWidget(hero);
 
     // --- the launch bar ---------------------------------------------------
     auto* bar = card();
@@ -1656,7 +1620,7 @@ class LauncherWindow final : public QMainWindow {
     home_mode_label_ = text_label("Stein Loader 0.1.58", "value");
     what->addWidget(home_mode_label_);
     bar_layout->addLayout(what);
-    layout->addWidget(bar);
+    launch_column->addWidget(bar);
 
     // --- the run bar ------------------------------------------------------
     progress_card_ = card();
@@ -1685,7 +1649,7 @@ class LauncherWindow final : public QMainWindow {
     progress_foot->addWidget(cancel_);
     progress_layout->addLayout(progress_foot);
     progress_card_->setVisible(false);
-    layout->addWidget(progress_card_);
+    launch_column->addWidget(progress_card_);
 
     // --- the banner -------------------------------------------------------
     banner_ = new QWidget();
@@ -1709,11 +1673,11 @@ class LauncherWindow final : public QMainWindow {
     banner_layout->addLayout(banner_texts, 1);
     banner_layout->addWidget(dismiss);
     banner_->setVisible(false);
-    layout->addWidget(banner_);
+    launch_column->addWidget(banner_);
 
     // --- the four tiles ---------------------------------------------------
     tile_grid_ = new FlowGrid();
-    layout->addLayout(tile_grid_);
+    status_column->addLayout(tile_grid_);
 
     auto* client_tile = tile();
     auto* client_layout = new QVBoxLayout(client_tile);
@@ -1831,7 +1795,9 @@ class LauncherWindow final : public QMainWindow {
     }
     last_layout->addLayout(last_grid);
     last_card_->setVisible(false);
-    layout->addWidget(last_card_);
+    launch_column->addWidget(last_card_);
+    launch_column->addStretch(1);
+    status_column->addStretch(1);
     layout->addStretch(1);
     return page_of(content);
   }
@@ -2593,16 +2559,8 @@ class LauncherWindow final : public QMainWindow {
   QStackedWidget* pages_ = nullptr;
   JsonValue state_;
   bool busy_ = false;
-  bool rail_ = false;
 
   std::vector<NavButton*> nav_;
-  QWidget* sidebar_ = nullptr;
-  QLabel* brand_label_ = nullptr;
-  QLabel* brand_sub_ = nullptr;
-  QWidget* account_box_ = nullptr;
-  QLabel* side_version_ = nullptr;
-  QLabel* workspace_name_ = nullptr;
-  std::vector<QLabel*> nav_groups_;
 
   FlowGrid* tile_grid_ = nullptr;
   FlowGrid* version_grid_ = nullptr;
