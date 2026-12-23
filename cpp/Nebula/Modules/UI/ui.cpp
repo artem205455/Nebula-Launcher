@@ -142,7 +142,7 @@ QWidget#hero {
 }
 QWidget#launchDock { background: #1b232b; border-top: 1px solid #354650; }
 QWidget#launchDock QLabel { background: transparent; }
-QLabel#dockTitle { font-size: 17px; font-weight: 700; color: #f0f4f8; }
+QPushButton#launchProfile { text-align: left; font-size: 15px; font-weight: 700; padding: 8px 16px; }
 QWidget#hero QLabel, QWidget#launchActions QLabel { background: transparent; }
 QWidget#hero QLabel#pill, QWidget#hero QLabel#pillMuted { background: #242137; }
 QPushButton#quickSettings { color: #c8c1f4; border-color: #484163; background: #252139; }
@@ -1545,15 +1545,18 @@ class LauncherWindow final : public QMainWindow {
     auto* row = new QHBoxLayout(dock);
     row->setContentsMargins(24, 10, 24, 10);
     row->setSpacing(12);
-    auto* copy = new QVBoxLayout();
-    copy->setSpacing(2);
-    auto* name = new QLabel("Minecraft 1.8.9");
-    name->setObjectName("dockTitle");
-    copy->addWidget(name);
+    auto* profile = button("Minecraft 1.8.9");
+    profile->setObjectName("launchProfile");
+    profile->setMinimumHeight(48);
+    profile->setToolTip("Open the Minecraft profile and installation details");
+    QObject::connect(profile, &QPushButton::clicked, this, [this] { set_page(2); });
+    row->addWidget(profile);
     play_hint_ = text_label("Stein Loader", "hint", true);
-    copy->addWidget(play_hint_);
-    row->addLayout(copy, 1);
+    play_hint_->setMinimumWidth(0);
+    row->addWidget(play_hint_, 1);
     auto* settings = button("Launch settings");
+    settings->setObjectName("quickSettings");
+    settings->setMinimumHeight(48);
     QObject::connect(settings, &QPushButton::clicked, this, [this] { set_page(5); });
     row->addWidget(settings);
     play_ = button("Play");
@@ -1581,23 +1584,31 @@ class LauncherWindow final : public QMainWindow {
     // --- the hero ---------------------------------------------------------
     auto* hero = new QWidget();
     hero->setObjectName("hero");
-    hero->setMinimumHeight(210);
+    hero->setMinimumHeight(260);
     auto* hero_layout = new QHBoxLayout(hero);
-    hero_layout->setContentsMargins(35, 24, 35, 24);
-    hero_layout->setSpacing(10);
+    hero_layout->setContentsMargins(36, 26, 44, 26);
+    hero_layout->setSpacing(24);
+
+    auto* intro = new QVBoxLayout();
+    intro->setSpacing(8);
+    intro->setAlignment(Qt::AlignVCenter);
+    intro->addWidget(text_label("NEBULA LAUNCHER", "eyebrow"));
+    intro->addWidget(text_label("Nebula Client", "heroTitle"));
+    intro->addWidget(text_label("Minecraft 1.8.9", "sub"));
+    home_mode_label_ = text_label("Stein Loader 0.1.58", "hint");
+    intro->addWidget(home_mode_label_);
+    intro->addSpacing(8);
+    auto* updates = button("Release notes");
+    QObject::connect(updates, &QPushButton::clicked, this, [this] { set_page(1); });
+    intro->addWidget(updates, 0, Qt::AlignLeft);
+    hero_layout->addLayout(intro, 1);
+
     auto* artwork = new QLabel();
     artwork->setObjectName("markImage");
-    artwork->setPixmap(brand_icon().pixmap(120, 120));
+    artwork->setPixmap(brand_icon().pixmap(QSize(188, 188), devicePixelRatioF()));
     artwork->setAlignment(Qt::AlignCenter);
     hero_layout->addWidget(artwork);
-    auto* intro = new QVBoxLayout();
-    intro->setAlignment(Qt::AlignVCenter);
-    intro->addWidget(text_label("INSTALLED GAME", "eyebrow"));
-    hero_layout->addLayout(intro, 1);
-    auto* title = text_label("Nebula Client", "heroTitle");
-    intro->addWidget(title);
-    auto* edition = text_label("Minecraft 1.8.9  /  Stein Loader", "sub");
-    intro->addWidget(edition);
+    launch_column->addWidget(hero);
 
     auto* left = new QVBoxLayout();
     left->setSpacing(12);
@@ -1675,44 +1686,6 @@ class LauncherWindow final : public QMainWindow {
     identity_card->setLayout(left);
     left->setContentsMargins(18, 16, 18, 16);
 
-    auto* routes = new QVBoxLayout();
-    routes->setAlignment(Qt::AlignVCenter);
-    auto* profile = button("Game version");
-    auto* updates = button("Release notes");
-    QObject::connect(profile, &QPushButton::clicked, this, [this] { set_page(2); });
-    QObject::connect(updates, &QPushButton::clicked, this, [this] { set_page(1); });
-    routes->addWidget(profile);
-    routes->addWidget(updates);
-    hero_layout->addLayout(routes);
-    launch_column->addWidget(hero);
-
-    // --- the launch bar ---------------------------------------------------
-    auto* bar = card();
-    auto* bar_layout = new QHBoxLayout(bar);
-    bar_layout->setContentsMargins(22, 16, 22, 16);
-    bar_layout->setSpacing(26);
-    auto* version_field = new QVBoxLayout();
-    version_field->setSpacing(3);
-    version_field->addWidget(text_label("VERSION", "eyebrow"));
-    version_field->addWidget(text_label("Minecraft 1.8.9", "value"));
-    bar_layout->addLayout(version_field);
-    auto* divider_one = hairline();
-    divider_one->setFixedHeight(34);
-    divider_one->setFixedWidth(1);
-    bar_layout->addWidget(divider_one);
-    auto* mode_field = new QVBoxLayout();
-    mode_field->setSpacing(3);
-    mode_field->addWidget(text_label("INSTALLATION", "eyebrow"));
-    mode_field->addWidget(text_label("Stein Loader for Minecraft 1.8.9", "value"));
-    bar_layout->addLayout(mode_field, 1);
-    auto* what = new QVBoxLayout();
-    what->setSpacing(3);
-    what->addWidget(text_label("LOADER VERSION", "eyebrow"));
-    home_mode_label_ = text_label("Stein Loader 0.1.58", "value");
-    what->addWidget(home_mode_label_);
-    bar_layout->addLayout(what);
-    launch_column->addWidget(bar);
-
     // --- the run bar ------------------------------------------------------
     progress_card_ = card();
     auto* progress_layout = new QVBoxLayout(progress_card_);
@@ -1768,8 +1741,8 @@ class LauncherWindow final : public QMainWindow {
 
     // --- the four tiles ---------------------------------------------------
     tile_grid_ = new FlowGrid();
-    status_column->addWidget(text_label("Installation", "title"));
     status_column->addWidget(identity_card);
+    status_column->addWidget(text_label("Installation", "title"));
     status_column->addLayout(tile_grid_);
     layout->addLayout(status_column);
 
