@@ -122,22 +122,22 @@ using nebula::JsonValue;
 const char kStyle[] = R"QSS(
 * { outline: none; }
 QWidget {
-  background: #141922; color: #f0ebfa; font-size: 13px;
+  background: #111519; color: #ecf0f3; font-size: 13px;
   font-family: "Segoe UI", "Inter", sans-serif;
   selection-background-color: #1d4ed8; selection-color: #ffffff;
 }
-QWidget#navigation { background: #101521; border-right: 1px solid #273047; }
+QWidget#navigation { background: #161b21; border-bottom: 1px solid #35404a; }
 QMenu { background: #232936; border: 1px solid #455064; padding: 6px; }
-QLabel[role="heroTitle"] { color: #f5f8ff; font-weight: 800; font-size: 46px; }
-QWidget#pageHeader { background: #1b2530; border: 1px solid #344b5b; border-radius: 14px; }
+QLabel[role="heroTitle"] { color: #f5f8ff; font-weight: 800; font-size: 42px; }
+QWidget#pageHeader { background: #1b2228; border: 1px solid #35404a; border-radius: 14px; }
 QWidget#pageHeader QLabel, QWidget#navigation QLabel { background: transparent; }
 QStatusBar { background: #15121f; color: #c3b6dc; border-top: 1px solid #302840; }
 QWidget#card, QWidget#tile, QWidget#hero, QWidget#account {
-  border: 1px solid rgba(140,168,205,30); border-radius: 12px; background: #1d2632;
+  border: 1px solid rgba(140,168,205,30); border-radius: 12px; background: #1b2228;
 }
-QWidget#tile { background: #212d3a; }
+QWidget#tile { background: #1b2228; }
 QWidget#hero {
-  border: 1px solid #45596f; border-radius: 20px;
+  border: 1px solid #45596f; border-radius: 9px;
   background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #182439, stop:0.57 #11192b, stop:1 #0d1421);
 }
 QWidget#launchActions { background: transparent; border: none; }
@@ -149,7 +149,7 @@ QWidget#account { border-radius: 10px; background: #10121c; }
 QWidget#banner { background: #1a1420; border: 1px solid #4a2b45; border-radius: 12px; }
 QWidget#hairline { background: rgba(140,168,205,26); }
 QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; border: none; }
-QTabWidget::pane { border: 1px solid rgba(140,168,205,30); border-radius: 12px; background: #1d2632; top: -1px; }
+QTabWidget::pane { border: 1px solid rgba(140,168,205,30); border-radius: 12px; background: #1b2228; top: -1px; }
 QTabBar::tab { background: #10121c; color: #adbbd1; border: 1px solid rgba(140,168,205,24); padding: 10px 18px; margin-right: 5px; border-top-left-radius: 8px; border-top-right-radius: 8px; }
 QTabBar::tab:selected { background: #14243a; color: #f3f7ff; border-color: rgba(53,184,255,90); }
 QTabBar::tab:hover:!selected { color: #d5e0ee; background: #202333; }
@@ -219,7 +219,7 @@ QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {
 }
 QLineEdit::placeholder { color: #63728a; }
 QComboBox QAbstractItemView {
-  background: #1d2632; border: 1px solid rgba(140,168,205,44);
+  background: #1b2228; border: 1px solid rgba(140,168,205,44);
   selection-background-color: #1d4ed8; selection-color: #ffffff;
   border-radius: 9px; padding: 4px;
 }
@@ -251,7 +251,7 @@ QScrollBar::handle:vertical:hover { background: #2f4368; }
 QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 QToolTip {
-  background: #1d2632; color: #e8eef7; border: 1px solid rgba(140,168,205,44); padding: 4px;
+  background: #1b2228; color: #e8eef7; border: 1px solid rgba(140,168,205,44); padding: 4px;
 }
 )QSS";
 
@@ -639,7 +639,7 @@ class LauncherWindow final : public QMainWindow {
     network_ = new QNetworkAccessManager(this);
 
     auto* central = new QWidget();
-    auto* layout = new QHBoxLayout(central);
+    auto* layout = new QVBoxLayout(central);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
     layout->addWidget(build_navigation());
@@ -1417,16 +1417,16 @@ class LauncherWindow final : public QMainWindow {
   QWidget* build_navigation() {
     auto* navigation = new QWidget();
     navigation->setObjectName("navigation");
-    auto* layout = new QVBoxLayout(navigation);
-    navigation->setFixedWidth(90);
-    layout->setContentsMargins(12, 15, 12, 12);
+    auto* layout = new QHBoxLayout(navigation);
+    navigation->setMinimumHeight(70);
+    layout->setContentsMargins(22, 10, 22, 10);
     layout->setSpacing(8);
 
     auto* mark = new QLabel();
     mark->setFixedSize(42, 42);
     mark->setObjectName("markImage");
     mark->setPixmap(brand_icon().pixmap(42, 42));
-    layout->addWidget(mark, 0, Qt::AlignHCenter);
+    layout->addWidget(mark, 0, Qt::AlignVCenter);
     layout->addSpacing(8);
     const struct {
       NavButton::Glyph glyph;
@@ -1442,8 +1442,8 @@ class LauncherWindow final : public QMainWindow {
       auto* item = new NavButton(pages[index].glyph, qt(pages[index].name));
       QObject::connect(item, &QPushButton::clicked, this, [this, index] { set_page(index); });
       nav_.push_back(item);
-      item->set_compact(true);
-      layout->addWidget(item);
+      item->set_compact(false);
+      layout->addWidget(item, 1);
     }
     layout->addStretch(1);
     auto* theme_button = button("Theme");
@@ -1549,22 +1549,23 @@ class LauncherWindow final : public QMainWindow {
     // --- the hero ---------------------------------------------------------
     auto* hero = new QWidget();
     hero->setObjectName("hero");
-    hero->setMinimumHeight(515);
-    auto* hero_layout = new QVBoxLayout(hero);
-    hero_layout->setContentsMargins(26, 22, 26, 22);
+    hero->setMinimumHeight(290);
+    auto* hero_layout = new QHBoxLayout(hero);
+    hero_layout->setContentsMargins(35, 24, 35, 24);
     hero_layout->setSpacing(10);
     auto* artwork = new QLabel();
     artwork->setObjectName("markImage");
     artwork->setPixmap(brand_icon().pixmap(120, 120));
     artwork->setAlignment(Qt::AlignCenter);
-    hero_layout->addStretch();
     hero_layout->addWidget(artwork);
+    auto* intro = new QVBoxLayout();
+    intro->setAlignment(Qt::AlignVCenter);
+    intro->addWidget(text_label("GAME LIBRARY", "eyebrow"));
+    hero_layout->addLayout(intro, 1);
     auto* title = text_label("Nebula Client", "heroTitle");
-    title->setAlignment(Qt::AlignCenter);
-    hero_layout->addWidget(title);
+    intro->addWidget(title);
     auto* edition = text_label("Minecraft 1.8.9  /  Stein Loader", "sub");
-    edition->setAlignment(Qt::AlignCenter);
-    hero_layout->addWidget(edition);
+    intro->addWidget(edition);
 
     auto* left = new QVBoxLayout();
     left->setSpacing(12);
@@ -1664,7 +1665,7 @@ class LauncherWindow final : public QMainWindow {
     QObject::connect(settings, &QPushButton::clicked, this, [this] { set_page(5); });
     right->addWidget(settings);
     hero_layout->addWidget(actions);
-    hero_layout->addStretch();
+
     launch_column->addWidget(hero);
 
     // --- the launch bar ---------------------------------------------------
