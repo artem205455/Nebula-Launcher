@@ -45,6 +45,7 @@
 #include <QtCore/QMetaObject>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QSaveFile>
 #include <QtCore/QPointF>
 #include <QtCore/QPropertyAnimation>
 #include <QtCore/QRect>
@@ -125,9 +126,9 @@ QWidget {
   font-family: "Segoe UI", "Inter", sans-serif;
   selection-background-color: #1d4ed8; selection-color: #ffffff;
 }
-QWidget#navigation { background: #222631; border-bottom: 1px solid #3c4656; }
+QWidget#navigation { background: #101521; border-right: 1px solid #273047; }
 QMenu { background: #232936; border: 1px solid #455064; padding: 6px; }
-QLabel[role="heroTitle"] { color: #f5f8ff; font-weight: 800; font-size: 40px; }
+QLabel[role="heroTitle"] { color: #f5f8ff; font-weight: 800; font-size: 46px; }
 QWidget#pageHeader { background: #1b2530; border: 1px solid #344b5b; border-radius: 14px; }
 QWidget#pageHeader QLabel, QWidget#navigation QLabel { background: transparent; }
 QStatusBar { background: #15121f; color: #c3b6dc; border-top: 1px solid #302840; }
@@ -137,9 +138,9 @@ QWidget#card, QWidget#tile, QWidget#hero, QWidget#account {
 QWidget#tile { background: #212d3a; }
 QWidget#hero {
   border: 1px solid #45596f; border-radius: 20px;
-  background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #223b4b, stop:0.57 #20303d, stop:1 #1b222e);
+  background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #182439, stop:0.57 #11192b, stop:1 #0d1421);
 }
-QWidget#launchActions { border-radius: 14px; background: #192633; border: 1px solid #3a4d60; }
+QWidget#launchActions { background: transparent; border: none; }
 QWidget#hero QLabel, QWidget#launchActions QLabel { background: transparent; }
 QWidget#hero QLabel#pill, QWidget#hero QLabel#pillMuted { background: #242137; }
 QPushButton#quickSettings { color: #c8c1f4; border-color: #484163; background: #252139; }
@@ -476,14 +477,15 @@ class NavButton final : public QPushButton {
       painter.setBrush(current ? QColor(0x23, 0x3c, 0x48) : QColor(0xff, 0xff, 0xff, 12));
       painter.drawRoundedRect(box, 10, 10);
     }
+    const QColor accent(qApp->property("nebulaAccent").toString());
     if (current) {
       painter.setPen(Qt::NoPen);
-      painter.setBrush(QColor(0x82, 0xe3, 0xdf));
+      painter.setBrush(accent.isValid() ? accent : QColor(0xbb, 0xb1, 0xff));
       painter.drawRoundedRect(QRectF(box.left(), box.top() + 11.0, 3.0, box.height() - 22.0),
                               1.5, 1.5);
     }
     if (hasFocus()) {
-      QPen focus(QColor(0x82, 0xe3, 0xdf));
+      QPen focus(accent.isValid() ? accent : QColor(0xbb, 0xb1, 0xff));
       focus.setWidthF(1.2);
       painter.setPen(focus);
       painter.setBrush(Qt::NoBrush);
@@ -637,7 +639,7 @@ class LauncherWindow final : public QMainWindow {
     network_ = new QNetworkAccessManager(this);
 
     auto* central = new QWidget();
-    auto* layout = new QVBoxLayout(central);
+    auto* layout = new QHBoxLayout(central);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
     layout->addWidget(build_navigation());
@@ -871,6 +873,7 @@ class LauncherWindow final : public QMainWindow {
     set_java_choose_->setEnabled(!working && !running_game);
 
     const QString game_dir = field(state_, "gameDir");
+    sync_palette(game_dir);
     folder_value_->setText(game_dir);
     folder_sub_->setText(game_dir.isEmpty()
                              ? QStringLiteral("The game folder is not known yet")
@@ -1112,7 +1115,7 @@ class LauncherWindow final : public QMainWindow {
   void resizeEvent(QResizeEvent* event) override {
     QMainWindow::resizeEvent(event);
     const int width = event->size().width();
-    if (tile_grid_ != nullptr) tile_grid_->reflow(1);
+    if (tile_grid_ != nullptr) tile_grid_->reflow(width >= 1170 ? 4 : 2);
     const int pairs = width >= 1010 ? 2 : 1;
     for (FlowGrid* grid : {version_grid_, servers_grid_, skins_grid_}) {
       if (grid != nullptr) grid->reflow(pairs);
@@ -1356,32 +1359,75 @@ class LauncherWindow final : public QMainWindow {
     });
   }
 
+  struct Palette { const char* id; const char* name; const char* accent; const char* base; };
+  static constexpr Palette palettes_[] = {
+      {"nebula", "Nebula", "#8477f4", "#5749bc"},
+      {"deep", "Deep blue", "#5749bc", "#433a85"},
+      {"soft", "Soft blue", "#bbb1ff", "#6056aa"},
+      {"iris", "Iris", "#987bff", "#654fb0"},
+      {"mint", "Mint", "#23c6aa", "#146b5f"},
+      {"rose", "Rose", "#f5739a", "#9d4665"},
+  };
+
+  void apply_palette(int index) {
+    if (palette_index_ == index) return;
+    palette_index_ = index;
+    const auto& selected = palettes_[index];
+    const QString accent = qt(selected.accent);
+    qApp->setProperty("nebulaAccent", accent);
+    QString style = qt(kStyle);
+    style.replace("#176779", qt(selected.base));
+    style.replace("#1e7f90", QColor(qt(selected.base)).lighter(120).name());
+    style.replace("#135563", QColor(qt(selected.base)).darker(110).name());
+    style.replace("#a3a5ff", accent).replace("#59bdc9", accent);
+    const QColor tone(accent);
+    const QColor wash((tone.red() * 2 + 20 * 7) / 9, (tone.green() * 2 + 24 * 7) / 9,
+                      (tone.blue() * 2 + 39 * 7) / 9);
+    style.replace("#182439", wash.name());
+    qApp->setStyleSheet(style);
+    for (auto* item : nav_) item->update();
+  }
+
+  void sync_palette(const QString& game_dir) {
+    palette_path_ = game_dir.isEmpty() ? QString() : QDir(game_dir).filePath("config/nebula/palette.txt");
+    if (!palette_path_.isEmpty()) {
+      QFile file(palette_path_);
+      if (file.open(QIODevice::ReadOnly) && file.size() <= 32) {
+        const QByteArray id = file.read(32).trimmed();
+        for (int i = 0; i < static_cast<int>(std::size(palettes_)); ++i) {
+          if (id == palettes_[i].id) { apply_palette(i); return; }
+        }
+      }
+    }
+    apply_palette(0);
+  }
+
+  void choose_palette(int index) {
+    const QByteArray data = QByteArray(palettes_[index].id) + '\n';
+    QSaveFile out(palette_path_);
+    if (palette_path_.isEmpty() || !QDir().mkpath(QFileInfo(palette_path_).absolutePath()) ||
+        !out.open(QIODevice::WriteOnly) || out.write(data) != data.size() || !out.commit()) {
+      statusBar()->showMessage("Could not save the palette in the game folder.", 5000);
+      return;
+    }
+    apply_palette(index);
+    statusBar()->showMessage("Shared palette: " + qt(palettes_[index].name), 3000);
+  }
+
   QWidget* build_navigation() {
     auto* navigation = new QWidget();
     navigation->setObjectName("navigation");
     auto* layout = new QVBoxLayout(navigation);
-    layout->setContentsMargins(24, 12, 24, 0);
+    navigation->setFixedWidth(90);
+    layout->setContentsMargins(12, 15, 12, 12);
     layout->setSpacing(8);
 
-    auto* brand_row = new QHBoxLayout();
-    brand_row->setSpacing(11);
     auto* mark = new QLabel();
-    mark->setFixedSize(34, 34);
+    mark->setFixedSize(42, 42);
     mark->setObjectName("markImage");
-    mark->setPixmap(brand_icon().pixmap(34, 34));
-    brand_row->addWidget(mark);
-    auto* brand = new QLabel("Nebula");
-    brand->setObjectName("brand");
-    brand_row->addWidget(brand);
-    brand_row->addStretch(1);
-    auto* account_button = button("Account");
-    auto* account_menu = new QMenu(account_button);
-    account_button->setMenu(account_menu);
-    brand_row->addWidget(account_button);
-    layout->addLayout(brand_row);
-
-    auto* tabs = new QHBoxLayout();
-    tabs->setSpacing(6);
+    mark->setPixmap(brand_icon().pixmap(42, 42));
+    layout->addWidget(mark, 0, Qt::AlignHCenter);
+    layout->addSpacing(8);
     const struct {
       NavButton::Glyph glyph;
       const char* name;
@@ -1396,9 +1442,26 @@ class LauncherWindow final : public QMainWindow {
       auto* item = new NavButton(pages[index].glyph, qt(pages[index].name));
       QObject::connect(item, &QPushButton::clicked, this, [this, index] { set_page(index); });
       nav_.push_back(item);
-      tabs->addWidget(item, 1);
+      item->set_compact(true);
+      layout->addWidget(item);
     }
-    layout->addLayout(tabs);
+    layout->addStretch(1);
+    auto* theme_button = button("Theme");
+    theme_button->setStyleSheet("padding: 5px");
+    theme_button->setToolTip("Launcher and game palette");
+    auto* theme_menu = new QMenu(theme_button);
+    for (int i = 0; i < static_cast<int>(std::size(palettes_)); ++i) {
+      auto* action = theme_menu->addAction(qt(palettes_[i].name));
+      QObject::connect(action, &QAction::triggered, this, [this, i] { choose_palette(i); });
+    }
+    theme_button->setMenu(theme_menu);
+    layout->addWidget(theme_button);
+    auto* account_button = button("User");
+    account_button->setToolTip("Microsoft account");
+    account_button->setStyleSheet("padding: 5px");
+    auto* account_menu = new QMenu(account_button);
+    account_button->setMenu(account_menu);
+    layout->addWidget(account_button);
 
     auto* account = new QWidget();
     account->setObjectName("account");
@@ -1477,26 +1540,31 @@ class LauncherWindow final : public QMainWindow {
     auto* content = new QWidget();
     auto* layout = new QVBoxLayout(content);
     layout->setSpacing(14);
-    auto* dashboard = new QHBoxLayout();
-    dashboard->setSpacing(18);
     auto* launch_column = new QVBoxLayout();
     launch_column->setSpacing(14);
+    layout->addLayout(launch_column);
     auto* status_column = new QVBoxLayout();
     status_column->setSpacing(12);
-    status_column->addWidget(text_label("Installation", "title"));
-    dashboard->addLayout(launch_column, 3);
-    dashboard->addLayout(status_column, 2);
-    layout->addLayout(dashboard);
 
     // --- the hero ---------------------------------------------------------
     auto* hero = new QWidget();
     hero->setObjectName("hero");
-    hero->setMinimumHeight(340);
+    hero->setMinimumHeight(515);
     auto* hero_layout = new QVBoxLayout(hero);
     hero_layout->setContentsMargins(26, 22, 26, 22);
-    hero_layout->setSpacing(14);
-    hero_layout->addWidget(text_label("Minecraft Java Edition", "eyebrow"));
-    hero_layout->addWidget(text_label("Play Minecraft", "heroTitle"));
+    hero_layout->setSpacing(10);
+    auto* artwork = new QLabel();
+    artwork->setObjectName("markImage");
+    artwork->setPixmap(brand_icon().pixmap(120, 120));
+    artwork->setAlignment(Qt::AlignCenter);
+    hero_layout->addStretch();
+    hero_layout->addWidget(artwork);
+    auto* title = text_label("Nebula Client", "heroTitle");
+    title->setAlignment(Qt::AlignCenter);
+    hero_layout->addWidget(title);
+    auto* edition = text_label("Minecraft 1.8.9  /  Stein Loader", "sub");
+    edition->setAlignment(Qt::AlignCenter);
+    hero_layout->addWidget(edition);
 
     auto* left = new QVBoxLayout();
     left->setSpacing(12);
@@ -1569,7 +1637,10 @@ class LauncherWindow final : public QMainWindow {
     state_row->addWidget(hero_status_, 1);
     left->addLayout(state_row);
     left->addStretch(1);
-    hero_layout->addLayout(left, 1);
+    auto* identity_card = new QWidget();
+    identity_card->setObjectName("card");
+    identity_card->setLayout(left);
+    left->setContentsMargins(18, 16, 18, 16);
 
     auto* actions = new QWidget();
     actions->setObjectName("launchActions");
@@ -1593,6 +1664,7 @@ class LauncherWindow final : public QMainWindow {
     QObject::connect(settings, &QPushButton::clicked, this, [this] { set_page(5); });
     right->addWidget(settings);
     hero_layout->addWidget(actions);
+    hero_layout->addStretch();
     launch_column->addWidget(hero);
 
     // --- the launch bar ---------------------------------------------------
@@ -1677,7 +1749,10 @@ class LauncherWindow final : public QMainWindow {
 
     // --- the four tiles ---------------------------------------------------
     tile_grid_ = new FlowGrid();
+    status_column->addWidget(text_label("Installation", "title"));
+    status_column->addWidget(identity_card);
     status_column->addLayout(tile_grid_);
+    layout->addLayout(status_column);
 
     auto* client_tile = tile();
     auto* client_layout = new QVBoxLayout(client_tile);
@@ -1797,7 +1872,7 @@ class LauncherWindow final : public QMainWindow {
     last_card_->setVisible(false);
     launch_column->addWidget(last_card_);
     launch_column->addStretch(1);
-    status_column->addStretch(1);
+    tile_grid_->reflow(width() >= 1170 ? 4 : 2);
     layout->addStretch(1);
     return page_of(content);
   }
@@ -2561,6 +2636,8 @@ class LauncherWindow final : public QMainWindow {
   bool busy_ = false;
 
   std::vector<NavButton*> nav_;
+  QString palette_path_;
+  int palette_index_ = -1;
 
   FlowGrid* tile_grid_ = nullptr;
   FlowGrid* version_grid_ = nullptr;
