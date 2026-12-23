@@ -62,6 +62,10 @@
 #include <QtGui/QPaintEvent>
 #include <QtGui/QPainter>
 #include <QtGui/QPixmap>
+#include <QtGui/QShortcut>
+#include <QtCore/QDateTime>
+#include <QtCore/QDir>
+#include <QtCore/QStandardPaths>
 #include <QtGui/QResizeEvent>
 #include <QtNetwork/QNetworkAccessManager>
 #include <QtNetwork/QNetworkReply>
@@ -120,20 +124,20 @@ QWidget {
 }
 QWidget#sidebar { background: #0b1017; border-right: 1px solid rgba(140,168,205,26); }
 QWidget#card, QWidget#tile, QWidget#hero, QWidget#account {
-  border: 1px solid rgba(140,168,205,30); border-radius: 12px; background: #141622;
+  border: 1px solid rgba(140,168,205,30); border-radius: 12px; background: #17181f;
 }
-QWidget#tile { background: #101822; }
-QWidget#hero { border-radius: 16px; background: #141622; }
+QWidget#tile { background: #202128; }
+QWidget#hero { border-radius: 16px; background: #17181f; }
 QWidget#account { border-radius: 10px; background: #10121c; }
 QWidget#banner { background: #1a1420; border: 1px solid #4a2b45; border-radius: 12px; }
 QWidget#hairline { background: rgba(140,168,205,26); }
 QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; border: none; }
-QTabWidget::pane { border: 1px solid rgba(140,168,205,30); border-radius: 12px; background: #141622; top: -1px; }
+QTabWidget::pane { border: 1px solid rgba(140,168,205,30); border-radius: 12px; background: #17181f; top: -1px; }
 QTabBar::tab { background: #10121c; color: #adbbd1; border: 1px solid rgba(140,168,205,24); padding: 10px 18px; margin-right: 5px; border-top-left-radius: 8px; border-top-right-radius: 8px; }
 QTabBar::tab:selected { background: #14243a; color: #f3f7ff; border-color: rgba(53,184,255,90); }
 QTabBar::tab:hover:!selected { color: #d5e0ee; background: #202333; }
 QLabel { background: transparent; }
-QLabel[role="eyebrow"] { color: #6f7f96; font-size: 11px; font-weight: 700; }
+QLabel[role="eyebrow"] { color: #a3b2c7; font-size: 11px; font-weight: 700; }
 QLabel[role="title"] { color: #f3f7ff; font-size: 24px; font-weight: 700; }
 QLabel[role="sub"] { color: #93a1b4; font-size: 13px; }
 QLabel[role="label"] { color: #e8eef7; font-weight: 600; }
@@ -149,7 +153,7 @@ QLabel#brandSub { color: #6f7f96; font-size: 10px; font-weight: 700; }
 QLabel#heroName { color: #f3f7ff; font-size: 19px; font-weight: 700; }
 QLabel#heroHint { color: #93a1b4; font-size: 12px; }
 QLabel#sideName { color: #dfe8f4; font-size: 12px; font-weight: 600; }
-QLabel#sideHint { color: #7f8ea3; font-size: 11px; }
+QLabel#sideHint { color: #a3b2c7; font-size: 11px; }
 QLabel#mark {
   background: #12203a; border: 1px solid #24457a; border-radius: 11px;
   color: #60a5fa; font-size: 20px; font-weight: 800;
@@ -186,7 +190,7 @@ QPushButton#play {
 }
 QPushButton#play:hover { background: #6056d4; }
 QPushButton#play:pressed { background: #453aa4; }
-QPushButton#play:disabled { background: #16233a; border-color: #1e2f49; color: #56688a; }
+QPushButton#play:disabled { background: #292944; border-color: #454566; color: #cbcbee; }
 QLineEdit, QComboBox, QSpinBox {
   background: #10121c; border: 1px solid rgba(140,168,205,44); border-radius: 9px;
   padding: 7px 10px; color: #e8eef7;
@@ -198,7 +202,7 @@ QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {
 }
 QLineEdit::placeholder { color: #63728a; }
 QComboBox QAbstractItemView {
-  background: #141622; border: 1px solid rgba(140,168,205,44);
+  background: #17181f; border: 1px solid rgba(140,168,205,44);
   selection-background-color: #1d4ed8; selection-color: #ffffff;
   border-radius: 9px; padding: 4px;
 }
@@ -230,7 +234,7 @@ QScrollBar::handle:vertical:hover { background: #2f4368; }
 QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 QToolTip {
-  background: #141622; color: #e8eef7; border: 1px solid rgba(140,168,205,44); padding: 4px;
+  background: #17181f; color: #e8eef7; border: 1px solid rgba(140,168,205,44); padding: 4px;
 }
 )QSS";
 
@@ -632,6 +636,21 @@ class LauncherWindow final : public QMainWindow {
     statusBar()->showMessage("Ready");
     set_page(0);
 
+    auto* capture = new QShortcut(QKeySequence(Qt::Key_F2), this);
+    capture->setAutoRepeat(false);
+    QObject::connect(capture, &QShortcut::activated, this, [this] {
+      const QString filename = QDateTime::currentDateTime().toString("/yyyy-MM-dd_HH-mm-ss-zzz.png");
+      const QPixmap snapshot = grab();
+      for (const auto location : {QStandardPaths::PicturesLocation, QStandardPaths::AppLocalDataLocation}) {
+        const QString root = QStandardPaths::writableLocation(location);
+        const QString folder = root + QStringLiteral("/Nebula/Screenshots");
+        if (!root.isEmpty() && QDir().mkpath(folder) && snapshot.save(folder + filename, "PNG")) {
+          statusBar()->showMessage(QStringLiteral("Screenshot saved to ") + folder + filename, 5000);
+          return;
+        }
+      }
+      statusBar()->showMessage(QStringLiteral("Could not save screenshot. Check disk space and folder permissions."), 5000);
+    });
     timer_ = new QTimer(this);
     timer_->setInterval(400);
     QObject::connect(timer_, &QTimer::timeout, this, [this] { poll(); });
@@ -716,10 +735,17 @@ class LauncherWindow final : public QMainWindow {
     // --- the hero ---------------------------------------------------------
     hero_client_->setText(client_version.isEmpty() ? QStringLiteral("1.0.0") : client_version);
     hero_mode_->setText(QStringLiteral("Stein Loader"));
-    hero_status_->setText(!client_installed ? QStringLiteral("The client is not installed")
-                                           : (prepared ? QStringLiteral("Ready to play")
-                                                       : QStringLiteral("The profile is not prepared")));
-    set_dot(hero_dot_, prepared && client_healthy && java_found);
+    const bool ready = prepared && client_healthy && java_found && client_installed;
+    QString status = QStringLiteral("Play will prepare this profile");
+    if (running_game) status = QStringLiteral("Minecraft is running");
+    else if (working) status = QStringLiteral("Preparing Minecraft…");
+    else if (failed) status = QStringLiteral("Last launch failed");
+    else if (!client_installed) status = QStringLiteral("Play will install Nebula Client");
+    else if (!java_found) status = QStringLiteral("Java 25 is required");
+    else if (!client_healthy) status = QStringLiteral("Check the client files");
+    else if (ready) status = QStringLiteral("Ready to play");
+    hero_status_->setText(status);
+    set_dot(hero_dot_, running_game || (ready && !working && !failed));
 
     // --- the launch bar ---------------------------------------------------
     if (home_mode_label_ != nullptr) {
@@ -729,9 +755,13 @@ class LauncherWindow final : public QMainWindow {
     // --- the run bar ------------------------------------------------------
     stage_->setText(stage.isEmpty() ? QStringLiteral("idle") : stage);
     percent_label_->setText(QString::number(percent) + "%");
-    bar_->setValue(percent);
-    progress_detail_->setText(field(run, "detail"));
-    progress_card_->setVisible(working || failed);
+
+    progress_detail_->setText(detail_field(run, "detail"));
+    const bool waiting = working && percent <= 0;
+    if (bar_->maximum() != (waiting ? 0 : 100)) bar_->setRange(0, waiting ? 0 : 100);
+    if (!waiting) bar_->setValue(qBound(0, percent, 100));
+    percent_label_->setVisible(!waiting);
+    progress_card_->setVisible(working);
     // Cancel stops a preparation between two files; it cannot stop the game,
     // which is the player's own process. Presenting it as Stop was a lie.
     cancel_->setVisible(working);
@@ -743,16 +773,22 @@ class LauncherWindow final : public QMainWindow {
         running_game
             ? QStringLiteral("The launcher can be closed: the game keeps running")
             : (working
-                   ? QStringLiteral("Cancel stops between two files, so nothing is half-written")
+                   ? QStringLiteral("Cancel after the current file")
                    : (signed_in
                           ? QStringLiteral("Starts Minecraft 1.8.9 as ") + player
                           : QStringLiteral("Play installs what is missing, then starts the game"))));
-    if (!failed) banner_->setVisible(false);
-    else if (!banner_->isVisible()) {
-      banner_->setVisible(true);
-      banner_title_->setText("The run stopped");
-      banner_text_->setText(detail_field(run, "detail"));
+    QString failure = failed ? detail_field(run, "detail") : QString();
+    if (failed && failure.isEmpty()) failure = QStringLiteral("Check the game files and try again.");
+    if (!failed) {
+      banner_->hide();
+      dismissed_failure_.clear();
+      failure_dismissed_ = false;
+    } else if (!failure_dismissed_ || failure != dismissed_failure_) {
+      banner_title_->setText(QStringLiteral("Minecraft could not start"));
+      banner_text_->setText(failure);
+      banner_->show();
     }
+
 
     // --- the four tiles ---------------------------------------------------
     set_pill(client_state_,
@@ -795,7 +831,10 @@ class LauncherWindow final : public QMainWindow {
                                                    "into the 1.8.9-SteinLoader version"));
     java_problem_->setText(detail_field(java, "problem"));
     java_problem_->setVisible(!java_found);
-    java_path_->setText(field(java, "path"));
+    const QString javaPath = QDir::toNativeSeparators(field(java, "path"));
+    java_path_->setToolTip(javaPath);
+    java_path_->setText(java_path_->fontMetrics().elidedText(javaPath, Qt::ElideMiddle,
+                                                            qMax(80, java_path_->width() - 4)));
     const bool installing_java = working && stage == "java";
     java_install_->setVisible(!java_found);
     java_install_->setText(installing_java ? QStringLiteral("Installing Java 25…")
@@ -1568,7 +1607,7 @@ class LauncherWindow final : public QMainWindow {
     bar_layout->addLayout(mode_field, 1);
     auto* what = new QVBoxLayout();
     what->setSpacing(3);
-    what->addWidget(text_label("WHAT WILL BE INSTALLED", "eyebrow"));
+    what->addWidget(text_label("LOADER VERSION", "eyebrow"));
     home_mode_label_ = text_label("Stein Loader 0.1.58", "value");
     what->addWidget(home_mode_label_);
     bar_layout->addLayout(what);
@@ -1593,6 +1632,7 @@ class LauncherWindow final : public QMainWindow {
     progress_layout->addWidget(bar_);
     auto* progress_foot = new QHBoxLayout();
     progress_detail_ = text_label("", "hint", true);
+    progress_detail_->setTextFormat(Qt::PlainText);
     cancel_ = button("Cancel");
     cancel_->setVisible(false);
     QObject::connect(cancel_, &QPushButton::clicked, this, [this] { act("run.cancel", "{}"); });
@@ -1612,10 +1652,15 @@ class LauncherWindow final : public QMainWindow {
     banner_texts->setSpacing(2);
     banner_title_ = text_label("The run stopped", "label");
     banner_text_ = text_label("", "hint", true);
+    banner_text_->setTextFormat(Qt::PlainText);
     banner_texts->addWidget(banner_title_);
     banner_texts->addWidget(banner_text_);
     auto* dismiss = button("Dismiss");
-    QObject::connect(dismiss, &QPushButton::clicked, this, [this] { banner_->setVisible(false); });
+    QObject::connect(dismiss, &QPushButton::clicked, this, [this] {
+      dismissed_failure_ = banner_text_->text();
+      failure_dismissed_ = true;
+      banner_->hide();
+    });
     banner_layout->addLayout(banner_texts, 1);
     banner_layout->addWidget(dismiss);
     banner_->setVisible(false);
@@ -1686,6 +1731,7 @@ class LauncherWindow final : public QMainWindow {
     java_problem_->setVisible(false);
     java_layout->addWidget(java_problem_);
     java_path_ = text_label("", "path");
+    java_path_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     java_layout->addWidget(java_path_);
     java_layout->addStretch(1);
     auto* java_actions = new QHBoxLayout();
@@ -2539,6 +2585,8 @@ class LauncherWindow final : public QMainWindow {
   QWidget* progress_card_ = nullptr;
   QLabel* stage_ = nullptr;
   QLabel* percent_label_ = nullptr;
+  QString dismissed_failure_;
+  bool failure_dismissed_ = false;
   QProgressBar* bar_ = nullptr;
   QLabel* progress_detail_ = nullptr;
   QPushButton* cancel_ = nullptr;
