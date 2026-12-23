@@ -62,6 +62,10 @@
 #include <QtGui/QImage>
 #include <QtGui/QPaintEvent>
 #include <QtGui/QPainter>
+#include <QtGui/QPainterPath>
+#include <QtGui/QMouseEvent>
+#include <QtGui/QWindow>
+#include <QtWidgets/QSizeGrip>
 #include <QtGui/QPixmap>
 #include "nebula_ui_logo.h"
 #include <QtGui/QShortcut>
@@ -128,20 +132,30 @@ QWidget {
 }
 QWidget#navigation { background: #101319; border-right: 1px solid #252b36; }
 QMenu { background: #232936; border: 1px solid #455064; padding: 6px; }
-QLabel[role="heroTitle"] { color: #f5f8ff; font-weight: 800; font-size: 42px; }
-QWidget#pageHeader { background: #1b2228; border: 1px solid #35404a; border-radius: 14px; }
+QLabel[role="heroTitle"] { color: #f4f5ff; font-weight: 750; font-size: 51px; }
+QWidget#pageHeader { background: transparent; border: 0; }
 QWidget#pageHeader QLabel, QWidget#navigation QLabel { background: transparent; }
 QStatusBar { background: #15121f; color: #c3b6dc; border-top: 1px solid #302840; }
 QWidget#card, QWidget#tile, QWidget#hero, QWidget#account {
   border: 1px solid rgba(140,168,205,30); border-radius: 12px; background: #1b2228;
 }
-QWidget#tile { background: #1b2228; }
+QWidget#tile { background: #181d29; }
+QLabel#accountAvatar { color: #f4f4ff; border: 1px solid rgba(201, 208, 255, 55);
+                       background: #252742; border-radius: 12px; font-size: 18px; font-weight: 650; }
 QWidget#hero {
   border: 1px solid #30394a; border-radius: 18px;
   background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #182439, stop:0.57 #11192b, stop:1 #0d1421);
 }
 QWidget#launchDock { background: #141820; border-top: 1px solid #2b3240; }
 QWidget#launchDock QLabel { background: transparent; }
+QWidget#hero QWidget#launchDock {
+  background: rgba(17, 22, 39, 133); border: 1px solid rgba(204, 220, 255, 44);
+  border-radius: 16px;
+}
+QWidget#caption { background: #0c101a; border-bottom: 1px solid rgba(205, 220, 255, 32); }
+QPushButton#captionControl { padding: 0; border: 0; background: transparent; font-size: 17px; }
+QPushButton#captionControl:hover { background: rgba(205, 220, 255, 35); }
+QPushButton#captionControl[closeControl="true"]:hover { background: #a13c52; }
 QPushButton#launchProfile { text-align: left; font-size: 15px; font-weight: 700; padding: 8px 16px; }
 QWidget#hero QLabel, QWidget#launchActions QLabel { background: transparent; }
 QWidget#hero QLabel#pill, QWidget#hero QLabel#pillMuted { background: #242137; }
@@ -204,7 +218,8 @@ QPushButton[danger="true"] { background: #241722; border-color: #5c3a4c; color: 
 QPushButton[danger="true"]:hover { background: #33202e; border-color: #8f5570; }
 QPushButton#nav { background: transparent; border: none; padding: 0; }
 QPushButton#play {
-  background: #176779; border: 1px solid #a3a5ff; border-radius: 14px; color: #ffffff;
+  background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #1e7f90,stop:1 #176779);
+  border: 1px solid #a3a5ff; border-radius: 14px; color: #ffffff;
   font-size: 19px; font-weight: 800;
 }
 QPushButton#play:hover { background: #1e7f90; }
@@ -390,10 +405,10 @@ void fade_in(QWidget* widget, bool animations) {
   auto* effect = new QGraphicsOpacityEffect(widget);
   widget->setGraphicsEffect(effect);
   auto* animation = new QPropertyAnimation(effect, "opacity", widget);
-  animation->setDuration(150);
-  animation->setStartValue(0.0);
+  animation->setDuration(185);
+  animation->setStartValue(0.55);
   animation->setEndValue(1.0);
-  animation->setEasingCurve(QEasingCurve::InOutQuad);
+  animation->setEasingCurve(QEasingCurve::OutCubic);
   QObject::connect(animation, &QPropertyAnimation::finished, widget, [widget] {
     widget->setGraphicsEffect(nullptr);
   });
@@ -474,20 +489,23 @@ class NavButton final : public QPushButton {
     painter.setRenderHint(QPainter::Antialiasing, true);
     const QRectF box = QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0);
     const bool current = isChecked();
+    QColor accent(qApp->property("nebulaAccent").toString());
+    if (!accent.isValid()) accent = QColor("#8477f4");
     if (current || underMouse()) {
       painter.setPen(Qt::NoPen);
-      painter.setBrush(current ? QColor(0x23, 0x3c, 0x48) : QColor(0xff, 0xff, 0xff, 12));
+      QColor selection = accent;
+      selection.setAlpha(45);
+      painter.setBrush(current ? selection : QColor(255, 255, 255, 12));
       painter.drawRoundedRect(box, 10, 10);
     }
-    const QColor accent(qApp->property("nebulaAccent").toString());
     if (current) {
       painter.setPen(Qt::NoPen);
-      painter.setBrush(accent.isValid() ? accent : QColor(0xbb, 0xb1, 0xff));
+      painter.setBrush(accent);
       painter.drawRoundedRect(QRectF(box.left(), box.top() + 11.0, 3.0, box.height() - 22.0),
                               1.5, 1.5);
     }
     if (hasFocus()) {
-      QPen focus(accent.isValid() ? accent : QColor(0xbb, 0xb1, 0xff));
+      QPen focus(accent);
       focus.setWidthF(1.2);
       painter.setPen(focus);
       painter.setBrush(Qt::NoBrush);
@@ -627,6 +645,156 @@ QImage skin_body(const QImage& texture, bool slim) {
 
 // The window. It is one QMainWindow with a rail and seven pages, and it never
 // does work of its own: every action is one Nebula.Core command.
+class OrbitScene final : public QWidget {
+ protected:
+  void paintEvent(QPaintEvent*) override {
+    const QColor accent(qApp->property("nebulaAccent").toString());
+    const double scale = devicePixelRatioF();
+    if (backdrop_.size() != size() * scale || backdrop_.devicePixelRatio() != scale ||
+        accent_ != accent) {
+      accent_ = accent;
+      backdrop_ = QPixmap(size() * scale);
+      backdrop_.setDevicePixelRatio(scale);
+      backdrop_.fill(Qt::transparent);
+      QPainter p(&backdrop_);
+      p.setRenderHint(QPainter::Antialiasing);
+      const QRectF canvas = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+      QPainterPath clip;
+      clip.addRoundedRect(canvas, 24, 24);
+      p.setClipPath(clip);
+      p.fillRect(canvas, QColor("#0b0e1b"));
+
+      const QPointF center(canvas.width() * 0.75, canvas.height() * 0.50);
+      const double radius = qMin(canvas.width() * 0.18, canvas.height() * 0.32);
+      const QColor tint = accent.isValid() ? accent : QColor("#8477f4");
+      QRadialGradient halo(center, radius * 2.7);
+      halo.setColorAt(0, tint.darker(150));
+      halo.setColorAt(0.5, QColor(tint.red(), tint.green(), tint.blue(), 65));
+      halo.setColorAt(1, Qt::transparent);
+      p.fillRect(canvas, halo);
+
+      for (int i = 0; i < 114; ++i) {
+        const double x = ((i * 347 + 131) % 997) / 997.0 * canvas.width();
+        const double y = ((i * 193 + 211) % 499) / 499.0 * canvas.height();
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(204, 220, 255, 24 + (i * 29) % 108));
+        p.drawEllipse(QPointF(x, y), i % 13 == 0 ? 1.25 : 0.55,
+                      i % 13 == 0 ? 1.25 : 0.55);
+      }
+
+      p.save();
+      p.translate(center);
+      p.rotate(-23);
+      QLinearGradient ring(-radius * 1.8, 0, radius * 1.8, 0);
+      ring.setColorAt(0, QColor(125, 166, 232, 12));
+      ring.setColorAt(0.5, QColor(203, 219, 255, 170));
+      ring.setColorAt(1, QColor(165, 148, 247, 30));
+      p.setPen(QPen(QBrush(ring), 1.2));
+      p.setBrush(Qt::NoBrush);
+      for (int i = 0; i < 5; ++i) {
+        const double width = radius * (1.45 + i * 0.085);
+        const double height = radius * (0.35 + i * 0.043);
+        p.drawEllipse(QPointF(), width, height);
+      }
+      p.restore();
+
+      QRadialGradient globe(center - QPointF(radius * 0.68, radius * 0.65), radius * 1.85);
+      globe.setColorAt(0, QColor("#bcc9f8"));
+      globe.setColorAt(0.30, tint.darker(125));
+      globe.setColorAt(0.64, QColor("#232749"));
+      globe.setColorAt(1, QColor("#080c18"));
+      p.setBrush(globe);
+      p.setPen(QPen(QColor(207, 219, 255, 110), 1));
+      p.drawEllipse(center, radius, radius);
+      p.save();
+      QPainterPath sphere;
+      sphere.addEllipse(center, radius - 0.5, radius - 0.5);
+      p.setClipPath(sphere, Qt::IntersectClip);
+      p.translate(center);
+      p.rotate(-23);
+      p.setBrush(Qt::NoBrush);
+      for (int i = 0; i < 13; ++i) {
+        const double latitude = radius * (-0.65 + i * 0.12);
+        p.setPen(QPen(QColor(185, 208, 255, 13 + (i * 7) % 22), 0.75));
+        p.drawEllipse(QRectF(-radius * 1.3, latitude - radius * 0.19,
+                             radius * 2.6, radius * 0.38));
+      }
+      p.restore();
+
+      p.save();
+      p.translate(center);
+      p.rotate(-23);
+      p.setPen(QPen(QBrush(ring), 1.3));
+      p.setBrush(Qt::NoBrush);
+      for (int i = 0; i < 5; ++i) {
+        const double width = radius * (1.45 + i * 0.085);
+        const double height = radius * (0.35 + i * 0.043);
+        p.drawArc(QRectF(-width, -height, width * 2, height * 2), 180 * 16, 180 * 16);
+      }
+      p.restore();
+
+      QLinearGradient shadow(0, 0, canvas.width() * 0.68, 0);
+      shadow.setColorAt(0, QColor(8, 11, 21, 247));
+      shadow.setColorAt(0.56, QColor(8, 11, 21, 190));
+      shadow.setColorAt(1, QColor(8, 11, 21, 0));
+      p.fillRect(canvas, shadow);
+      p.setBrush(Qt::NoBrush);
+      p.setPen(QPen(QColor(202, 218, 255, 48), 1));
+      p.drawPath(clip);
+      p.end();
+      // Downsampling integrates adjacent source pixels. Resampling the result
+      // diffuses the same scene behind the glass without per-frame image work.
+      const QImage source = backdrop_.toImage();
+      frosted_ = QPixmap::fromImage(source.scaled(
+          QSize(qMax(1, width() / 14), qMax(1, height() / 14)),
+          Qt::IgnoreAspectRatio, Qt::SmoothTransformation).scaled(
+          source.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+      frosted_.setDevicePixelRatio(scale);
+    }
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.drawPixmap(0, 0, backdrop_);
+    const auto* dock = findChild<QWidget*>("launchDock", Qt::FindDirectChildrenOnly);
+    if (dock != nullptr) {
+      const QRectF glass = QRectF(dock->geometry()).adjusted(1, 1, -1, -1);
+      for (int radius = 8; radius > 0; radius -= 2) {
+        const QRectF shadow = glass.adjusted(-radius, -radius / 2.0, radius, radius);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(0, 0, 0, 12));
+        painter.drawRoundedRect(shadow, 17 + radius, 17 + radius);
+      }
+      QPainterPath glass_clip;
+      glass_clip.addRoundedRect(glass, 15, 15);
+      painter.setClipPath(glass_clip);
+      painter.drawPixmap(0, 0, frosted_);
+    }
+  }
+
+ private:
+  QPixmap backdrop_;
+  QPixmap frosted_;
+  QColor accent_;
+};
+
+class CaptionStrip final : public QWidget {
+ public:
+  explicit CaptionStrip(QWidget* owner) : QWidget(owner) {}
+
+ protected:
+  void mousePressEvent(QMouseEvent* event) override {
+    if (event->button() == Qt::LeftButton && window()->windowHandle() != nullptr) {
+      window()->windowHandle()->startSystemMove();
+    }
+  }
+
+  void mouseDoubleClickEvent(QMouseEvent* event) override {
+    if (event->button() == Qt::LeftButton) {
+      if (window()->isMaximized()) window()->showNormal();
+      else window()->showMaximized();
+    }
+  }
+};
+
 class LauncherWindow final : public QMainWindow {
  public:
   using Call = std::function<int32_t(std::string_view, const std::string&, std::string&)>;
@@ -636,12 +804,19 @@ class LauncherWindow final : public QMainWindow {
       : call_(std::move(call)), on_quit_(std::move(on_quit)) {
     setWindowTitle("Nebula");
     setWindowIcon(brand_icon());
+    setWindowFlag(Qt::FramelessWindowHint);
     resize(1240, 780);
     setMinimumSize(940, 600);
     network_ = new QNetworkAccessManager(this);
 
     auto* central = new QWidget();
-    auto* shell = new QHBoxLayout(central);
+    auto* chrome = new QVBoxLayout(central);
+    chrome->setContentsMargins(1, 1, 1, 1);
+    chrome->setSpacing(0);
+    chrome->addWidget(build_caption());
+    auto* body = new QWidget();
+    chrome->addWidget(body, 1);
+    auto* shell = new QHBoxLayout(body);
     shell->setContentsMargins(0, 0, 0, 0);
     shell->setSpacing(0);
     shell->addWidget(build_navigation());
@@ -660,7 +835,12 @@ class LauncherWindow final : public QMainWindow {
     pages_->addWidget(build_about());
     pages_->addWidget(page_of(installation_));
     layout->addWidget(pages_, 1);
-    layout->addWidget(build_launch_dock());
+    dock_ = build_launch_dock();
+    dock_host_ = layout;
+    layout->addWidget(dock_);
+    auto* grip = new QSizeGrip(central);
+    grip->setFixedSize(14, 14);
+    chrome->addWidget(grip, 0, Qt::AlignRight);
     setCentralWidget(central);
     auto* feedback = statusBar();
     feedback->setSizeGripEnabled(false);
@@ -673,12 +853,13 @@ class LauncherWindow final : public QMainWindow {
     capture->setAutoRepeat(false);
     QObject::connect(capture, &QShortcut::activated, this, [this] {
       const QString filename = QDateTime::currentDateTime().toString("/yyyy-MM-dd_HH-mm-ss-zzz.png");
+      if (statusBar()->currentMessage() == "Screenshot saved") statusBar()->clearMessage();
       const QPixmap snapshot = grab();
       for (const auto location : {QStandardPaths::PicturesLocation, QStandardPaths::AppLocalDataLocation}) {
         const QString root = QStandardPaths::writableLocation(location);
         const QString folder = root + QStringLiteral("/Nebula/Screenshots");
         if (!root.isEmpty() && QDir().mkpath(folder) && snapshot.save(folder + filename, "PNG")) {
-          statusBar()->showMessage(QStringLiteral("Screenshot saved to ") + folder + filename, 5000);
+          statusBar()->showMessage("Screenshot saved", 1700);
           return;
         }
       }
@@ -709,6 +890,13 @@ class LauncherWindow final : public QMainWindow {
     const bool signed_in = flag(account, "signedIn", false);
     const QString player = signed_in ? field(account, "name") : QStringLiteral("Not signed in");
     hero_account_->setText(player);
+    const QString skin_url = signed_in ? field(account, "skin") : QString();
+    if (skin_url.isEmpty() || skin_url != account_skin_url_) {
+      hero_face_->setText(signed_in ? player.left(1).toUpper() : QStringLiteral("N"));
+      top_face_->clear();
+      top_face_->hide();
+      if (skin_url.isEmpty()) account_skin_url_.clear();
+    }
     top_account_->setText(player);
     hero_sign_in_->setVisible(!signed_in);
     hero_sign_out_->setVisible(signed_in);
@@ -767,7 +955,6 @@ class LauncherWindow final : public QMainWindow {
 
     // --- the hero ---------------------------------------------------------
     hero_client_->setText(client_version.isEmpty() ? QStringLiteral("1.0.0") : client_version);
-    hero_mode_->setText(QStringLiteral("Stein Loader"));
     const bool ready = prepared && client_healthy && java_found && client_installed;
     QString status = QStringLiteral("Play will prepare this profile");
     if (running_game) status = QStringLiteral("Minecraft is running");
@@ -786,13 +973,28 @@ class LauncherWindow final : public QMainWindow {
     }
 
     // --- the run bar ------------------------------------------------------
-    stage_->setText(stage.isEmpty() ? QStringLiteral("idle") : stage);
+    stage_->setText(stage == "launch" ? QStringLiteral("Starting Minecraft…")
+                    : stage == "client" ? QStringLiteral("Installing Nebula Client…")
+                                        : QStringLiteral("Preparing Minecraft…"));
     percent_label_->setText(QString::number(percent) + "%");
 
-    progress_detail_->setText(detail_field(run, "detail"));
+    progress_detail_->setText("You can cancel while the launcher prepares your game.");
+    run_diagnostics_->setText(failed || working ? detail_field(run, "detail") : QString());
+    run_diagnostics_->setVisible(!run_diagnostics_->text().isEmpty());
     const bool waiting = working && percent <= 0;
     if (bar_->maximum() != (waiting ? 0 : 100)) bar_->setRange(0, waiting ? 0 : 100);
-    if (!waiting) bar_->setValue(qBound(0, percent, 100));
+    if (waiting || !working || !flag(state_, "animations", true)) {
+      progress_motion_->stop();
+      if (!waiting) bar_->setValue(qBound(0, percent, 100));
+    } else {
+      const int target = qBound(0, percent, 100);
+      if (progress_motion_->endValue().toInt() != target || bar_->value() < 0) {
+        progress_motion_->stop();
+        progress_motion_->setStartValue(qMax(0, bar_->value()));
+        progress_motion_->setEndValue(target);
+        progress_motion_->start();
+      }
+    }
     percent_label_->setVisible(!waiting);
     progress_card_->setVisible(working);
     // Cancel stops a preparation between two files; it cannot stop the game,
@@ -818,7 +1020,7 @@ class LauncherWindow final : public QMainWindow {
       failure_dismissed_ = false;
     } else if (!failure_dismissed_ || failure != dismissed_failure_) {
       banner_title_->setText(QStringLiteral("Minecraft could not start"));
-      banner_text_->setText(failure);
+      banner_text_->setText("Try again, or open Diagnostics for details.");
       banner_->show();
     }
 
@@ -1025,11 +1227,12 @@ class LauncherWindow final : public QMainWindow {
         });
       }
     } else {
-      skins_stage_->clear();
+      skins_stage_->setText("Connect to preview your skin");
     }
     if (!field(account, "skin").isEmpty() && field(account, "skin") != account_skin_url_) {
       account_skin_url_ = field(account, "skin");
-      load_texture(account_skin_url_, [this](const QImage& texture) {
+      load_texture(account_skin_url_, [this, skin_url](const QImage& texture) {
+        if (skin_url != account_skin_url_) return;
         const QImage face = skin_face(texture);
         if (face.isNull()) return;
         const QPixmap pixmap = QPixmap::fromImage(face).scaled(44, 44, Qt::KeepAspectRatio,
@@ -1071,16 +1274,18 @@ class LauncherWindow final : public QMainWindow {
     const JsonValue& client_release = node("update").get("client") != nullptr
                                           ? *node("update").get("client")
                                           : empty_object();
-    news_launcher_->setText(
-        field(launcher_info, "latest").isEmpty()
-            ? field(launcher_info, "message")
-            : QString("Version ") + field(launcher_info, "latest") + " · " +
-                  field(launcher_info, "message"));
-    news_client_->setText(
-        field(client_release, "latest").isEmpty()
-            ? field(client_release, "message")
-            : QString("Version ") + field(client_release, "latest") + " · " +
-                  field(client_release, "message"));
+    const auto release_status = [](const JsonValue& release) {
+      const QString latest = field(release, "latest");
+      const QString message = field(release, "message");
+      if (latest.isEmpty() && message.isEmpty()) return QStringLiteral("Ready to check for updates");
+      if (latest.isEmpty()) return message;
+      return message.isEmpty() ? QStringLiteral("Version ") + latest
+                               : QStringLiteral("Version ") + latest + " · " + message;
+    };
+    news_launcher_->setText(release_status(launcher_info));
+    news_client_->setText(release_status(client_release));
+    release_button_->setText(flag(launcher_info, "available", false) || flag(client_release, "available", false)
+                            ? QStringLiteral("Update available") : QStringLiteral("Release notes"));
     news_launcher_notes_->setText(field(launcher_info, "notes"));
     news_client_notes_->setText(field(client_release, "notes"));
 
@@ -1354,6 +1559,13 @@ class LauncherWindow final : public QMainWindow {
     if (index < 0 || index >= static_cast<int>(nav_.size())) return;
     for (int i = 0; i < static_cast<int>(nav_.size()); ++i) nav_[i]->setChecked(i == index);
     pages_->setCurrentIndex(index);
+    if (index == 0 && dock_->parentWidget() != home_controls_->parentWidget()) {
+      home_controls_->addWidget(dock_);
+      dock_->show();
+    } else if (index != 0 && dock_->parentWidget() != dock_host_->parentWidget()) {
+      dock_host_->addWidget(dock_);
+      dock_->show();
+    }
     fade_in(pages_->currentWidget(), flag(state_, "animations", true));
   }
 
@@ -1425,6 +1637,37 @@ class LauncherWindow final : public QMainWindow {
     }
     apply_palette(index);
     statusBar()->showMessage("Shared palette: " + qt(palettes_[index].name), 3000);
+  }
+
+  QWidget* build_caption() {
+    auto* caption = new CaptionStrip(this);
+    caption->setObjectName("caption");
+    auto* row = new QHBoxLayout(caption);
+    row->setContentsMargins(16, 3, 5, 3);
+    row->setSpacing(2);
+    auto* title = text_label("Nebula Launcher", "hint");
+    title->setAttribute(Qt::WA_TransparentForMouseEvents);
+    row->addWidget(title);
+    row->addStretch(1);
+    auto* minimize = button(QStringLiteral("−"));
+    auto* maximize = button(QStringLiteral("□"));
+    auto* exit = button(QStringLiteral("×"));
+    minimize->setAccessibleName("Minimize window");
+    maximize->setAccessibleName("Toggle maximized window");
+    exit->setAccessibleName("Close launcher");
+    for (auto* control : {minimize, maximize, exit}) {
+      control->setObjectName("captionControl");
+      control->setFixedSize(38, 30);
+      row->addWidget(control);
+    }
+    exit->setProperty("closeControl", true);
+    QObject::connect(minimize, &QPushButton::clicked, this, &QWidget::showMinimized);
+    QObject::connect(maximize, &QPushButton::clicked, this, [this] {
+      if (isMaximized()) showNormal();
+      else showMaximized();
+    });
+    QObject::connect(exit, &QPushButton::clicked, this, &QWidget::close);
+    return caption;
   }
 
   QWidget* build_navigation() {
@@ -1593,39 +1836,38 @@ class LauncherWindow final : public QMainWindow {
     auto* launch_column = new QVBoxLayout();
     installation_ = new QWidget();
     launch_column->setSpacing(14);
-    layout->addLayout(launch_column);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->addLayout(launch_column, 1);
     auto* status_column = new QVBoxLayout(installation_);
     status_column->setContentsMargins(0, 0, 0, 0);
     status_column->setSpacing(12);
 
     // --- the hero ---------------------------------------------------------
-    auto* hero = new QWidget();
+    auto* hero = new OrbitScene();
     hero->setObjectName("hero");
     hero->setMinimumHeight(290);
-    auto* hero_layout = new QHBoxLayout(hero);
-    hero_layout->setContentsMargins(36, 26, 44, 26);
+    auto* hero_layout = new QVBoxLayout(hero);
+    hero_layout->setContentsMargins(34, 26, 34, 22);
     hero_layout->setSpacing(24);
 
     auto* intro = new QVBoxLayout();
     intro->setSpacing(8);
     intro->setAlignment(Qt::AlignVCenter);
-    intro->addWidget(text_label("JAVA EDITION", "eyebrow"));
+    intro->addWidget(text_label("MINECRAFT 1.8.9", "eyebrow"));
     intro->addWidget(text_label("Nebula Client", "heroTitle"));
-    intro->addWidget(text_label("Minecraft 1.8.9", "sub"));
+    intro->addWidget(text_label("Java Edition", "sub"));
     home_mode_label_ = text_label("Stein Loader 0.1.58", "hint");
     intro->addWidget(home_mode_label_);
     intro->addSpacing(8);
-    auto* updates = button("Release notes");
-    QObject::connect(updates, &QPushButton::clicked, this, [this] { set_page(1); });
-    intro->addWidget(updates, 0, Qt::AlignLeft);
+    release_button_ = button("Release notes");
+    QObject::connect(release_button_, &QPushButton::clicked, this, [this] { set_page(1); });
+    intro->addWidget(release_button_, 0, Qt::AlignLeft);
     hero_layout->addLayout(intro, 1);
 
-    auto* artwork = new QLabel();
-    artwork->setObjectName("markImage");
-    artwork->setPixmap(brand_icon().pixmap(QSize(188, 188), devicePixelRatioF()));
-    artwork->setAlignment(Qt::AlignCenter);
-    hero_layout->addWidget(artwork, 1);
-    launch_column->addWidget(hero);
+    home_controls_ = new QVBoxLayout();
+    home_controls_->setContentsMargins(0, 0, 0, 0);
+    hero_layout->addLayout(home_controls_);
+    launch_column->addWidget(hero, 1);
 
     auto* left = new QVBoxLayout();
     left->setSpacing(12);
@@ -1633,7 +1875,8 @@ class LauncherWindow final : public QMainWindow {
     identity->setSpacing(12);
     hero_face_ = new QLabel();
     hero_face_->setFixedSize(46, 46);
-    hero_face_->setVisible(false);
+    hero_face_->setObjectName("accountAvatar");
+    hero_face_->setAlignment(Qt::AlignCenter);
     auto* identity_texts = new QVBoxLayout();
     identity_texts->setSpacing(1);
     hero_account_ = new QLabel("Not signed in");
@@ -1661,10 +1904,7 @@ class LauncherWindow final : public QMainWindow {
     QObject::connect(named_button_, &QPushButton::clicked, this, [this] { sign_in_named(); });
     QObject::connect(named_password_, &QLineEdit::returnPressed, this,
                      [this] { sign_in_named(); });
-    identity->addWidget(named_nick_);
-    identity->addWidget(named_password_);
-    identity->addWidget(named_button_);
-    identity->addWidget(named_error_);
+
     QObject::connect(hero_sign_in_, &QPushButton::clicked, this, [this] {
       act(field(node("signIn"), "state") == "waiting" ? "account.cancel" : "account.signin", "{}");
     });
@@ -1673,20 +1913,20 @@ class LauncherWindow final : public QMainWindow {
     identity->addWidget(hero_sign_in_);
     identity->addWidget(hero_sign_out_);
     left->addLayout(identity);
+    auto* credentials = new QHBoxLayout();
+    credentials->addWidget(named_nick_, 1);
+    credentials->addWidget(named_password_, 1);
+    credentials->addWidget(named_button_);
+    left->addLayout(credentials);
+    left->addWidget(named_error_);
 
     auto* tags = new QHBoxLayout();
     tags->setSpacing(6);
-    auto* tag_mc = new QLabel("Minecraft 1.8.9");
-    tag_mc->setObjectName("pillMuted");
-    hero_mode_ = new QLabel("Stein Loader");
-    hero_mode_->setObjectName("pillMuted");
     hero_client_ = new QLabel("1.0.0");
     hero_client_->setObjectName("pill");
-    tags->addWidget(tag_mc);
-    tags->addWidget(hero_mode_);
     tags->addWidget(hero_client_);
-    tags->addStretch(1);
-    left->addLayout(tags);
+
+
 
     auto* state_row = new QHBoxLayout();
     state_row->setSpacing(8);
@@ -1696,8 +1936,11 @@ class LauncherWindow final : public QMainWindow {
     hero_status_ = text_label("The client is not installed", "hint", true);
     state_row->addWidget(hero_dot_);
     state_row->addWidget(hero_status_, 1);
-    left->addLayout(state_row);
-    left->addStretch(1);
+    auto* account_footer = new QHBoxLayout();
+    account_footer->addLayout(state_row, 1);
+    account_footer->addLayout(tags);
+    left->addLayout(account_footer);
+
     auto* identity_card = new QWidget();
     identity_card->setObjectName("card");
     identity_card->setLayout(left);
@@ -1717,6 +1960,9 @@ class LauncherWindow final : public QMainWindow {
     progress_layout->addLayout(progress_head);
     bar_ = new QProgressBar();
     bar_->setRange(0, 100);
+    progress_motion_ = new QPropertyAnimation(bar_, "value", bar_);
+    progress_motion_->setDuration(210);
+    progress_motion_->setEasingCurve(QEasingCurve::OutCubic);
     bar_->setTextVisible(false);
     bar_->setFixedHeight(8);
     progress_layout->addWidget(bar_);
@@ -1747,11 +1993,15 @@ class LauncherWindow final : public QMainWindow {
     banner_texts->addWidget(banner_text_);
     auto* dismiss = button("Dismiss");
     QObject::connect(dismiss, &QPushButton::clicked, this, [this] {
-      dismissed_failure_ = banner_text_->text();
+      dismissed_failure_ = run_diagnostics_->text().isEmpty()
+          ? QStringLiteral("Check the game files and try again.") : run_diagnostics_->text();
       failure_dismissed_ = true;
       banner_->hide();
     });
     banner_layout->addLayout(banner_texts, 1);
+    auto* diagnostics = button("Diagnostics");
+    QObject::connect(diagnostics, &QPushButton::clicked, this, [this] { set_page(7); });
+    banner_layout->addWidget(diagnostics);
     banner_layout->addWidget(dismiss);
     banner_->setVisible(false);
     launch_column->addWidget(banner_);
@@ -1760,6 +2010,10 @@ class LauncherWindow final : public QMainWindow {
     tile_grid_ = new FlowGrid();
     launch_column->addWidget(identity_card);
     status_column->addWidget(text_label("Installation diagnostics", "title"));
+    run_diagnostics_ = text_label("", "hint", true);
+    run_diagnostics_->setTextFormat(Qt::PlainText);
+    run_diagnostics_->hide();
+    status_column->addWidget(run_diagnostics_);
     status_column->addLayout(tile_grid_);
 
     auto* client_tile = tile();
@@ -1880,9 +2134,7 @@ class LauncherWindow final : public QMainWindow {
     last_card_->setVisible(false);
     status_column->addWidget(last_card_);
     status_column->addStretch(1);
-    launch_column->addStretch(1);
     tile_grid_->reflow(width() >= 1440 ? 4 : 2);
-    layout->addStretch(1);
     return page_of(content);
   }
 
@@ -2123,6 +2375,7 @@ class LauncherWindow final : public QMainWindow {
     skins_stage_ = new QLabel();
     skins_stage_->setFixedSize(200, 400);
     skins_stage_->setAlignment(Qt::AlignCenter);
+    skins_stage_->setWordWrap(true);
     skins_stage_->setObjectName("card");
     preview_layout->addWidget(skins_stage_, 0, Qt::AlignHCenter);
     preview_layout->addStretch(1);
@@ -2284,7 +2537,7 @@ class LauncherWindow final : public QMainWindow {
     layout->addWidget(page_header("NEBULA", "About Nebula",
                                  "A Minecraft 1.8.9 client and launcher"));
 
-    auto* hero = new QWidget();
+    auto* hero = new OrbitScene();
     hero->setObjectName("hero");
     auto* hero_layout = new QHBoxLayout(hero);
     hero_layout->setContentsMargins(26, 24, 26, 24);
@@ -2641,6 +2894,9 @@ class LauncherWindow final : public QMainWindow {
   QNetworkAccessManager* network_ = nullptr;
   QTimer* timer_ = nullptr;
   QStackedWidget* pages_ = nullptr;
+  QWidget* dock_ = nullptr;
+  QVBoxLayout* dock_host_ = nullptr;
+  QVBoxLayout* home_controls_ = nullptr;
   QWidget* installation_ = nullptr;
   JsonValue state_;
   bool busy_ = false;
@@ -2659,7 +2915,6 @@ class LauncherWindow final : public QMainWindow {
   QLabel* top_account_ = nullptr;
   QLabel* hero_status_copy_ = nullptr;
   QLabel* hero_client_ = nullptr;
-  QLabel* hero_mode_ = nullptr;
   QLabel* hero_status_ = nullptr;
   QLabel* hero_dot_ = nullptr;
   QLabel* hero_face_ = nullptr;
@@ -2680,6 +2935,8 @@ class LauncherWindow final : public QMainWindow {
   QString dismissed_failure_;
   bool failure_dismissed_ = false;
   QProgressBar* bar_ = nullptr;
+  QPropertyAnimation* progress_motion_ = nullptr;
+  QLabel* run_diagnostics_ = nullptr;
   QLabel* progress_detail_ = nullptr;
   QPushButton* cancel_ = nullptr;
   QWidget* banner_ = nullptr;
@@ -2708,6 +2965,7 @@ class LauncherWindow final : public QMainWindow {
   QLabel* last_uptime_ = nullptr;
 
   // news
+  QPushButton* release_button_ = nullptr;
   QLabel* news_launcher_ = nullptr;
   QLabel* news_client_ = nullptr;
   QLabel* news_launcher_notes_ = nullptr;
