@@ -1115,7 +1115,7 @@ class LauncherWindow final : public QMainWindow {
   void resizeEvent(QResizeEvent* event) override {
     QMainWindow::resizeEvent(event);
     const int width = event->size().width();
-    if (tile_grid_ != nullptr) tile_grid_->reflow(width >= 1170 ? 4 : 2);
+    if (tile_grid_ != nullptr) tile_grid_->reflow(width >= 1440 ? 4 : 2);
     const int pairs = width >= 1010 ? 2 : 1;
     for (FlowGrid* grid : {version_grid_, servers_grid_, skins_grid_}) {
       if (grid != nullptr) grid->reflow(pairs);
@@ -1787,7 +1787,7 @@ class LauncherWindow final : public QMainWindow {
     integrity_state_->setObjectName("pillMuted");
     integrity_head->addWidget(integrity_state_);
     integrity_layout->addLayout(integrity_head);
-    integrity_value_ = text_label("Not checked", "big");
+    integrity_value_ = text_label("Not checked", "big", true);
     integrity_layout->addWidget(integrity_value_);
     integrity_layout->addWidget(
         text_label("Every file of the client package is hashed", "hint", true));
@@ -1873,7 +1873,7 @@ class LauncherWindow final : public QMainWindow {
     last_card_->setVisible(false);
     launch_column->addWidget(last_card_);
     launch_column->addStretch(1);
-    tile_grid_->reflow(width() >= 1170 ? 4 : 2);
+    tile_grid_->reflow(width() >= 1440 ? 4 : 2);
     layout->addStretch(1);
     return page_of(content);
   }
