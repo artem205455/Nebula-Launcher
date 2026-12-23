@@ -140,7 +140,9 @@ QWidget#hero {
   border: 1px solid #45596f; border-radius: 9px;
   background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #182439, stop:0.57 #11192b, stop:1 #0d1421);
 }
-QWidget#launchActions { background: transparent; border: none; }
+QWidget#launchDock { background: #1b232b; border-top: 1px solid #354650; }
+QWidget#launchDock QLabel { background: transparent; }
+QLabel#dockTitle { font-size: 17px; font-weight: 700; color: #f0f4f8; }
 QWidget#hero QLabel, QWidget#launchActions QLabel { background: transparent; }
 QWidget#hero QLabel#pill, QWidget#hero QLabel#pillMuted { background: #242137; }
 QPushButton#quickSettings { color: #c8c1f4; border-color: #484163; background: #252139; }
@@ -652,6 +654,7 @@ class LauncherWindow final : public QMainWindow {
     pages_->addWidget(build_settings());
     pages_->addWidget(build_about());
     layout->addWidget(pages_, 1);
+    layout->addWidget(build_launch_dock());
     setCentralWidget(central);
     statusBar()->showMessage("Ready");
     set_page(0);
@@ -1536,6 +1539,35 @@ class LauncherWindow final : public QMainWindow {
     return page;
   }
 
+  QWidget* build_launch_dock() {
+    auto* dock = new QWidget();
+    dock->setObjectName("launchDock");
+    auto* row = new QHBoxLayout(dock);
+    row->setContentsMargins(24, 10, 24, 10);
+    row->setSpacing(12);
+    auto* copy = new QVBoxLayout();
+    copy->setSpacing(2);
+    auto* name = new QLabel("Minecraft 1.8.9");
+    name->setObjectName("dockTitle");
+    copy->addWidget(name);
+    play_hint_ = text_label("Stein Loader", "hint", true);
+    copy->addWidget(play_hint_);
+    row->addLayout(copy, 1);
+    auto* settings = button("Launch settings");
+    QObject::connect(settings, &QPushButton::clicked, this, [this] { set_page(5); });
+    row->addWidget(settings);
+    play_ = button("Play");
+    play_->setObjectName("play");
+    play_->setMinimumSize(210, 48);
+    play_->setCursor(Qt::PointingHandCursor);
+    QObject::connect(play_, &QPushButton::clicked, this, [this] {
+      set_page(0);
+      act("run.start", "{}");
+    });
+    row->addWidget(play_);
+    return dock;
+  }
+
   QWidget* build_home() {
     auto* content = new QWidget();
     auto* layout = new QVBoxLayout(content);
@@ -1549,7 +1581,7 @@ class LauncherWindow final : public QMainWindow {
     // --- the hero ---------------------------------------------------------
     auto* hero = new QWidget();
     hero->setObjectName("hero");
-    hero->setMinimumHeight(290);
+    hero->setMinimumHeight(210);
     auto* hero_layout = new QHBoxLayout(hero);
     hero_layout->setContentsMargins(35, 24, 35, 24);
     hero_layout->setSpacing(10);
@@ -1560,7 +1592,7 @@ class LauncherWindow final : public QMainWindow {
     hero_layout->addWidget(artwork);
     auto* intro = new QVBoxLayout();
     intro->setAlignment(Qt::AlignVCenter);
-    intro->addWidget(text_label("GAME LIBRARY", "eyebrow"));
+    intro->addWidget(text_label("INSTALLED GAME", "eyebrow"));
     hero_layout->addLayout(intro, 1);
     auto* title = text_label("Nebula Client", "heroTitle");
     intro->addWidget(title);
@@ -1643,29 +1675,15 @@ class LauncherWindow final : public QMainWindow {
     identity_card->setLayout(left);
     left->setContentsMargins(18, 16, 18, 16);
 
-    auto* actions = new QWidget();
-    actions->setObjectName("launchActions");
-    auto* right = new QVBoxLayout(actions);
-    right->setContentsMargins(15, 14, 15, 14);
-    right->setSpacing(8);
-    right->setAlignment(Qt::AlignCenter);
-    play_ = button("Play", false);
-    play_->setObjectName("play");
-    play_->setMinimumSize(228, 62);
-    play_->setMaximumWidth(268);
-    play_->setCursor(Qt::PointingHandCursor);
-    QObject::connect(play_, &QPushButton::clicked, this, [this] { act("run.start", "{}"); });
-    play_hint_ = text_label("Play installs what is missing, then starts the game", "hint", true);
-    play_hint_->setAlignment(Qt::AlignCenter);
-    play_hint_->setMaximumWidth(268);
-    right->addWidget(play_, 0, Qt::AlignHCenter);
-    right->addWidget(play_hint_);
-    auto* settings = button("Launch settings");
-    settings->setObjectName("quickSettings");
-    QObject::connect(settings, &QPushButton::clicked, this, [this] { set_page(5); });
-    right->addWidget(settings);
-    hero_layout->addWidget(actions);
-
+    auto* routes = new QVBoxLayout();
+    routes->setAlignment(Qt::AlignVCenter);
+    auto* profile = button("Game version");
+    auto* updates = button("Release notes");
+    QObject::connect(profile, &QPushButton::clicked, this, [this] { set_page(2); });
+    QObject::connect(updates, &QPushButton::clicked, this, [this] { set_page(1); });
+    routes->addWidget(profile);
+    routes->addWidget(updates);
+    hero_layout->addLayout(routes);
     launch_column->addWidget(hero);
 
     // --- the launch bar ---------------------------------------------------
