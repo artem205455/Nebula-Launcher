@@ -126,7 +126,7 @@ QWidget {
   font-family: "Segoe UI", "Inter", sans-serif;
   selection-background-color: #1d4ed8; selection-color: #ffffff;
 }
-QWidget#navigation { background: #161b21; border-bottom: 1px solid #35404a; }
+QWidget#navigation { background: #101319; border-right: 1px solid #252b36; }
 QMenu { background: #232936; border: 1px solid #455064; padding: 6px; }
 QLabel[role="heroTitle"] { color: #f5f8ff; font-weight: 800; font-size: 42px; }
 QWidget#pageHeader { background: #1b2228; border: 1px solid #35404a; border-radius: 14px; }
@@ -137,10 +137,10 @@ QWidget#card, QWidget#tile, QWidget#hero, QWidget#account {
 }
 QWidget#tile { background: #1b2228; }
 QWidget#hero {
-  border: 1px solid #45596f; border-radius: 9px;
+  border: 1px solid #30394a; border-radius: 18px;
   background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #182439, stop:0.57 #11192b, stop:1 #0d1421);
 }
-QWidget#launchDock { background: #1b232b; border-top: 1px solid #354650; }
+QWidget#launchDock { background: #141820; border-top: 1px solid #2b3240; }
 QWidget#launchDock QLabel { background: transparent; }
 QPushButton#launchProfile { text-align: left; font-size: 15px; font-weight: 700; padding: 8px 16px; }
 QWidget#hero QLabel, QWidget#launchActions QLabel { background: transparent; }
@@ -641,10 +641,15 @@ class LauncherWindow final : public QMainWindow {
     network_ = new QNetworkAccessManager(this);
 
     auto* central = new QWidget();
-    auto* layout = new QVBoxLayout(central);
+    auto* shell = new QHBoxLayout(central);
+    shell->setContentsMargins(0, 0, 0, 0);
+    shell->setSpacing(0);
+    shell->addWidget(build_navigation());
+    auto* main = new QWidget();
+    auto* layout = new QVBoxLayout(main);
+    shell->addWidget(main, 1);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
-    layout->addWidget(build_navigation());
     pages_ = new QStackedWidget();
     pages_->addWidget(build_home());
     pages_->addWidget(build_news());
@@ -653,10 +658,15 @@ class LauncherWindow final : public QMainWindow {
     pages_->addWidget(build_skins());
     pages_->addWidget(build_settings());
     pages_->addWidget(build_about());
+    pages_->addWidget(page_of(installation_));
     layout->addWidget(pages_, 1);
     layout->addWidget(build_launch_dock());
     setCentralWidget(central);
-    statusBar()->showMessage("Ready");
+    auto* feedback = statusBar();
+    feedback->setSizeGripEnabled(false);
+    feedback->hide();
+    QObject::connect(feedback, &QStatusBar::messageChanged, feedback,
+                     [feedback](const QString& message) { feedback->setVisible(!message.isEmpty()); });
     set_page(0);
 
     auto* capture = new QShortcut(QKeySequence(Qt::Key_F2), this);
@@ -798,7 +808,7 @@ class LauncherWindow final : public QMainWindow {
             : (working
                    ? QStringLiteral("Cancel after the current file")
                    : (signed_in
-                          ? QStringLiteral("Starts Minecraft 1.8.9 as ") + player
+                          ? QStringLiteral("Playing as ") + player
                           : QStringLiteral("Play installs what is missing, then starts the game"))));
     QString failure = failed ? detail_field(run, "detail") : QString();
     if (failed && failure.isEmpty()) failure = QStringLiteral("Check the game files and try again.");
@@ -1119,7 +1129,7 @@ class LauncherWindow final : public QMainWindow {
     QMainWindow::resizeEvent(event);
     const int width = event->size().width();
     if (tile_grid_ != nullptr) tile_grid_->reflow(width >= 1440 ? 4 : 2);
-    const int pairs = width >= 1010 ? 2 : 1;
+    const int pairs = width >= 1186 ? 2 : 1;
     for (FlowGrid* grid : {version_grid_, servers_grid_, skins_grid_}) {
       if (grid != nullptr) grid->reflow(pairs);
     }
@@ -1420,16 +1430,20 @@ class LauncherWindow final : public QMainWindow {
   QWidget* build_navigation() {
     auto* navigation = new QWidget();
     navigation->setObjectName("navigation");
-    auto* layout = new QHBoxLayout(navigation);
-    navigation->setMinimumHeight(70);
-    layout->setContentsMargins(22, 10, 22, 10);
+    auto* layout = new QVBoxLayout(navigation);
+    navigation->setFixedWidth(176);
+    layout->setContentsMargins(12, 19, 12, 16);
     layout->setSpacing(8);
 
     auto* mark = new QLabel();
     mark->setFixedSize(42, 42);
     mark->setObjectName("markImage");
     mark->setPixmap(brand_icon().pixmap(42, 42));
-    layout->addWidget(mark, 0, Qt::AlignVCenter);
+    auto* brand = new QHBoxLayout();
+    brand->setSpacing(8);
+    brand->addWidget(mark);
+    brand->addWidget(text_label("Nebula", "title"), 1);
+    layout->addLayout(brand);
     layout->addSpacing(8);
     const struct {
       NavButton::Glyph glyph;
@@ -1440,13 +1454,14 @@ class LauncherWindow final : public QMainWindow {
                  {NavButton::Glyph::Servers, "Servers"},
                  {NavButton::Glyph::Skins, "Skins"},
                  {NavButton::Glyph::Settings, "Settings"},
-                 {NavButton::Glyph::About, "About"}};
-    for (int index = 0; index < 7; ++index) {
+                 {NavButton::Glyph::About, "About"},
+                 {NavButton::Glyph::Settings, "Diagnostics"}};
+    for (int index = 0; index < static_cast<int>(std::size(pages)); ++index) {
       auto* item = new NavButton(pages[index].glyph, qt(pages[index].name));
       QObject::connect(item, &QPushButton::clicked, this, [this, index] { set_page(index); });
       nav_.push_back(item);
       item->set_compact(false);
-      layout->addWidget(item, 1);
+      layout->addWidget(item);
     }
     layout->addStretch(1);
     auto* theme_button = button("Theme");
@@ -1459,7 +1474,7 @@ class LauncherWindow final : public QMainWindow {
     }
     theme_button->setMenu(theme_menu);
     layout->addWidget(theme_button);
-    auto* account_button = button("User");
+    auto* account_button = button("Account");
     account_button->setToolTip("Microsoft account");
     account_button->setStyleSheet("padding: 5px");
     auto* account_menu = new QMenu(account_button);
@@ -1576,15 +1591,17 @@ class LauncherWindow final : public QMainWindow {
     auto* layout = new QVBoxLayout(content);
     layout->setSpacing(14);
     auto* launch_column = new QVBoxLayout();
+    installation_ = new QWidget();
     launch_column->setSpacing(14);
     layout->addLayout(launch_column);
-    auto* status_column = new QVBoxLayout();
+    auto* status_column = new QVBoxLayout(installation_);
+    status_column->setContentsMargins(0, 0, 0, 0);
     status_column->setSpacing(12);
 
     // --- the hero ---------------------------------------------------------
     auto* hero = new QWidget();
     hero->setObjectName("hero");
-    hero->setMinimumHeight(260);
+    hero->setMinimumHeight(290);
     auto* hero_layout = new QHBoxLayout(hero);
     hero_layout->setContentsMargins(36, 26, 44, 26);
     hero_layout->setSpacing(24);
@@ -1592,7 +1609,7 @@ class LauncherWindow final : public QMainWindow {
     auto* intro = new QVBoxLayout();
     intro->setSpacing(8);
     intro->setAlignment(Qt::AlignVCenter);
-    intro->addWidget(text_label("NEBULA LAUNCHER", "eyebrow"));
+    intro->addWidget(text_label("JAVA EDITION", "eyebrow"));
     intro->addWidget(text_label("Nebula Client", "heroTitle"));
     intro->addWidget(text_label("Minecraft 1.8.9", "sub"));
     home_mode_label_ = text_label("Stein Loader 0.1.58", "hint");
@@ -1607,7 +1624,7 @@ class LauncherWindow final : public QMainWindow {
     artwork->setObjectName("markImage");
     artwork->setPixmap(brand_icon().pixmap(QSize(188, 188), devicePixelRatioF()));
     artwork->setAlignment(Qt::AlignCenter);
-    hero_layout->addWidget(artwork);
+    hero_layout->addWidget(artwork, 1);
     launch_column->addWidget(hero);
 
     auto* left = new QVBoxLayout();
@@ -1741,10 +1758,9 @@ class LauncherWindow final : public QMainWindow {
 
     // --- the four tiles ---------------------------------------------------
     tile_grid_ = new FlowGrid();
-    status_column->addWidget(identity_card);
-    status_column->addWidget(text_label("Installation", "title"));
+    launch_column->addWidget(identity_card);
+    status_column->addWidget(text_label("Installation diagnostics", "title"));
     status_column->addLayout(tile_grid_);
-    layout->addLayout(status_column);
 
     auto* client_tile = tile();
     auto* client_layout = new QVBoxLayout(client_tile);
@@ -1862,7 +1878,8 @@ class LauncherWindow final : public QMainWindow {
     }
     last_layout->addLayout(last_grid);
     last_card_->setVisible(false);
-    launch_column->addWidget(last_card_);
+    status_column->addWidget(last_card_);
+    status_column->addStretch(1);
     launch_column->addStretch(1);
     tile_grid_->reflow(width() >= 1440 ? 4 : 2);
     layout->addStretch(1);
@@ -2624,6 +2641,7 @@ class LauncherWindow final : public QMainWindow {
   QNetworkAccessManager* network_ = nullptr;
   QTimer* timer_ = nullptr;
   QStackedWidget* pages_ = nullptr;
+  QWidget* installation_ = nullptr;
   JsonValue state_;
   bool busy_ = false;
 
