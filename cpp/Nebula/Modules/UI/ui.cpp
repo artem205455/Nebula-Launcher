@@ -130,7 +130,10 @@ QWidget {
   font-family: "Segoe UI", "Inter", sans-serif;
   selection-background-color: #1d4ed8; selection-color: #ffffff;
 }
-QWidget#navigation { background: #101319; border-right: 1px solid #252b36; }
+QWidget#launcherBody {
+  background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #101d2b,stop:0.45 #10131f,stop:1 #1c1730);
+}
+QWidget#navigation { background: rgba(10, 15, 25, 220); border-right: 1px solid rgba(182, 201, 240, 32); }
 QMenu { background: #232936; border: 1px solid #455064; padding: 6px; }
 QLabel[role="heroTitle"] { color: #f4f5ff; font-weight: 750; font-size: 51px; }
 QWidget#pageHeader { background: transparent; border: 0; }
@@ -142,10 +145,7 @@ QWidget#card, QWidget#tile, QWidget#hero, QWidget#account {
 QWidget#tile { background: #181d29; }
 QLabel#accountAvatar { color: #f4f4ff; border: 1px solid rgba(201, 208, 255, 55);
                        background: #252742; border-radius: 12px; font-size: 18px; font-weight: 650; }
-QWidget#hero {
-  border: 1px solid #30394a; border-radius: 18px;
-  background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #182439, stop:0.57 #11192b, stop:1 #0d1421);
-}
+QWidget#hero { background: transparent; border: none; }
 QWidget#launchDock { background: #141820; border-top: 1px solid #2b3240; }
 QWidget#launchDock QLabel { background: transparent; }
 QWidget#hero QWidget#launchDock {
@@ -815,6 +815,7 @@ class LauncherWindow final : public QMainWindow {
     chrome->setSpacing(0);
     chrome->addWidget(build_caption());
     auto* body = new QWidget();
+    body->setObjectName("launcherBody");
     chrome->addWidget(body, 1);
     auto* shell = new QHBoxLayout(body);
     shell->setContentsMargins(0, 0, 0, 0);
@@ -1541,8 +1542,16 @@ class LauncherWindow final : public QMainWindow {
   void poll() {
     std::string answer;
     if (run("state", "{}", answer) != NEBULA_OK) return;
+    if (answer == last_poll_) {
+      // The in-game client can change the shared palette without a Core event.
+      sync_palette(field(state_, "gameDir"));
+      return;
+    }
     const auto document = nebula::parse_json(answer, nullptr);
-    if (document && document->is_object()) apply_state(*document);
+    if (document && document->is_object()) {
+      last_poll_ = std::move(answer);
+      apply_state(*document);
+    }
   }
 
   void set_busy(bool busy) {
@@ -1605,10 +1614,6 @@ class LauncherWindow final : public QMainWindow {
     style.replace("#1e7f90", QColor(qt(selected.base)).lighter(120).name());
     style.replace("#135563", QColor(qt(selected.base)).darker(110).name());
     style.replace("#a3a5ff", accent).replace("#59bdc9", accent);
-    const QColor tone(accent);
-    const QColor wash((tone.red() * 2 + 20 * 7) / 9, (tone.green() * 2 + 24 * 7) / 9,
-                      (tone.blue() * 2 + 39 * 7) / 9);
-    style.replace("#182439", wash.name());
     qApp->setStyleSheet(style);
     for (auto* item : nav_) item->update();
   }
@@ -2899,6 +2904,7 @@ class LauncherWindow final : public QMainWindow {
   QVBoxLayout* home_controls_ = nullptr;
   QWidget* installation_ = nullptr;
   JsonValue state_;
+  std::string last_poll_;
   bool busy_ = false;
 
   std::vector<NavButton*> nav_;
