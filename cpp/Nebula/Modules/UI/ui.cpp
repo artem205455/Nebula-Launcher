@@ -104,6 +104,8 @@
 #include <QtWidgets/QVBoxLayout>
 #include <QtWidgets/QWidget>
 
+#include <QtGui/QEnterEvent>
+#include "home_art.hpp"
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -270,6 +272,56 @@ QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 QToolTip {
   background: #1b2228; color: #e8eef7; border: 1px solid rgba(140,168,205,44); padding: 4px;
 }
+QWidget#library QLabel { background: transparent; color: #f0f3ff; font-size: 14px; }
+QWidget#library QWidget#libraryRail {
+  background: rgba(6,17,34,100); border-right: 1px solid rgba(208,230,255,25);
+}
+QWidget#library QWidget#libraryAside {
+  background: rgba(15,12,36,100); border-left: 1px solid rgba(219,206,255,30);
+}
+QWidget#library QWidget#gameCover, QWidget#library QSizeGrip,
+QWidget#library QWidget#transparentStrip, QWidget#library QWidget#collection, QWidget#library QWidget#caption { background: transparent; border: none; }
+QWidget#library QLabel[role="brand"] { font-weight: 700; font-size: 21px; }
+QWidget#library QLabel[role="section"] { font-size: 13px; color: #a3b4c9; }
+QWidget#library QLabel[role="selectedTab"] { font-weight: 600; font-size: 15px; }
+QWidget#library QLabel[role="libraryHead"] { font-weight: 600; font-size: 17px; }
+QWidget#library QLabel[role="libraryHint"] { font-size: 13px; color: #bdc2d9; }
+QWidget#library QPushButton::menu-indicator { subcontrol-origin: padding; subcontrol-position: center right; right: 8px; }
+QWidget#library QLabel[role="coverTitle"] { font-size: 52px; font-weight: 900; letter-spacing: 2px; color: white; }
+QWidget#library QLabel[role="coverCopy"] { font-size: 16px; color: #eff6ff; font-weight: 500; }
+QWidget#library QLabel[role="buildTag"] { font-size: 12px; font-weight: 600; padding: 5px 11px;
+  color: #f4f4ff; background: rgba(5,13,42,134); border-radius: 12px; }
+QWidget#library QLabel#accountAvatar { background: rgba(113,103,211,130); font-size: 17px; }
+QWidget#library QLabel#dotOk { background: #83e4be; border-radius: 4px; }
+QWidget#library QLabel#dotWarn { background: #ffcd89; border-radius: 4px; }
+QWidget#library QLineEdit, QWidget#library QPushButton {
+  background: rgba(194,209,255,16); border: 1px solid rgba(214,229,255,28);
+  border-radius: 9px; padding: 8px 9px; color: #e0e7ff; font-size: 13px;
+}
+QWidget#library QPushButton:hover { background: rgba(190,207,255,35); color: white; }
+QWidget#library QPushButton:pressed { background: rgba(174,161,255,64); }
+QWidget#library QPushButton:focus, QWidget#library QLineEdit:focus { border-color: #a3a5ff; }
+QWidget#library QPushButton#nav, QWidget#library QPushButton#libraryTab,
+QWidget#library QPushButton#captionControl { background: transparent; border: 0; padding: 0; }
+QWidget#library QPushButton#libraryTab { font-size: 14px; color: #bdc5df; }
+QWidget#library QPushButton#libraryTab:hover, QWidget#library QPushButton#libraryTab:focus { color: white; }
+QWidget#library QPushButton#captionControl { font-size: 18px; }
+QWidget#library QPushButton#captionControl:hover { background: rgba(198,210,255,35); }
+QWidget#library QPushButton#captionControl[closeControl="true"]:hover { background: #a13c52; }
+QWidget#library QPushButton#startGame {
+  background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #457df6,stop:1 #5749bc);
+  border: 1px solid rgba(218,236,255,80); font-size: 17px; font-weight: 700;
+  border-radius: 11px; padding: 0 18px; color: white;
+}
+QWidget#library QPushButton#startGame:hover { background: #557ff8; }
+QWidget#library QPushButton#startGame:pressed { background: #3e4dbb; }
+QWidget#library QPushButton#startGame:disabled { background: rgba(62,70,135,176); color: #cfcee9; }
+QWidget#library QPushButton#libraryVersion { background: rgba(7,12,40,127); padding: 0 14px; }
+QWidget#library QPushButton#libraryVersion:hover { background: rgba(100,123,220,108); }
+QWidget#library QListWidget#saved { border: none; background: transparent; padding: 0; }
+QWidget#library QListWidget#saved::item { padding: 8px 2px; }
+QWidget#library QListWidget#saved::item:hover { background: rgba(218,223,255,22); }
+
 )QSS";
 
 QString qt(std::string_view text) {
@@ -813,14 +865,16 @@ class LauncherWindow final : public QMainWindow {
     auto* chrome = new QVBoxLayout(central);
     chrome->setContentsMargins(1, 1, 1, 1);
     chrome->setSpacing(0);
-    chrome->addWidget(build_caption());
+    caption_ = build_caption();
+    chrome->addWidget(caption_);
     auto* body = new QWidget();
     body->setObjectName("launcherBody");
     chrome->addWidget(body, 1);
     auto* shell = new QHBoxLayout(body);
     shell->setContentsMargins(0, 0, 0, 0);
     shell->setSpacing(0);
-    shell->addWidget(build_navigation());
+    navigation_ = build_navigation();
+    shell->addWidget(navigation_);
     auto* main = new QWidget();
     auto* layout = new QVBoxLayout(main);
     shell->addWidget(main, 1);
@@ -837,11 +891,11 @@ class LauncherWindow final : public QMainWindow {
     pages_->addWidget(page_of(installation_));
     layout->addWidget(pages_, 1);
     dock_ = build_launch_dock();
-    dock_host_ = layout;
+
     layout->addWidget(dock_);
-    auto* grip = new QSizeGrip(central);
-    grip->setFixedSize(14, 14);
-    chrome->addWidget(grip, 0, Qt::AlignRight);
+    grip_ = new QSizeGrip(central);
+    grip_->setFixedSize(14, 14);
+    chrome->addWidget(grip_, 0, Qt::AlignRight);
     setCentralWidget(central);
     auto* feedback = statusBar();
     feedback->setSizeGripEnabled(false);
@@ -900,7 +954,7 @@ class LauncherWindow final : public QMainWindow {
     }
     top_account_->setText(player);
     hero_sign_in_->setVisible(!signed_in);
-    hero_sign_out_->setVisible(signed_in);
+    manage_account_->setVisible(signed_in);
     // The Nebula Account form is the way in for a player who has no Microsoft
     // account: it is hidden once either identity is signed in, so one window
     // shows one way in at a time.
@@ -919,7 +973,7 @@ class LauncherWindow final : public QMainWindow {
       const QString detail = field(named_sign_in, "detail");
       named_button_->setEnabled(!waiting);
       named_button_->setText(waiting ? QStringLiteral("Signing in…")
-                                    : QStringLiteral("Sign in with a Nebula Account"));
+                                    : QStringLiteral("Sign in to Nebula"));
       named_nick_->setEnabled(!waiting);
       named_password_->setEnabled(!waiting);
       if (!waiting) named_error_->setText(signed_in ? QString() : detail);
@@ -955,7 +1009,9 @@ class LauncherWindow final : public QMainWindow {
     const QString java_version = field(java, "version");
 
     // --- the hero ---------------------------------------------------------
-    hero_client_->setText(client_version.isEmpty() ? QStringLiteral("1.0.0") : client_version);
+    hero_client_->setText(client_version.isEmpty() ? QString() : "v" + client_version);
+    hero_client_->setVisible(!client_version.isEmpty());
+    qApp->setProperty("homeMotion", flag(state_, "animations", true));
     const bool ready = prepared && client_healthy && java_found && client_installed;
     QString status = QStringLiteral("Play will prepare this profile");
     if (running_game) status = QStringLiteral("Minecraft is running");
@@ -968,10 +1024,6 @@ class LauncherWindow final : public QMainWindow {
     hero_status_->setText(status);
     set_dot(hero_dot_, running_game || (ready && !working && !failed));
 
-    // --- the launch bar ---------------------------------------------------
-    if (home_mode_label_ != nullptr) {
-      home_mode_label_->setText(QStringLiteral("Stein Loader 0.1.58"));
-    }
 
     // --- the run bar ------------------------------------------------------
     stage_->setText(stage == "launch" ? QStringLiteral("Starting Minecraft…")
@@ -1005,6 +1057,8 @@ class LauncherWindow final : public QMainWindow {
     play_->setText(running_game
                        ? QStringLiteral("Minecraft is running")
                        : (working ? QStringLiteral("Preparing…") : QStringLiteral("Play")));
+    home_play_->setEnabled(play_->isEnabled());
+    home_play_->setText(running_game ? QStringLiteral("Running") : play_->text());
     play_hint_->setText(
         running_game
             ? QStringLiteral("The launcher can be closed: the game keeps running")
@@ -1013,6 +1067,7 @@ class LauncherWindow final : public QMainWindow {
                    : (signed_in
                           ? QStringLiteral("Playing as ") + player
                           : QStringLiteral("Play installs what is missing, then starts the game"))));
+    shortcuts_->setVisible(!working && (!failed || failure_dismissed_));
     QString failure = failed ? detail_field(run, "detail") : QString();
     if (failed && failure.isEmpty()) failure = QStringLiteral("Check the game files and try again.");
     if (!failed) {
@@ -1149,6 +1204,7 @@ class LauncherWindow final : public QMainWindow {
 
     // --- servers ----------------------------------------------------------
     servers_list_->clear();
+    saved_->clear();
     const JsonValue* list = servers.get("list");
     if (list != nullptr && list->is_array()) {
       for (const JsonValue& entry : list->array) {
@@ -1172,9 +1228,15 @@ class LauncherWindow final : public QMainWindow {
         item->setData(Qt::UserRole, field(entry, "id"));
         item->setForeground(checked && online ? QColor(0xe8, 0xee, 0xf7) : QColor(0x8b, 0x99, 0xac));
         servers_list_->addItem(item);
+        const QString address = field(entry, "address");
+        const QString name = field(entry, "name");
+        auto* shortcut = new QListWidgetItem(name.isEmpty() ? address : name, saved_);
+        shortcut->setToolTip(address);
+        shortcut->setData(Qt::UserRole, address);
       }
     }
     servers_empty_->setVisible(servers_list_->count() == 0);
+    filter_home_servers();
 
     // --- skins ------------------------------------------------------------
     const bool linked = flag(skins, "linked", false);
@@ -1568,13 +1630,10 @@ class LauncherWindow final : public QMainWindow {
     if (index < 0 || index >= static_cast<int>(nav_.size())) return;
     for (int i = 0; i < static_cast<int>(nav_.size()); ++i) nav_[i]->setChecked(i == index);
     pages_->setCurrentIndex(index);
-    if (index == 0 && dock_->parentWidget() != home_controls_->parentWidget()) {
-      home_controls_->addWidget(dock_);
-      dock_->show();
-    } else if (index != 0 && dock_->parentWidget() != dock_host_->parentWidget()) {
-      dock_host_->addWidget(dock_);
-      dock_->show();
-    }
+    caption_->setVisible(index != 0);
+    grip_->setVisible(index != 0);
+    navigation_->setVisible(index != 0);
+    dock_->setVisible(index != 0);
     fade_in(pages_->currentWidget(), flag(state_, "animations", true));
   }
 
@@ -1644,7 +1703,7 @@ class LauncherWindow final : public QMainWindow {
     statusBar()->showMessage("Shared palette: " + qt(palettes_[index].name), 3000);
   }
 
-  QWidget* build_caption() {
+  QWidget* build_caption(bool show_title = true) {
     auto* caption = new CaptionStrip(this);
     caption->setObjectName("caption");
     auto* row = new QHBoxLayout(caption);
@@ -1652,10 +1711,21 @@ class LauncherWindow final : public QMainWindow {
     row->setSpacing(2);
     auto* title = text_label("Nebula Launcher", "hint");
     title->setAttribute(Qt::WA_TransparentForMouseEvents);
+    title->setVisible(show_title);
     row->addWidget(title);
     row->addStretch(1);
     auto* minimize = button(QStringLiteral("−"));
-    auto* maximize = button(QStringLiteral("□"));
+    auto* maximize = button(show_title ? QStringLiteral("□") : QString());
+    if (!show_title) {
+      QPixmap icon(32, 32);
+      icon.fill(Qt::transparent);
+      QPainter painter(&icon);
+      painter.setPen(QPen(QColor("#e0e7ff"), 2));
+      painter.drawRect(6, 6, 20, 20);
+      painter.end();
+      maximize->setIcon(QIcon(icon));
+      maximize->setIconSize(QSize(16, 16));
+    }
     auto* exit = button(QStringLiteral("×"));
     minimize->setAccessibleName("Minimize window");
     maximize->setAccessibleName("Toggle maximized window");
@@ -1716,6 +1786,7 @@ class LauncherWindow final : public QMainWindow {
     theme_button->setStyleSheet("padding: 5px");
     theme_button->setToolTip("Launcher and game palette");
     auto* theme_menu = new QMenu(theme_button);
+    theme_menu_ = theme_menu;
     for (int i = 0; i < static_cast<int>(std::size(palettes_)); ++i) {
       auto* action = theme_menu->addAction(qt(palettes_[i].name));
       QObject::connect(action, &QAction::triggered, this, [this, i] { choose_palette(i); });
@@ -1726,6 +1797,7 @@ class LauncherWindow final : public QMainWindow {
     account_button->setToolTip("Microsoft account");
     account_button->setStyleSheet("padding: 5px");
     auto* account_menu = new QMenu(account_button);
+    account_menu_ = account_menu;
     account_button->setMenu(account_menu);
     layout->addWidget(account_button);
 
@@ -1834,122 +1906,258 @@ class LauncherWindow final : public QMainWindow {
     return dock;
   }
 
+  void filter_home_servers() {
+    const QString query = server_filter_->text().trimmed();
+    int matches = 0;
+    for (int row = 0; row < saved_->count(); ++row) {
+      auto* server = saved_->item(row);
+      const bool show = server->text().contains(query, Qt::CaseInsensitive) ||
+                        server->data(Qt::UserRole).toString().contains(query, Qt::CaseInsensitive);
+      server->setHidden(!show);
+      if (show) ++matches;
+    }
+    const bool populated = saved_->count() > 0;
+    server_filter_->setVisible(populated);
+    server_note_->setText(populated ? "No matches" : "Save a server to keep it here for your next session.");
+    server_action_->setText(populated ? "Manage servers" : "+   Add server");
+    server_note_->setVisible(matches == 0);
+    saved_->setVisible(matches > 0);
+  }
+
   QWidget* build_home() {
-    auto* content = new QWidget();
-    auto* layout = new QVBoxLayout(content);
-    layout->setSpacing(14);
-    auto* launch_column = new QVBoxLayout();
-    installation_ = new QWidget();
-    launch_column->setSpacing(14);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->addLayout(launch_column, 1);
-    auto* status_column = new QVBoxLayout(installation_);
-    status_column->setContentsMargins(0, 0, 0, 0);
-    status_column->setSpacing(12);
+    const QPixmap cover = home_art(501);
+    const QPixmap illustrations = home_art(502);
+    auto* content = new HomeSurface(cover, true);
+    content->setObjectName("library");
+    auto* columns = new QHBoxLayout(content);
+    columns->setContentsMargins(0, 0, 0, 0);
+    columns->setSpacing(0);
 
-    // --- the hero ---------------------------------------------------------
-    auto* hero = new OrbitScene();
-    hero->setObjectName("hero");
-    hero->setMinimumHeight(290);
-    auto* hero_layout = new QVBoxLayout(hero);
-    hero_layout->setContentsMargins(34, 26, 34, 22);
-    hero_layout->setSpacing(24);
+    auto* rail = new QWidget();
+    rail->setObjectName("libraryRail");
+    auto* left = new QVBoxLayout(rail);
+    left->setContentsMargins(15, 34, 15, 25);
+    left->setSpacing(5);
+    auto* brand = new CaptionStrip(this);
+    brand->setObjectName("transparentStrip");
+    auto* wordmark = new QHBoxLayout(brand);
+    wordmark->setContentsMargins(7, 0, 0, 0);
+    auto* logo = new QLabel();
+    logo->setPixmap(brand_icon().pixmap(QSize(34, 34), devicePixelRatioF()));
+    logo->setAttribute(Qt::WA_TransparentForMouseEvents);
+    auto* brand_name = text_label("Nebula", "brand");
+    brand_name->setAttribute(Qt::WA_TransparentForMouseEvents);
+    wordmark->addWidget(logo);
+    wordmark->addWidget(brand_name, 1);
+    left->addWidget(brand);
+    left->addSpacing(25);
+    auto route = [this](const QString& title, int page) {
+      auto* action = button(title);
+      QObject::connect(action, &QPushButton::clicked, this, [this, page] { set_page(page); });
+      return action;
+    };
+    auto section = [left](const QString& title) {
+      left->addSpacing(18);
+      auto* heading = text_label(title, "section");
+      heading->setContentsMargins(12, 0, 0, 6);
+      left->addWidget(heading);
+    };
+    auto nav = [this, left](NavButton::Glyph glyph, const QString& text, int page) {
+      auto* action = new NavButton(glyph, text);
+      action->setFocusPolicy(Qt::TabFocus);
+      action->setChecked(page == 0);
+      action->setCheckable(page == 0);
+      action->setFixedHeight(39);
+      QObject::connect(action, &QPushButton::clicked, this, [this, action, page] {
+        if (page == 0) action->setChecked(true);
+        else set_page(page);
+      });
+      left->addWidget(action);
+    };
+    using Icon = NavButton::Glyph;
+    nav(Icon::Home, "Home", 0);
+    nav(Icon::News, "News", 1);
+    nav(Icon::Servers, "Servers", 3);
+    section("Your library");
+    nav(Icon::Versions, "Versions", 2);
+    nav(Icon::Skins, "Skins", 4);
+    left->addStretch();
+    nav(Icon::Settings, "Settings", 5);
+    nav(Icon::About, "About", 6);
+    auto* appearance = button("Appearance");
+    appearance->setMenu(theme_menu_);
+    left->addWidget(appearance);
+    columns->addWidget(rail, 20);
 
-    auto* intro = new QVBoxLayout();
-    intro->setSpacing(8);
-    intro->setAlignment(Qt::AlignVCenter);
-    intro->addWidget(text_label("MINECRAFT 1.8.9", "eyebrow"));
-    intro->addWidget(text_label("Nebula Client", "heroTitle"));
-    intro->addWidget(text_label("Java Edition", "sub"));
-    home_mode_label_ = text_label("Stein Loader 0.1.58", "hint");
-    intro->addWidget(home_mode_label_);
-    intro->addSpacing(8);
-    release_button_ = button("Release notes");
-    QObject::connect(release_button_, &QPushButton::clicked, this, [this] { set_page(1); });
-    intro->addWidget(release_button_, 0, Qt::AlignLeft);
-    hero_layout->addLayout(intro, 1);
-
-    home_controls_ = new QVBoxLayout();
-    home_controls_->setContentsMargins(0, 0, 0, 0);
-    hero_layout->addLayout(home_controls_);
-    launch_column->addWidget(hero, 1);
-
-    auto* left = new QVBoxLayout();
-    left->setSpacing(12);
-    auto* identity = new QHBoxLayout();
-    identity->setSpacing(12);
-    hero_face_ = new QLabel();
-    hero_face_->setFixedSize(46, 46);
-    hero_face_->setObjectName("accountAvatar");
-    hero_face_->setAlignment(Qt::AlignCenter);
-    auto* identity_texts = new QVBoxLayout();
-    identity_texts->setSpacing(1);
-    hero_account_ = new QLabel("Not signed in");
-    hero_account_->setObjectName("heroName");
-    hero_account_detail_ = new QLabel("No Microsoft account is signed in");
-    hero_account_detail_->setObjectName("heroHint");
-    identity_texts->addWidget(hero_account_);
-    identity_texts->addWidget(hero_account_detail_);
-    identity->addWidget(hero_face_);
-    identity->addLayout(identity_texts, 1);
-    hero_sign_in_ = button("Sign in with Microsoft", true);
-    hero_sign_out_ = button("Sign out");
-    hero_sign_out_->setVisible(false);
-    // The Nebula Account form: a nickname, a password and one button. It is the
-    // second way to sign in, not a second interface: the one command of Core,
-    // with the two values that account proves.
-    named_nick_ = new QLineEdit(this);
-    named_nick_->setPlaceholderText(QStringLiteral("Nebula Account nickname"));
-    named_password_ = new QLineEdit(this);
-    named_password_->setEchoMode(QLineEdit::Password);
-    named_password_->setPlaceholderText(QStringLiteral("password"));
-    named_button_ = button("Sign in with a Nebula Account");
-    named_error_ = new QLabel(this);
-    named_error_->setWordWrap(true);
-    QObject::connect(named_button_, &QPushButton::clicked, this, [this] { sign_in_named(); });
-    QObject::connect(named_password_, &QLineEdit::returnPressed, this,
-                     [this] { sign_in_named(); });
-
-    QObject::connect(hero_sign_in_, &QPushButton::clicked, this, [this] {
-      act(field(node("signIn"), "state") == "waiting" ? "account.cancel" : "account.signin", "{}");
+    auto* center = new QVBoxLayout();
+    center->setContentsMargins(0, 0, 0, 0);
+    center->setSpacing(0);
+    auto* top = new CaptionStrip(this);
+    top->setObjectName("transparentStrip");
+    auto* tabs = new QHBoxLayout(top);
+    tabs->setContentsMargins(38, 12, 38, 12);
+    tabs->setSpacing(24);
+    tabs->addWidget(text_label("Overview", "selectedTab"));
+    release_button_ = route("Release notes", 1);
+    release_button_->setObjectName("libraryTab");
+    tabs->addWidget(release_button_);
+    auto* files = button("Game files");
+    files->setObjectName("libraryTab");
+    QObject::connect(files, &QPushButton::clicked, this, [this] {
+      act("shell.open", "{\"which\":\"game\"}");
     });
-    QObject::connect(hero_sign_out_, &QPushButton::clicked, this,
-                     [this] { act("account.signout", "{}"); });
-    identity->addWidget(hero_sign_in_);
-    identity->addWidget(hero_sign_out_);
-    left->addLayout(identity);
-    auto* credentials = new QHBoxLayout();
-    credentials->addWidget(named_nick_, 1);
-    credentials->addWidget(named_password_, 1);
-    credentials->addWidget(named_button_);
-    left->addLayout(credentials);
-    left->addWidget(named_error_);
+    tabs->addWidget(files);
+    tabs->addStretch();
+    auto* options = route("Launch settings", 5);
+    options->setObjectName("libraryTab");
+    tabs->addWidget(options);
+    top->setMinimumHeight(58);
+    top->setMaximumHeight(118);
+    center->addWidget(top, 15);
+    auto* launch_column = new QVBoxLayout();
+    launch_column->setContentsMargins(38, 4, 38, 30);
+    launch_column->setSpacing(14);
+    center->addLayout(launch_column, 85);
+    columns->addLayout(center, 60);
 
-    auto* tags = new QHBoxLayout();
-    tags->setSpacing(6);
-    hero_client_ = new QLabel("1.0.0");
-    hero_client_->setObjectName("pill");
-    tags->addWidget(hero_client_);
-
-
-
+    auto* hero = new HomeSurface(cover);
+    hero->setObjectName("gameCover");
+    auto* intro = new QVBoxLayout(hero);
+    intro->setContentsMargins(24, 22, 24, 23);
+    intro->setSpacing(7);
+    auto* metadata = new QHBoxLayout();
+    auto* mark = new QLabel();
+    mark->setPixmap(brand_icon().pixmap(QSize(32, 32), devicePixelRatioF()));
+    metadata->addWidget(mark);
+    metadata->addStretch();
+    hero_client_ = text_label("", "buildTag");
+    metadata->addWidget(hero_client_);
+    intro->addLayout(metadata);
+    intro->addStretch(2);
+    intro->addWidget(text_label("NEBULA", "coverTitle"));
+    intro->addWidget(text_label("Minecraft  ·  Java Edition", "coverCopy"));
+    intro->addStretch(3);
     auto* state_row = new QHBoxLayout();
     state_row->setSpacing(8);
     hero_dot_ = new QLabel();
     hero_dot_->setFixedSize(9, 9);
-    hero_dot_->setObjectName("dotWarn");
-    hero_status_ = text_label("The client is not installed", "hint", true);
+    hero_status_ = text_label("", "coverStatus", true);
     state_row->addWidget(hero_dot_);
     state_row->addWidget(hero_status_, 1);
-    auto* account_footer = new QHBoxLayout();
-    account_footer->addLayout(state_row, 1);
-    account_footer->addLayout(tags);
-    left->addLayout(account_footer);
+    intro->addLayout(state_row);
+    intro->addSpacing(5);
+    auto* controls = new QHBoxLayout();
+    controls->setSpacing(10);
+    home_play_ = button("Play");
+    home_play_->setObjectName("startGame");
+    home_play_->setFixedHeight(47);
+    home_play_->setMinimumWidth(145);
+    QObject::connect(home_play_, &QPushButton::clicked, this, [this] { play_->click(); });
+    controls->addWidget(home_play_);
+    auto* version = route("1.8.9   ·   Stein Loader", 2);
+    version->setFixedHeight(47);
+    version->setObjectName("libraryVersion");
+    controls->addWidget(version);
+    controls->addStretch();
+    intro->addLayout(controls);
+    launch_column->addWidget(hero, 7);
 
-    auto* identity_card = new QWidget();
-    identity_card->setObjectName("card");
-    identity_card->setLayout(left);
-    left->setContentsMargins(18, 16, 18, 16);
+    auto* collection = new QWidget();
+    collection->setObjectName("collection");
+    auto* quick = new QVBoxLayout(collection);
+    quick->setContentsMargins(0, 12, 0, 0);
+    quick->setSpacing(13);
+    quick->addWidget(text_label("Quick access", "libraryHead"));
+    auto* shortcuts = new QHBoxLayout();
+    shortcuts->setSpacing(13);
+    const struct { const char* title; int page; } links[] = {
+        {"Servers", 3}, {"Skins", 4}, {"Versions", 2}};
+    for (int i = 0; i < static_cast<int>(std::size(links)); ++i) {
+      auto* tile = new HomeShortcut(qt(links[i].title), illustrations, i);
+      QObject::connect(tile, &QPushButton::clicked, this,
+                       [this, page = links[i].page] { set_page(page); });
+      shortcuts->addWidget(tile, 1);
+    }
+    quick->addLayout(shortcuts, 1);
+    shortcuts_ = collection;
+
+    auto* right = new QWidget();
+    right->setObjectName("libraryAside");
+    auto* side = new QVBoxLayout(right);
+    side->setContentsMargins(16, 6, 16, 4);
+    side->setSpacing(10);
+    auto* header = build_caption(false);
+    side->addWidget(header);
+    side->addSpacing(7);
+    auto* profile = new QHBoxLayout();
+    profile->setSpacing(10);
+    hero_face_ = new QLabel();
+    hero_face_->setFixedSize(39, 39);
+    hero_face_->setObjectName("accountAvatar");
+    hero_face_->setAlignment(Qt::AlignCenter);
+    profile->addWidget(hero_face_);
+    auto* names = new QVBoxLayout();
+    names->setSpacing(2);
+    hero_account_ = text_label("", "selectedTab");
+    hero_account_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    hero_account_detail_ = text_label("", "libraryHint", true);
+    names->addWidget(hero_account_);
+    names->addWidget(hero_account_detail_);
+    profile->addLayout(names, 1);
+    side->addLayout(profile);
+    manage_account_ = button("Manage account");
+    manage_account_->setMenu(account_menu_);
+    side->addWidget(manage_account_);
+    hero_sign_in_ = button("Sign in with Microsoft", true);
+    side->addWidget(hero_sign_in_);
+    QObject::connect(hero_sign_in_, &QPushButton::clicked, this, [this] {
+      act(field(node("signIn"), "state") == "waiting" ? "account.cancel" : "account.signin", "{}");
+    });
+    named_nick_ = new QLineEdit();
+    named_nick_->setPlaceholderText("Nebula nickname");
+    named_password_ = new QLineEdit();
+    named_password_->setEchoMode(QLineEdit::Password);
+    named_password_->setPlaceholderText("Password");
+    named_button_ = button("Sign in to Nebula");
+    named_error_ = text_label("", "libraryHint", true);
+    named_error_->setTextFormat(Qt::PlainText);
+    side->addWidget(named_nick_);
+    side->addWidget(named_password_);
+    side->addWidget(named_button_);
+    side->addWidget(named_error_);
+    QObject::connect(named_button_, &QPushButton::clicked, this, [this] { sign_in_named(); });
+    QObject::connect(named_password_, &QLineEdit::returnPressed, this, [this] { sign_in_named(); });
+    side->addSpacing(20);
+    side->addWidget(text_label("Saved servers", "libraryHead"));
+    server_filter_ = new QLineEdit();
+    server_filter_->setPlaceholderText("Search servers");
+    server_filter_->setClearButtonEnabled(true);
+    side->addWidget(server_filter_);
+    saved_ = new QListWidget();
+    saved_->setObjectName("saved");
+    saved_->setMinimumHeight(50);
+    saved_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    side->addWidget(saved_, 1);
+    server_note_ = text_label("", "libraryHint", true);
+    side->addWidget(server_note_);
+    server_action_ = route("Manage servers", 3);
+    side->addWidget(server_action_);
+    side->addStretch(1);
+    side->addWidget(route("Diagnostics", 7));
+    auto* resize_grip = new QSizeGrip(right);
+    resize_grip->setFixedSize(14, 14);
+    side->addWidget(resize_grip, 0, Qt::AlignRight);
+    columns->addWidget(right, 20);
+    QObject::connect(server_filter_, &QLineEdit::textChanged, this, [this] { filter_home_servers(); });
+    QObject::connect(saved_, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
+      servers_list_->setCurrentRow(saved_->row(item));
+      set_page(3);
+    });
+    installation_ = new QWidget();
+    auto* status_column = new QVBoxLayout(installation_);
+    status_column->setContentsMargins(0, 0, 0, 0);
+    status_column->setSpacing(12);
+
 
     // --- the run bar ------------------------------------------------------
     progress_card_ = card();
@@ -2001,6 +2209,7 @@ class LauncherWindow final : public QMainWindow {
       dismissed_failure_ = run_diagnostics_->text().isEmpty()
           ? QStringLiteral("Check the game files and try again.") : run_diagnostics_->text();
       failure_dismissed_ = true;
+      shortcuts_->show();
       banner_->hide();
     });
     banner_layout->addLayout(banner_texts, 1);
@@ -2013,7 +2222,7 @@ class LauncherWindow final : public QMainWindow {
 
     // --- the four tiles ---------------------------------------------------
     tile_grid_ = new FlowGrid();
-    launch_column->addWidget(identity_card);
+    launch_column->addWidget(collection, 4);
     status_column->addWidget(text_label("Installation diagnostics", "title"));
     run_diagnostics_ = text_label("", "hint", true);
     run_diagnostics_->setTextFormat(Qt::PlainText);
@@ -2128,10 +2337,10 @@ class LauncherWindow final : public QMainWindow {
     auto* last_grid = new QGridLayout();
     last_grid->setHorizontalSpacing(22);
     last_grid->setVerticalSpacing(4);
-    const char* names[] = {"WHEN", "MODE", "CLIENT", "EXIT CODE", "DURATION"};
+    const char* launch_fields[] = {"WHEN", "MODE", "CLIENT", "EXIT CODE", "DURATION"};
     QLabel** values[] = {&last_at_, &last_mode_, &last_client_, &last_exit_, &last_uptime_};
     for (int index = 0; index < 5; ++index) {
-      last_grid->addWidget(text_label(qt(names[index]), "eyebrow"), 0, index);
+      last_grid->addWidget(text_label(qt(launch_fields[index]), "eyebrow"), 0, index);
       *values[index] = text_label("-", "value");
       last_grid->addWidget(*values[index], 1, index);
     }
@@ -2140,7 +2349,7 @@ class LauncherWindow final : public QMainWindow {
     status_column->addWidget(last_card_);
     status_column->addStretch(1);
     tile_grid_->reflow(width() >= 1440 ? 4 : 2);
-    return page_of(content);
+    return content;
   }
 
   QWidget* build_versions() {
@@ -2900,8 +3109,17 @@ class LauncherWindow final : public QMainWindow {
   QTimer* timer_ = nullptr;
   QStackedWidget* pages_ = nullptr;
   QWidget* dock_ = nullptr;
-  QVBoxLayout* dock_host_ = nullptr;
-  QVBoxLayout* home_controls_ = nullptr;
+  QSizeGrip* grip_ = nullptr;
+  QWidget* caption_ = nullptr;
+  QWidget* navigation_ = nullptr;
+  QMenu* theme_menu_ = nullptr;
+  QMenu* account_menu_ = nullptr;
+  QPushButton* home_play_ = nullptr;
+  QWidget* shortcuts_ = nullptr;
+  QLineEdit* server_filter_ = nullptr;
+  QListWidget* saved_ = nullptr;
+  QLabel* server_note_ = nullptr;
+  QPushButton* server_action_ = nullptr;
   QWidget* installation_ = nullptr;
   JsonValue state_;
   std::string last_poll_;
@@ -2927,14 +3145,14 @@ class LauncherWindow final : public QMainWindow {
   QLabel* hero_account_ = nullptr;
   QLabel* hero_account_detail_ = nullptr;
   QPushButton* hero_sign_in_ = nullptr;
-  QPushButton* hero_sign_out_ = nullptr;
+  QPushButton* manage_account_ = nullptr;
   QLineEdit* named_nick_ = nullptr;
   QLineEdit* named_password_ = nullptr;
   QPushButton* named_button_ = nullptr;
   QLabel* named_error_ = nullptr;
   QPushButton* play_ = nullptr;
   QLabel* play_hint_ = nullptr;
-  QLabel* home_mode_label_ = nullptr;
+
   QWidget* progress_card_ = nullptr;
   QLabel* stage_ = nullptr;
   QLabel* percent_label_ = nullptr;
