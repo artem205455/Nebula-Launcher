@@ -779,9 +779,7 @@ class LauncherWindow final : public QMainWindow {
     bar->setObjectName("routeBar");
     auto* links = new QHBoxLayout(bar);
     links->setContentsMargins(22, 8, 22, 8);
-    auto* sign = new QLabel();
-    sign->setPixmap(brand_icon().pixmap(QSize(32,32),devicePixelRatioF()));
-    links->addWidget(sign);
+    links->addWidget(text_label("Nebula", "big"));
     links->addSpacing(16);
     for (int i : {0, 3, 4, 2, 1, 5, 7, 6}) {
       if (i == 5) links->addStretch();
@@ -1845,7 +1843,7 @@ class LauncherWindow final : public QMainWindow {
   }
 
   QWidget* build_home() {
-    const QPixmap cover = home_art(501);
+    const QPixmap cover = local_cover();
     auto* content = new HomeSurface(cover);
     content->setObjectName("library");
     auto* columns = new QHBoxLayout(content);
@@ -2650,7 +2648,7 @@ class LauncherWindow final : public QMainWindow {
     layout->addWidget(page_header("NEBULA", "About Nebula",
                                  "A Minecraft 1.8.9 client and launcher"));
 
-    auto* hero = new HomeSurface(home_art(501), true);
+    auto* hero = new HomeSurface(local_cover(), true);
     hero->setObjectName("hero");
     auto* hero_layout = new QHBoxLayout(hero);
     hero_layout->setContentsMargins(26, 24, 26, 24);

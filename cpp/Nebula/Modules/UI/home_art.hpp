@@ -1,28 +1,31 @@
 #pragma once
 
-// Home artwork is compiled into the UI module. Nothing is fetched at launch.
-#ifdef _WIN32
-extern "C" IMAGE_DOS_HEADER __ImageBase;
-#endif
 
 namespace {
-QPixmap home_art(int resource) {
-#ifdef _WIN32
-  const auto module = reinterpret_cast<HMODULE>(&__ImageBase);
-  HRSRC entry = FindResourceW(module, MAKEINTRESOURCEW(resource), MAKEINTRESOURCEW(10));
-  if (entry) {
-    const auto* bytes = static_cast<const uchar*>(LockResource(LoadResource(module, entry)));
-    QPixmap pixmap;
-    if (bytes && pixmap.loadFromData(bytes, SizeofResource(module, entry), "PNG")) return pixmap;
-  }
-#endif
-  return {};
+QPixmap local_cover() {
+    const QString base = qEnvironmentVariable("LOCALAPPDATA");
+    if (base.isEmpty()) return {};
+    const QString file = base + "/Nebula/Backdrop.png";
+    if (!QFileInfo::exists(file) || QFileInfo(file).size() > 16777216) return {};
+    QFile input(file);
+    if (!input.open(QIODevice::ReadOnly)) return {};
+    const QByteArray data = input.read(16777216);
+    if (data.size() < 33 || data.mid(12, 4) != "IHDR") return {};
+    const auto dimension = [&data](int i) {
+        unsigned value = 0;
+        for (int n = 0; n < 4; ++n) value = value * 256u + static_cast<unsigned char>(data.at(i+n));
+        return value;
+    };
+    if (dimension(16) > 4096 || dimension(20) > 2160) return {};
+    QPixmap image;
+    image.loadFromData(data, "PNG");
+    return image;
 }
 
 class HomeSurface final : public QWidget {
  public:
   explicit HomeSurface(const QPixmap& image, bool glass = false) : image_(image), glass_(glass) {
-    if (glass_) {
+    if (glass_ && !image_.isNull()) {
       image_ = image.scaled(22, 14, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
     }
   }
@@ -61,13 +64,13 @@ class HomeSurface final : public QWidget {
         p.fillRect(box, light);
       } else {
         QLinearGradient shade(box.topLeft(), box.topRight());
-        shade.setColorAt(0, QColor(6, 13, 38, 165));
-        shade.setColorAt(.56, QColor(15, 9, 42, 28));
+        shade.setColorAt(0, QColor(6, 13, 25, 235));
+        shade.setColorAt(.56, QColor(9, 15, 24, 114));
         shade.setColorAt(1, Qt::transparent);
         p.fillRect(box, shade);
         QLinearGradient veil(box.topLeft(), box.bottomLeft());
         veil.setColorAt(.40, Qt::transparent);
-        veil.setColorAt(1, QColor(12, 8, 40, 192));
+        veil.setColorAt(1, QColor(7, 12, 20, 227));
         p.fillRect(box, veil);
         p.setPen(QColor(223, 230, 255, 58));
         p.drawPath(path);
