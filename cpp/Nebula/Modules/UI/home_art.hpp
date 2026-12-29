@@ -39,7 +39,7 @@ class HomeSurface final : public QWidget {
       p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
       const QRectF box = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
       QPainterPath path;
-      path.addRoundedRect(box, glass_ ? 0 : 19, glass_ ? 0 : 19);
+      path.addRoundedRect(box, glass_ ? 0 : 14, glass_ ? 0 : 14);
       p.setClipPath(path);
       p.fillRect(box, QColor("#0b1125"));
       if (!image_.isNull()) {
@@ -53,10 +53,10 @@ class HomeSurface final : public QWidget {
         QLinearGradient wash(box.topLeft(), box.bottomRight());
         wash.setColorAt(0, QColor(0, 47, 64, 150));
         wash.setColorAt(.46, QColor(7, 10, 28, 235));
-        wash.setColorAt(1, QColor(36, 9, 91, 186));
+        wash.setColorAt(1, QColor(11, 26, 51, 214));
         p.fillRect(box, wash);
         QRadialGradient light(box.bottomRight(), box.width() * .67);
-        light.setColorAt(0, QColor(72, 29, 174, 100));
+        light.setColorAt(0, QColor(54, 91, 151, 56));
         light.setColorAt(1, Qt::transparent);
         p.fillRect(box, light);
       } else {
@@ -85,13 +85,11 @@ class HomeSurface final : public QWidget {
 
 class HomeShortcut final : public QPushButton {
  public:
-  HomeShortcut(const QString& title, const QPixmap& sheet, int column) : QPushButton(title) {
-    const int slice = sheet.width() / 3;
-    image_ = sheet.copy(column * slice + 2, 0, slice - 4, sheet.height());
+  HomeShortcut(const QString& title, int column) : QPushButton(title), column_(column) {
     setCursor(Qt::PointingHandCursor);
     setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
-    setMinimumHeight(86);
-    setMaximumHeight(185);
+    setMinimumHeight(58);
+    setMaximumHeight(80);
     hover_ = new QVariantAnimation(this);
     hover_->setDuration(170);
     hover_->setEasingCurve(QEasingCurve::OutCubic);
@@ -114,28 +112,42 @@ class HomeShortcut final : public QPushButton {
     QPainter p(this);
     p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
     const QRectF box = QRectF(rect()).adjusted(1, 1, -1, -1);
-    QPainterPath path;
-    path.addRoundedRect(box, 14, 14);
-    p.setClipPath(path);
-    QSizeF crop = box.size();
-    crop.scale(image_.size(), Qt::KeepAspectRatio);
-    crop *= 1 - .045 * mix_;
-    QRectF source(QPointF(), crop);
-    source.moveCenter(QPointF(image_.width() * .5, image_.height() * .47));
-    p.drawPixmap(box, image_, source);
-    QLinearGradient shadow(box.topLeft(), box.bottomLeft());
-    shadow.setColorAt(0, QColor(8, 8, 30, isDown() ? 110 : 36 - int(mix_ * 35)));
-    shadow.setColorAt(.5, QColor(6, 9, 30, 35));
-    shadow.setColorAt(1, QColor(4, 6, 24, 236));
-    p.fillRect(box, shadow);
-    p.setPen(QPen(hasFocus() ? Qt::white : QColor(235, 238, 255, 62 + int(145 * mix_)), 2));
-    p.drawPath(path);
+    QColor accent(qApp->property("nebulaAccent").toString());
+    const int wash = isDown() ? 14 : 20 + int(22 * mix_);
+    p.setBrush(QColor(191, 220, 255, wash));
+    p.setPen(hasFocus() ? QPen(accent, 1.4) : QPen(Qt::NoPen));
+    p.drawRoundedRect(box, 7, 7);
+    p.setBrush(Qt::NoBrush);
+    p.save();
+    const qreal size = width() < 135 ? 20 : 26;
+    p.translate(width() < 135 ? 8 : 14, (height() - size) / 2);
+    p.scale(size / 24, size / 24);
+    p.setPen(QPen(QColor("#b2d6f6"), 1.55, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    if (column_ == 0) {
+      for (int y : {3, 14}) {
+        p.drawRoundedRect(QRectF(2, y, 20, 7), 2, 2);
+        p.drawLine(QPointF(6, y+3.5), QPointF(8, y+3.5));
+      }
+    } else if (column_ == 1) {
+      p.drawPolygon(QPolygonF{{8,3},{10,5},{14,5},{16,3},{22,6},{20,12},{17,11},
+                              {17,21},{7,21},{7,11},{4,12},{2,6}});
+    } else {
+      p.drawPolygon(QPolygonF{{12,2},{22,7},{12,12},{2,7}});
+      for (int y : {12, 17}) p.drawPolyline(QPolygonF{{2.,double(y)},{12.,double(y+5)},{22.,double(y)}});
+    }
+    p.restore();
     QFont label = font();
     label.setPixelSize(width() < 145 ? 13 : 15);
     label.setWeight(QFont::DemiBold);
     p.setFont(label);
-    p.setPen(Qt::white);
-    p.drawText(box.adjusted(13, 0, -6, -11), Qt::AlignLeft | Qt::AlignBottom, text());
+    p.setPen(QColor("#edf2f8"));
+    const auto area = box.adjusted(width() < 135 ? 34 : 50, 0, width() < 152 ? -4 : -32, 0);
+    p.drawText(area, Qt::AlignLeft | Qt::AlignVCenter, p.fontMetrics().elidedText(text(), Qt::ElideRight, int(area.width())));
+    if (width() >= 152) {
+      p.translate(width() - 21 + 2 * mix_, height() / 2);
+      p.setPen(QPen(QColor("#b0c0d3"), 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+      p.drawPolyline(QPolygonF{{-3,-4},{1,0},{-3,4}});
+    }
   }
 
  private:
@@ -150,7 +162,7 @@ class HomeShortcut final : public QPushButton {
     hover_->setEndValue(end);
     hover_->start();
   }
-  QPixmap image_;
+  int column_;
   QVariantAnimation* hover_;
   qreal mix_ = 0;
 };

@@ -305,7 +305,7 @@ if(NEBULA_WITH_QT)
     configure_file(Nebula/Modules/UI/home.rc.in home.rc @ONLY)
     target_sources(Nebula.UI PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/home.rc")
     set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/home.rc" PROPERTY OBJECT_DEPENDS
-      "${CMAKE_CURRENT_SOURCE_DIR}/Nebula/Modules/UI/highlands.png;${CMAKE_CURRENT_SOURCE_DIR}/Nebula/Modules/UI/library.png")
+      "${CMAKE_CURRENT_SOURCE_DIR}/Nebula/Modules/UI/highlands.png")
   endif()
   set(NEBULA_UI_LOGO "${CMAKE_CURRENT_SOURCE_DIR}/Nebula/Modules/UI/logo.png")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${NEBULA_UI_LOGO}")

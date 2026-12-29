@@ -128,12 +128,12 @@ using nebula::JsonValue;
 const char kStyle[] = R"QSS(
 * { outline: none; }
 QWidget {
-  background: #111519; color: #ecf0f3; font-size: 13px;
+  background: #101c22; color: #edf5f1; font-size: 14px;
   font-family: "Segoe UI", "Inter", sans-serif;
   selection-background-color: #1d4ed8; selection-color: #ffffff;
 }
 QWidget#launcherBody {
-  background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #101d2b,stop:0.45 #10131f,stop:1 #1c1730);
+  background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #10233b,stop:0.45 #0b1220,stop:1 #111e31);
 }
 QWidget#navigation { background: rgba(10, 15, 25, 220); border-right: 1px solid rgba(182, 201, 240, 32); }
 QMenu { background: #232936; border: 1px solid #455064; padding: 6px; }
@@ -142,7 +142,7 @@ QWidget#pageHeader { background: transparent; border: 0; }
 QWidget#pageHeader QLabel, QWidget#navigation QLabel { background: transparent; }
 QStatusBar { background: #15121f; color: #c3b6dc; border-top: 1px solid #302840; }
 QWidget#card, QWidget#tile, QWidget#hero, QWidget#account {
-  border: 1px solid rgba(140,168,205,30); border-radius: 12px; background: #1b2228;
+  border: 1px solid rgba(140,168,205,30); border-radius: 12px; background: #142035;
 }
 QWidget#tile { background: #181d29; }
 QLabel#accountAvatar { color: #f4f4ff; border: 1px solid rgba(201, 208, 255, 55);
@@ -163,23 +163,23 @@ QWidget#hero QLabel, QWidget#launchActions QLabel { background: transparent; }
 QWidget#hero QLabel#pill, QWidget#hero QLabel#pillMuted { background: #242137; }
 QPushButton#quickSettings { color: #c8c1f4; border-color: #484163; background: #252139; }
 QPushButton#quickSettings:hover { background: #353052; border-color: #9f94ff; }
-QWidget#account { border-radius: 10px; background: #10121c; }
+QWidget#account { border: none; background: transparent; }
 QWidget#banner { background: #1a1420; border: 1px solid #4a2b45; border-radius: 12px; }
 QWidget#hairline { background: rgba(140,168,205,26); }
 QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; border: none; }
-QTabWidget::pane { border: 1px solid rgba(140,168,205,30); border-radius: 12px; background: #1b2228; top: -1px; }
-QTabBar::tab { background: #10121c; color: #adbbd1; border: 1px solid rgba(140,168,205,24); padding: 10px 18px; margin-right: 5px; border-top-left-radius: 8px; border-top-right-radius: 8px; }
-QTabBar::tab:selected { background: #14243a; color: #f3f7ff; border-color: rgba(53,184,255,90); }
-QTabBar::tab:hover:!selected { color: #d5e0ee; background: #202333; }
+QTabWidget::pane { border: none; background: transparent; }
+QTabBar::tab { background: transparent; color: #b0c0d3; padding: 10px 16px; border-bottom: 2px solid transparent; }
+QTabBar::tab:selected { color: #edf2f8; border-bottom-color: #a3a5ff; }
+QTabBar::tab:hover:!selected { background: #18273c; }
 QLabel { background: transparent; }
-QLabel[role="eyebrow"] { color: #a3b2c7; font-size: 11px; font-weight: 700; }
-QLabel[role="title"] { color: #f3f7ff; font-size: 28px; font-weight: 700; }
+QLabel[role="eyebrow"] { color: #a3b2c7; font-size: 12px; font-weight: 700; }
+QLabel[role="title"] { color: #f3f7ff; font-size: 24px; font-weight: 600; }
 QLabel[role="sub"] { color: #93a1b4; font-size: 13px; }
 QLabel[role="label"] { color: #e8eef7; font-weight: 600; }
 QLabel[role="hint"] { color: #adbbd1; font-size: 12px; }
 QLabel[role="value"] { color: #e8eef7; font-size: 14px; font-weight: 600; }
 QLabel[role="big"] { color: #f3f7ff; font-size: 17px; font-weight: 700; }
-QLabel[role="path"] { color: #adbbd1; font-size: 11px; font-family: "Cascadia Mono", "Consolas", monospace; }
+QLabel[role="path"] { color: #adbbd1; font-size: 12px; font-family: "Cascadia Mono", "Consolas", monospace; }
 QLabel[role="warn"] { color: #ffc46b; font-size: 12px; }
 QLabel[role="error"] { color: #ff8a8a; font-size: 12px; }
 QLabel[role="accent"] { color: #a3a5ff; font-weight: 700; }
@@ -188,14 +188,14 @@ QLabel#brandSub { color: #b0a8c9; font-size: 10px; font-weight: 700; }
 QLabel#heroName { color: #f3f7ff; font-size: 19px; font-weight: 700; }
 QLabel#heroHint { color: #93a1b4; font-size: 12px; }
 QLabel#sideName { color: #dfe8f4; font-size: 12px; font-weight: 600; }
-QLabel#sideHint { color: #a3b2c7; font-size: 11px; }
+QLabel#sideHint { color: #a3b2c7; font-size: 12px; }
 QLabel#mark {
   background: #12203a; border: 1px solid #24457a; border-radius: 11px;
   color: #60a5fa; font-size: 20px; font-weight: 800;
 }
 QLabel#markImage { background: transparent; border: none; }
 QLabel#pill, QLabel#pillOff, QLabel#pillMuted {
-  border-radius: 8px; padding: 2px 8px; font-size: 11px; font-weight: 700;
+  border-radius: 8px; padding: 2px 8px; font-size: 12px; font-weight: 700;
 }
 QLabel#pill { background: rgba(47,124,246,26); border: 1px solid rgba(53,184,255,64); color: #ccbeff; }
 QLabel#pillOff { background: rgba(255,196,107,20); border: 1px solid rgba(255,196,107,58); color: #ffc46b; }
@@ -203,12 +203,12 @@ QLabel#pillMuted { background: rgba(140,168,205,16); border: 1px solid rgba(140,
 QWidget#hero QLabel#dotOk, QLabel#dotOk { background: #58d19a; border-radius: 4px; }
 QWidget#hero QLabel#dotWarn, QLabel#dotWarn { background: #ffc46b; border-radius: 4px; }
 QPushButton {
-  background: #202333; border: 1px solid rgba(140,168,205,40); border-radius: 9px;
+  background: #18273c; border: 1px solid rgba(140,168,205,40); border-radius: 6px;
   padding: 7px 14px; color: #d5e0ee; font-weight: 600;
 }
-QPushButton:hover { background: #30364c; border-color: rgba(53,184,255,90); color: #f3f7ff; }
+QPushButton:hover { background: #263955; border-color: rgba(53,184,255,90); color: #f3f7ff; }
 QPushButton:pressed { background: #0e1723; border-color: rgba(47,124,246,130); }
-QPushButton:disabled { color: #5a6879; background: #10121c; border-color: rgba(140,168,205,16); }
+QPushButton:disabled { color: #5a6879; background: #0b1220; border-color: rgba(140,168,205,16); }
 QPushButton:focus { border-color: #a3a5ff; }
 QPushButton[primary="true"] {
   background: #176779; border: 1px solid #59bdc9; color: #ffffff; font-weight: 700;
@@ -221,36 +221,36 @@ QPushButton[danger="true"]:hover { background: #33202e; border-color: #8f5570; }
 QPushButton#nav { background: transparent; border: none; padding: 0; }
 QPushButton#play {
   background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #1e7f90,stop:1 #176779);
-  border: 1px solid #a3a5ff; border-radius: 14px; color: #ffffff;
+  border: 1px solid #a3a5ff; border-radius: 7px; color: #ffffff;
   font-size: 19px; font-weight: 800;
 }
 QPushButton#play:hover { background: #1e7f90; }
 QPushButton#play:pressed { background: #135563; }
 QPushButton#play:disabled { background: #292944; border-color: #454566; color: #cbcbee; }
 QLineEdit, QComboBox, QSpinBox {
-  background: #10121c; border: 1px solid rgba(140,168,205,44); border-radius: 9px;
+  background: #0b1220; border: 1px solid rgba(140,168,205,44); border-radius: 6px;
   padding: 7px 10px; color: #e8eef7;
 }
 QLineEdit:hover, QComboBox:hover, QSpinBox:hover { border-color: rgba(140,168,205,80); }
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border-color: #a3a5ff; }
 QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {
-  color: #5a6879; background: #10121c;
+  color: #5a6879; background: #0b1220;
 }
 QLineEdit::placeholder { color: #63728a; }
 QComboBox QAbstractItemView {
-  background: #1b2228; border: 1px solid rgba(140,168,205,44);
+  background: #142035; border: 1px solid rgba(140,168,205,44);
   selection-background-color: #1d4ed8; selection-color: #ffffff;
-  border-radius: 9px; padding: 4px;
+  border-radius: 6px; padding: 4px;
 }
 QSpinBox::up-button, QSpinBox::down-button { width: 16px; border: none; background: transparent; }
 QSpinBox::up-arrow, QSpinBox::down-arrow { image: none; border: none; width: 0; height: 0; }
 QProgressBar {
-  background: #10121c; border: 1px solid rgba(140,168,205,30); border-radius: 5px;
+  background: #0b1220; border: 1px solid rgba(140,168,205,30); border-radius: 5px;
   height: 8px; text-align: center; color: transparent;
 }
 QProgressBar::chunk { background: #a3a5ff; border-radius: 4px; }
 QListWidget {
-  background: #10121c; border: 1px solid rgba(140,168,205,30); border-radius: 10px; padding: 4px;
+  background: #0b1220; border: 1px solid rgba(140,168,205,30); border-radius: 10px; padding: 4px;
 }
 QListWidget::item { padding: 8px 10px; border-radius: 8px; }
 QListWidget::item:hover { background: #16202e; }
@@ -258,11 +258,11 @@ QListWidget::item:selected { background: rgba(47,124,246,54); color: #ffffff; }
 QCheckBox { color: #d5e0ee; spacing: 8px; }
 QCheckBox::indicator {
   width: 16px; height: 16px; border-radius: 5px;
-  border: 1px solid rgba(140,168,205,64); background: #10121c;
+  border: 1px solid rgba(140,168,205,64); background: #0b1220;
 }
 QCheckBox::indicator:hover { border-color: #a3a5ff; }
 QCheckBox::indicator:checked { background: #59bdc9; border-color: #a3a5ff; }
-QCheckBox::indicator:disabled { background: #10121c; border-color: rgba(140,168,205,16); }
+QCheckBox::indicator:disabled { background: #0b1220; border-color: rgba(140,168,205,16); }
 QStatusBar { background: #0b1017; color: #adbbd1; border-top: 1px solid rgba(140,168,205,26); }
 QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
 QScrollBar::handle:vertical { background: #22314a; border-radius: 5px; min-height: 32px; }
@@ -270,14 +270,14 @@ QScrollBar::handle:vertical:hover { background: #2f4368; }
 QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 QToolTip {
-  background: #1b2228; color: #e8eef7; border: 1px solid rgba(140,168,205,44); padding: 4px;
+  background: #142035; color: #e8eef7; border: 1px solid rgba(140,168,205,44); padding: 4px;
 }
 QWidget#library QLabel { background: transparent; color: #f0f3ff; font-size: 14px; }
 QWidget#library QWidget#libraryRail {
   background: rgba(6,17,34,100); border-right: 1px solid rgba(208,230,255,25);
 }
 QWidget#library QWidget#libraryAside {
-  background: rgba(15,12,36,100); border-left: 1px solid rgba(219,206,255,30);
+  background: rgba(8,20,27,221); border-left: 1px solid rgba(219,206,255,30);
 }
 QWidget#library QWidget#gameCover, QWidget#library QSizeGrip,
 QWidget#library QWidget#transparentStrip, QWidget#library QWidget#collection, QWidget#library QWidget#caption { background: transparent; border: none; }
@@ -287,16 +287,16 @@ QWidget#library QLabel[role="selectedTab"] { font-weight: 600; font-size: 15px; 
 QWidget#library QLabel[role="libraryHead"] { font-weight: 600; font-size: 17px; }
 QWidget#library QLabel[role="libraryHint"] { font-size: 13px; color: #bdc2d9; }
 QWidget#library QPushButton::menu-indicator { subcontrol-origin: padding; subcontrol-position: center right; right: 8px; }
-QWidget#library QLabel[role="coverTitle"] { font-size: 52px; font-weight: 900; letter-spacing: 2px; color: white; }
+QWidget#library QLabel[role="coverTitle"] { font-size: 44px; font-weight: 700; letter-spacing: 0px; color: white; }
 QWidget#library QLabel[role="coverCopy"] { font-size: 16px; color: #eff6ff; font-weight: 500; }
 QWidget#library QLabel[role="buildTag"] { font-size: 12px; font-weight: 600; padding: 5px 11px;
   color: #f4f4ff; background: rgba(5,13,42,134); border-radius: 12px; }
-QWidget#library QLabel#accountAvatar { background: rgba(113,103,211,130); font-size: 17px; }
+QWidget#library QLabel#accountAvatar { background: rgba(85,133,190,115); font-size: 17px; }
 QWidget#library QLabel#dotOk { background: #83e4be; border-radius: 4px; }
 QWidget#library QLabel#dotWarn { background: #ffcd89; border-radius: 4px; }
 QWidget#library QLineEdit, QWidget#library QPushButton {
   background: rgba(194,209,255,16); border: 1px solid rgba(214,229,255,28);
-  border-radius: 9px; padding: 8px 9px; color: #e0e7ff; font-size: 13px;
+  border-radius: 6px; padding: 8px 9px; color: #e0e7ff; font-size: 13px;
 }
 QWidget#library QPushButton:hover { background: rgba(190,207,255,35); color: white; }
 QWidget#library QPushButton:pressed { background: rgba(174,161,255,64); }
@@ -309,12 +309,12 @@ QWidget#library QPushButton#captionControl { font-size: 18px; }
 QWidget#library QPushButton#captionControl:hover { background: rgba(198,210,255,35); }
 QWidget#library QPushButton#captionControl[closeControl="true"]:hover { background: #a13c52; }
 QWidget#library QPushButton#startGame {
-  background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #457df6,stop:1 #5749bc);
+  background: #176779;
   border: 1px solid rgba(218,236,255,80); font-size: 17px; font-weight: 700;
   border-radius: 11px; padding: 0 18px; color: white;
 }
-QWidget#library QPushButton#startGame:hover { background: #557ff8; }
-QWidget#library QPushButton#startGame:pressed { background: #3e4dbb; }
+QWidget#library QPushButton#startGame:hover { background: #1e7f90; }
+QWidget#library QPushButton#startGame:pressed { background: #135563; }
 QWidget#library QPushButton#startGame:disabled { background: rgba(62,70,135,176); color: #cfcee9; }
 QWidget#library QPushButton#libraryVersion { background: rgba(7,12,40,127); padding: 0 14px; }
 QWidget#library QPushButton#libraryVersion:hover { background: rgba(100,123,220,108); }
@@ -322,6 +322,28 @@ QWidget#library QListWidget#saved { border: none; background: transparent; paddi
 QWidget#library QListWidget#saved::item { padding: 8px 2px; }
 QWidget#library QListWidget#saved::item:hover { background: rgba(218,223,255,22); }
 
+QWidget#card, QWidget#tile { background: transparent; border: 0; }
+QLabel#pill, QLabel#pillOff, QLabel#pillMuted { background: transparent; border: none; padding: 0; }
+QLabel[role="eyebrow"] { color: #aec9e6; font-size: 13px; font-weight: 600; }
+QLabel[role="sub"], QLabel[role="hint"] { color: #b0c0d3; font-size: 13px; }
+QPushButton:focus, QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border-color: #a3a5ff; }
+QWidget#launchDock { background: rgba(9,18,32,200); border: none; }
+QWidget#caption { background: rgba(9,18,32,175); border: none; }
+QMenu::item { padding: 8px 24px 8px 14px; border-radius: 4px; }
+QMenu::item:selected, QListWidget::item:selected { background: #263955; color: #edf2f8; }
+QMessageBox, QDialog { background: #101c2e; color: #edf2f8; }
+QWidget#skinStage { background: rgba(58,91,130,40); border-radius: 8px; }
+QWidget#routeBar { background: #0a151b; }
+QWidget#routeBar QPushButton { border: none; background: transparent; padding: 9px 10px; color: #bcd0ce; border-radius: 0; border-bottom: 2px solid transparent; }
+QWidget#routeBar QPushButton:checked { color: white; border-bottom-color: #8fe3cd; }
+QWidget#routeBar QPushButton:hover, QWidget#routeBar QPushButton:focus { color: white; background: #203338; }
+QWidget#library QPushButton#startGame, QPushButton#play { background: #a2ead5; color: #09211e; border: none; border-radius: 4px; }
+QWidget#library QPushButton#startGame:hover, QPushButton#play:hover { background: #d3fff0; }
+QWidget#library QPushButton#startGame:disabled, QPushButton#play:disabled { background: #374d51; color:#bacccb; }
+QWidget#library QWidget#collection { background: rgba(8,20,27,140); }
+QLabel[role="title"] { color:#f4faf5; font-size:26px; }
+QWidget#launchDock { background:#091519; }
+QWidget#library QLabel[role="coverTitle"] { font-size:54px; }
 )QSS";
 
 QString qt(std::string_view text) {
@@ -414,8 +436,8 @@ QWidget* card_row(const QString& label, const QString& hint, QWidget* control) {
   texts->setSpacing(2);
   texts->addWidget(text_label(label, "label"));
   if (!hint.isEmpty()) texts->addWidget(text_label(hint, "hint", true));
-  layout->addLayout(texts, 1);
-  if (control != nullptr) layout->addWidget(control, 0, Qt::AlignRight | Qt::AlignVCenter);
+  layout->addLayout(texts, 2);
+  if (control != nullptr) layout->addWidget(control, 3, Qt::AlignVCenter);
   return row;
 }
 
@@ -423,9 +445,9 @@ QWidget* page_header(const QString& eyebrow, const QString& title, const QString
   auto* head = new QWidget();
   head->setObjectName("pageHeader");
   auto* layout = new QVBoxLayout(head);
-  layout->setContentsMargins(19, 13, 19, 14);
+  layout->setContentsMargins(16, 16, 16, 8);
   layout->setSpacing(3);
-  layout->addWidget(text_label(eyebrow, "eyebrow"));
+  Q_UNUSED(eyebrow);
   layout->addWidget(text_label(title, "title"));
   if (!sub.isEmpty()) layout->addWidget(text_label(sub, "sub", true));
   return head;
@@ -548,7 +570,7 @@ class NavButton final : public QPushButton {
       QColor selection = accent;
       selection.setAlpha(45);
       painter.setBrush(current ? selection : QColor(255, 255, 255, 12));
-      painter.drawRoundedRect(box, 10, 10);
+      painter.drawRoundedRect(box, 6, 6);
     }
     if (current) {
       painter.setPen(Qt::NoPen);
@@ -556,12 +578,12 @@ class NavButton final : public QPushButton {
       painter.drawRoundedRect(QRectF(box.left(), box.top() + 11.0, 3.0, box.height() - 22.0),
                               1.5, 1.5);
     }
-    if (hasFocus()) {
+    if (hasFocus() && testAttribute(Qt::WA_KeyboardFocusChange)) {
       QPen focus(accent);
       focus.setWidthF(1.2);
       painter.setPen(focus);
       painter.setBrush(Qt::NoBrush);
-      painter.drawRoundedRect(box, 10, 10);
+      painter.drawRoundedRect(box, 6, 6);
     }
     const QColor colour = current ? QColor(0xf2, 0xf7, 0xff) : QColor(0x9a, 0xa7, 0xb8);
     QPen pen(colour);
@@ -670,164 +692,41 @@ QImage skin_face(const QImage& texture) {
   return face;
 }
 
-QImage skin_body(const QImage& texture, bool slim) {
-  if (texture.isNull() || texture.width() < 64 || texture.height() < 32) return QImage();
+QImage skin_body(const QImage& texture, bool slim, bool back) {
+  if (texture.width() != 64 || (texture.height() != 32 && texture.height() != 64)) return {};
+  const bool modern = texture.height() == 64;
+  const int arm = slim && modern ? 3 : 4;
   QImage canvas(16, 32, QImage::Format_ARGB32);
   canvas.fill(Qt::transparent);
   QPainter painter(&canvas);
-  auto part = [&painter, &texture](int x, int y, int w, int h, int dx, int dy) {
-    painter.drawImage(QRect(dx, dy, w, h), texture, QRect(x, y, w, h));
+  auto part = [&](int u, int v, int w, int h, int x, int y, bool flip = false) {
+    const int depth = h == 8 ? 8 : 4;
+    auto face = texture.copy(u + (back ? depth + w : 0), v, w, h);
+    painter.drawImage(back ? 16 - x - w : x, y, flip ? face.mirrored(true, false) : face);
   };
-  part(8, 8, 8, 8, 4, 0);                              // head
-  if (texture.height() >= 64) part(40, 8, 8, 8, 4, 0);   // hat
-  part(20, 20, 8, 12, 4, 8);                             // body
-  if (texture.height() >= 64) part(20, 36, 8, 12, 4, 8);  // body overlay
-  const int arm = slim ? 3 : 4;
-  part(44, 20, arm, 12, 4 + 8, 8);                        // right arm
-  if (texture.height() >= 64) part(44, 36, arm, 12, 4 + 8, 8);
-  part(4, 20, arm, 12, 4 - arm, 8);                        // left arm
-  if (texture.height() >= 64) part(4, 36, arm, 12, 4 - arm, 8);
-  part(4, 20, 4, 12, 4, 20);                              // right leg
-  if (texture.height() >= 64) part(4, 36, 4, 12, 4, 20);
-  part(20, 20, 4, 12, 8, 20);                             // left leg
-  if (texture.height() >= 64) part(20, 36, 4, 12, 8, 20);
+  part(8, 8, 8, 8, 4, 0);
+  part(40, 8, 8, 8, 4, 0);
+  part(20, 20, 8, 12, 4, 8);
+  part(44, 20, arm, 12, 4 - arm, 8);
+  part(4, 20, 4, 12, 4, 20);
+  if (modern) {
+    part(36, 52, arm, 12, 12, 8);
+    part(20, 52, 4, 12, 8, 20);
+    part(20, 36, 8, 12, 4, 8);
+    part(44, 36, arm, 12, 4 - arm, 8);
+    part(52, 52, arm, 12, 12, 8);
+    part(4, 36, 4, 12, 4, 20);
+    part(4, 52, 4, 12, 8, 20);
+  } else {
+    part(44, 20, arm, 12, 12, 8, true);
+    part(4, 20, 4, 12, 8, 20, true);
+  }
   painter.end();
   return canvas;
 }
 
 // The window. It is one QMainWindow with a rail and seven pages, and it never
 // does work of its own: every action is one Nebula.Core command.
-class OrbitScene final : public QWidget {
- protected:
-  void paintEvent(QPaintEvent*) override {
-    const QColor accent(qApp->property("nebulaAccent").toString());
-    const double scale = devicePixelRatioF();
-    if (backdrop_.size() != size() * scale || backdrop_.devicePixelRatio() != scale ||
-        accent_ != accent) {
-      accent_ = accent;
-      backdrop_ = QPixmap(size() * scale);
-      backdrop_.setDevicePixelRatio(scale);
-      backdrop_.fill(Qt::transparent);
-      QPainter p(&backdrop_);
-      p.setRenderHint(QPainter::Antialiasing);
-      const QRectF canvas = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-      QPainterPath clip;
-      clip.addRoundedRect(canvas, 24, 24);
-      p.setClipPath(clip);
-      p.fillRect(canvas, QColor("#0b0e1b"));
-
-      const QPointF center(canvas.width() * 0.75, canvas.height() * 0.50);
-      const double radius = qMin(canvas.width() * 0.18, canvas.height() * 0.32);
-      const QColor tint = accent.isValid() ? accent : QColor("#8477f4");
-      QRadialGradient halo(center, radius * 2.7);
-      halo.setColorAt(0, tint.darker(150));
-      halo.setColorAt(0.5, QColor(tint.red(), tint.green(), tint.blue(), 65));
-      halo.setColorAt(1, Qt::transparent);
-      p.fillRect(canvas, halo);
-
-      for (int i = 0; i < 114; ++i) {
-        const double x = ((i * 347 + 131) % 997) / 997.0 * canvas.width();
-        const double y = ((i * 193 + 211) % 499) / 499.0 * canvas.height();
-        p.setPen(Qt::NoPen);
-        p.setBrush(QColor(204, 220, 255, 24 + (i * 29) % 108));
-        p.drawEllipse(QPointF(x, y), i % 13 == 0 ? 1.25 : 0.55,
-                      i % 13 == 0 ? 1.25 : 0.55);
-      }
-
-      p.save();
-      p.translate(center);
-      p.rotate(-23);
-      QLinearGradient ring(-radius * 1.8, 0, radius * 1.8, 0);
-      ring.setColorAt(0, QColor(125, 166, 232, 12));
-      ring.setColorAt(0.5, QColor(203, 219, 255, 170));
-      ring.setColorAt(1, QColor(165, 148, 247, 30));
-      p.setPen(QPen(QBrush(ring), 1.2));
-      p.setBrush(Qt::NoBrush);
-      for (int i = 0; i < 5; ++i) {
-        const double width = radius * (1.45 + i * 0.085);
-        const double height = radius * (0.35 + i * 0.043);
-        p.drawEllipse(QPointF(), width, height);
-      }
-      p.restore();
-
-      QRadialGradient globe(center - QPointF(radius * 0.68, radius * 0.65), radius * 1.85);
-      globe.setColorAt(0, QColor("#bcc9f8"));
-      globe.setColorAt(0.30, tint.darker(125));
-      globe.setColorAt(0.64, QColor("#232749"));
-      globe.setColorAt(1, QColor("#080c18"));
-      p.setBrush(globe);
-      p.setPen(QPen(QColor(207, 219, 255, 110), 1));
-      p.drawEllipse(center, radius, radius);
-      p.save();
-      QPainterPath sphere;
-      sphere.addEllipse(center, radius - 0.5, radius - 0.5);
-      p.setClipPath(sphere, Qt::IntersectClip);
-      p.translate(center);
-      p.rotate(-23);
-      p.setBrush(Qt::NoBrush);
-      for (int i = 0; i < 13; ++i) {
-        const double latitude = radius * (-0.65 + i * 0.12);
-        p.setPen(QPen(QColor(185, 208, 255, 13 + (i * 7) % 22), 0.75));
-        p.drawEllipse(QRectF(-radius * 1.3, latitude - radius * 0.19,
-                             radius * 2.6, radius * 0.38));
-      }
-      p.restore();
-
-      p.save();
-      p.translate(center);
-      p.rotate(-23);
-      p.setPen(QPen(QBrush(ring), 1.3));
-      p.setBrush(Qt::NoBrush);
-      for (int i = 0; i < 5; ++i) {
-        const double width = radius * (1.45 + i * 0.085);
-        const double height = radius * (0.35 + i * 0.043);
-        p.drawArc(QRectF(-width, -height, width * 2, height * 2), 180 * 16, 180 * 16);
-      }
-      p.restore();
-
-      QLinearGradient shadow(0, 0, canvas.width() * 0.68, 0);
-      shadow.setColorAt(0, QColor(8, 11, 21, 247));
-      shadow.setColorAt(0.56, QColor(8, 11, 21, 190));
-      shadow.setColorAt(1, QColor(8, 11, 21, 0));
-      p.fillRect(canvas, shadow);
-      p.setBrush(Qt::NoBrush);
-      p.setPen(QPen(QColor(202, 218, 255, 48), 1));
-      p.drawPath(clip);
-      p.end();
-      // Downsampling integrates adjacent source pixels. Resampling the result
-      // diffuses the same scene behind the glass without per-frame image work.
-      const QImage source = backdrop_.toImage();
-      frosted_ = QPixmap::fromImage(source.scaled(
-          QSize(qMax(1, width() / 14), qMax(1, height() / 14)),
-          Qt::IgnoreAspectRatio, Qt::SmoothTransformation).scaled(
-          source.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
-      frosted_.setDevicePixelRatio(scale);
-    }
-    QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing);
-    painter.drawPixmap(0, 0, backdrop_);
-    const auto* dock = findChild<QWidget*>("launchDock", Qt::FindDirectChildrenOnly);
-    if (dock != nullptr) {
-      const QRectF glass = QRectF(dock->geometry()).adjusted(1, 1, -1, -1);
-      for (int radius = 8; radius > 0; radius -= 2) {
-        const QRectF shadow = glass.adjusted(-radius, -radius / 2.0, radius, radius);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(QColor(0, 0, 0, 12));
-        painter.drawRoundedRect(shadow, 17 + radius, 17 + radius);
-      }
-      QPainterPath glass_clip;
-      glass_clip.addRoundedRect(glass, 15, 15);
-      painter.setClipPath(glass_clip);
-      painter.drawPixmap(0, 0, frosted_);
-    }
-  }
-
- private:
-  QPixmap backdrop_;
-  QPixmap frosted_;
-  QColor accent_;
-};
-
 class CaptionStrip final : public QWidget {
  public:
   explicit CaptionStrip(QWidget* owner) : QWidget(owner) {}
@@ -870,11 +769,35 @@ class LauncherWindow final : public QMainWindow {
     auto* body = new QWidget();
     body->setObjectName("launcherBody");
     chrome->addWidget(body, 1);
-    auto* shell = new QHBoxLayout(body);
+    auto* shell = new QVBoxLayout(body);
     shell->setContentsMargins(0, 0, 0, 0);
     shell->setSpacing(0);
     navigation_ = build_navigation();
-    shell->addWidget(navigation_);
+    navigation_->setParent(body);
+    navigation_->hide();
+    auto* bar = new QWidget();
+    bar->setObjectName("routeBar");
+    auto* links = new QHBoxLayout(bar);
+    links->setContentsMargins(22, 8, 22, 8);
+    auto* sign = new QLabel();
+    sign->setPixmap(brand_icon().pixmap(QSize(32,32),devicePixelRatioF()));
+    links->addWidget(sign);
+    links->addSpacing(16);
+    for (int i : {0, 3, 4, 2, 1, 5, 7, 6}) {
+      if (i == 5) links->addStretch();
+      auto* b = button(nav_[i]->text());
+      b->setCheckable(true);
+      b->setProperty("route", i);
+      routes_.push_back(b);
+      QObject::connect(b,&QPushButton::clicked,this,[this,i]{ set_page(i); });
+      links->addWidget(b);
+    }
+    for (auto* menu : {theme_menu_, account_menu_}) {
+      auto* b = button(menu == theme_menu_ ? "Style" : "Account");
+      b->setMenu(menu);
+      links->addWidget(b);
+    }
+    shell->addWidget(bar);
     auto* main = new QWidget();
     auto* layout = new QVBoxLayout(main);
     shell->addWidget(main, 1);
@@ -1235,6 +1158,7 @@ class LauncherWindow final : public QMainWindow {
         shortcut->setData(Qt::UserRole, address);
       }
     }
+    servers_list_->setVisible(servers_list_->count() != 0);
     servers_empty_->setVisible(servers_list_->count() == 0);
     filter_home_servers();
 
@@ -1282,15 +1206,11 @@ class LauncherWindow final : public QMainWindow {
             skins_face_->setPixmap(QPixmap::fromImage(face).scaled(64, 64, Qt::KeepAspectRatio,
                                                                    Qt::FastTransformation));
           }
-          const QImage body = skin_body(texture, field(node("skins"), "model") == "slim");
-          if (!body.isNull()) {
-            skins_stage_->setPixmap(QPixmap::fromImage(body).scaled(200, 400, Qt::KeepAspectRatio,
-                                                                    Qt::FastTransformation));
-          }
+          if (!chosen_skin_ready_) show_skin(texture, field(node("skins"), "model") == "slim");
         });
       }
     } else {
-      skins_stage_->setText("Connect to preview your skin");
+      if (!chosen_skin_ready_) show_skin({}, false);
     }
     if (!field(account, "skin").isEmpty() && field(account, "skin") != account_skin_url_) {
       account_skin_url_ = field(account, "skin");
@@ -1398,7 +1318,7 @@ class LauncherWindow final : public QMainWindow {
     const int width = event->size().width();
     if (tile_grid_ != nullptr) tile_grid_->reflow(width >= 1440 ? 4 : 2);
     const int pairs = width >= 1186 ? 2 : 1;
-    for (FlowGrid* grid : {version_grid_, servers_grid_, skins_grid_}) {
+    for (FlowGrid* grid : {version_grid_, skins_grid_}) {
       if (grid != nullptr) grid->reflow(pairs);
     }
   }
@@ -1630,9 +1550,9 @@ class LauncherWindow final : public QMainWindow {
     if (index < 0 || index >= static_cast<int>(nav_.size())) return;
     for (int i = 0; i < static_cast<int>(nav_.size()); ++i) nav_[i]->setChecked(i == index);
     pages_->setCurrentIndex(index);
-    caption_->setVisible(index != 0);
+    caption_->show();
     grip_->setVisible(index != 0);
-    navigation_->setVisible(index != 0);
+    for (auto* b : routes_) b->setChecked(b->property("route").toInt() == index);
     dock_->setVisible(index != 0);
     fade_in(pages_->currentWidget(), flag(state_, "animations", true));
   }
@@ -1918,7 +1838,7 @@ class LauncherWindow final : public QMainWindow {
     }
     const bool populated = saved_->count() > 0;
     server_filter_->setVisible(populated);
-    server_note_->setText(populated ? "No matches" : "Save a server to keep it here for your next session.");
+    server_note_->setText(populated ? "No matches" : "Add a multiplayer address to access it here.");
     server_action_->setText(populated ? "Manage servers" : "+   Add server");
     server_note_->setVisible(matches == 0);
     saved_->setVisible(matches > 0);
@@ -1926,69 +1846,17 @@ class LauncherWindow final : public QMainWindow {
 
   QWidget* build_home() {
     const QPixmap cover = home_art(501);
-    const QPixmap illustrations = home_art(502);
-    auto* content = new HomeSurface(cover, true);
+    auto* content = new HomeSurface(cover);
     content->setObjectName("library");
     auto* columns = new QHBoxLayout(content);
     columns->setContentsMargins(0, 0, 0, 0);
     columns->setSpacing(0);
 
-    auto* rail = new QWidget();
-    rail->setObjectName("libraryRail");
-    auto* left = new QVBoxLayout(rail);
-    left->setContentsMargins(15, 34, 15, 25);
-    left->setSpacing(5);
-    auto* brand = new CaptionStrip(this);
-    brand->setObjectName("transparentStrip");
-    auto* wordmark = new QHBoxLayout(brand);
-    wordmark->setContentsMargins(7, 0, 0, 0);
-    auto* logo = new QLabel();
-    logo->setPixmap(brand_icon().pixmap(QSize(34, 34), devicePixelRatioF()));
-    logo->setAttribute(Qt::WA_TransparentForMouseEvents);
-    auto* brand_name = text_label("Nebula", "brand");
-    brand_name->setAttribute(Qt::WA_TransparentForMouseEvents);
-    wordmark->addWidget(logo);
-    wordmark->addWidget(brand_name, 1);
-    left->addWidget(brand);
-    left->addSpacing(25);
     auto route = [this](const QString& title, int page) {
       auto* action = button(title);
       QObject::connect(action, &QPushButton::clicked, this, [this, page] { set_page(page); });
       return action;
     };
-    auto section = [left](const QString& title) {
-      left->addSpacing(18);
-      auto* heading = text_label(title, "section");
-      heading->setContentsMargins(12, 0, 0, 6);
-      left->addWidget(heading);
-    };
-    auto nav = [this, left](NavButton::Glyph glyph, const QString& text, int page) {
-      auto* action = new NavButton(glyph, text);
-      action->setFocusPolicy(Qt::TabFocus);
-      action->setChecked(page == 0);
-      action->setCheckable(page == 0);
-      action->setFixedHeight(39);
-      QObject::connect(action, &QPushButton::clicked, this, [this, action, page] {
-        if (page == 0) action->setChecked(true);
-        else set_page(page);
-      });
-      left->addWidget(action);
-    };
-    using Icon = NavButton::Glyph;
-    nav(Icon::Home, "Home", 0);
-    nav(Icon::News, "News", 1);
-    nav(Icon::Servers, "Servers", 3);
-    section("Your library");
-    nav(Icon::Versions, "Versions", 2);
-    nav(Icon::Skins, "Skins", 4);
-    left->addStretch();
-    nav(Icon::Settings, "Settings", 5);
-    nav(Icon::About, "About", 6);
-    auto* appearance = button("Appearance");
-    appearance->setMenu(theme_menu_);
-    left->addWidget(appearance);
-    columns->addWidget(rail, 20);
-
     auto* center = new QVBoxLayout();
     center->setContentsMargins(0, 0, 0, 0);
     center->setSpacing(0);
@@ -1997,7 +1865,7 @@ class LauncherWindow final : public QMainWindow {
     auto* tabs = new QHBoxLayout(top);
     tabs->setContentsMargins(38, 12, 38, 12);
     tabs->setSpacing(24);
-    tabs->addWidget(text_label("Overview", "selectedTab"));
+
     release_button_ = route("Release notes", 1);
     release_button_->setObjectName("libraryTab");
     tabs->addWidget(release_button_);
@@ -2013,30 +1881,32 @@ class LauncherWindow final : public QMainWindow {
     tabs->addWidget(options);
     top->setMinimumHeight(58);
     top->setMaximumHeight(118);
-    center->addWidget(top, 15);
-    auto* launch_column = new QVBoxLayout();
-    launch_column->setContentsMargins(38, 4, 38, 30);
-    launch_column->setSpacing(14);
-    center->addLayout(launch_column, 85);
-    columns->addLayout(center, 60);
 
-    auto* hero = new HomeSurface(cover);
+    auto* launch_column = new QVBoxLayout();
+    launch_column->setContentsMargins(36, 16, 36, 0);
+    launch_column->setSpacing(14);
+    center->addLayout(launch_column, 1);
+    center->addWidget(top);
+    columns->addLayout(center, 62);
+
+    auto* hero = new QWidget();
     hero->setObjectName("gameCover");
     auto* intro = new QVBoxLayout(hero);
-    intro->setContentsMargins(24, 22, 24, 23);
+    intro->setContentsMargins(0, 10, 0, 8);
     intro->setSpacing(7);
     auto* metadata = new QHBoxLayout();
     auto* mark = new QLabel();
     mark->setPixmap(brand_icon().pixmap(QSize(32, 32), devicePixelRatioF()));
-    metadata->addWidget(mark);
+    mark->setParent(hero);
+    mark->hide();
     metadata->addStretch();
     hero_client_ = text_label("", "buildTag");
     metadata->addWidget(hero_client_);
     intro->addLayout(metadata);
     intro->addStretch(2);
-    intro->addWidget(text_label("NEBULA", "coverTitle"));
-    intro->addWidget(text_label("Minecraft  ·  Java Edition", "coverCopy"));
-    intro->addStretch(3);
+    intro->addWidget(text_label("Minecraft", "coverTitle"));
+    intro->addWidget(text_label("Java Edition   /   Nebula Client", "coverCopy"));
+    intro->addSpacing(22);
     auto* state_row = new QHBoxLayout();
     state_row->setSpacing(8);
     hero_dot_ = new QLabel();
@@ -2048,7 +1918,7 @@ class LauncherWindow final : public QMainWindow {
     intro->addSpacing(5);
     auto* controls = new QHBoxLayout();
     controls->setSpacing(10);
-    home_play_ = button("Play");
+    home_play_ = button("Launch game");
     home_play_->setObjectName("startGame");
     home_play_->setFixedHeight(47);
     home_play_->setMinimumWidth(145);
@@ -2067,13 +1937,13 @@ class LauncherWindow final : public QMainWindow {
     auto* quick = new QVBoxLayout(collection);
     quick->setContentsMargins(0, 12, 0, 0);
     quick->setSpacing(13);
-    quick->addWidget(text_label("Quick access", "libraryHead"));
+
     auto* shortcuts = new QHBoxLayout();
     shortcuts->setSpacing(13);
     const struct { const char* title; int page; } links[] = {
         {"Servers", 3}, {"Skins", 4}, {"Versions", 2}};
     for (int i = 0; i < static_cast<int>(std::size(links)); ++i) {
-      auto* tile = new HomeShortcut(qt(links[i].title), illustrations, i);
+      auto* tile = new HomeShortcut(qt(links[i].title), i);
       QObject::connect(tile, &QPushButton::clicked, this,
                        [this, page = links[i].page] { set_page(page); });
       shortcuts->addWidget(tile, 1);
@@ -2084,10 +1954,9 @@ class LauncherWindow final : public QMainWindow {
     auto* right = new QWidget();
     right->setObjectName("libraryAside");
     auto* side = new QVBoxLayout(right);
-    side->setContentsMargins(16, 6, 16, 4);
+    side->setContentsMargins(22, 28, 22, 12);
     side->setSpacing(10);
-    auto* header = build_caption(false);
-    side->addWidget(header);
+
     side->addSpacing(7);
     auto* profile = new QHBoxLayout();
     profile->setSpacing(10);
@@ -2142,12 +2011,17 @@ class LauncherWindow final : public QMainWindow {
     side->addWidget(server_note_);
     server_action_ = route("Manage servers", 3);
     side->addWidget(server_action_);
-    side->addStretch(1);
+    auto* spacer = new QWidget();
+    spacer->setObjectName("transparentStrip");
+    side->addWidget(spacer, 1);
+    QObject::connect(saved_->model(), &QAbstractItemModel::rowsInserted, spacer, [spacer] { spacer->hide(); });
+    QObject::connect(saved_->model(), &QAbstractItemModel::modelReset, spacer, [spacer] { spacer->show(); });
     side->addWidget(route("Diagnostics", 7));
     auto* resize_grip = new QSizeGrip(right);
     resize_grip->setFixedSize(14, 14);
     side->addWidget(resize_grip, 0, Qt::AlignRight);
-    columns->addWidget(right, 20);
+    right->setFixedWidth(258);
+    columns->insertWidget(0,right);
     QObject::connect(server_filter_, &QLineEdit::textChanged, this, [this] { filter_home_servers(); });
     QObject::connect(saved_, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
       servers_list_->setCurrentRow(saved_->row(item));
@@ -2222,7 +2096,8 @@ class LauncherWindow final : public QMainWindow {
 
     // --- the four tiles ---------------------------------------------------
     tile_grid_ = new FlowGrid();
-    launch_column->addWidget(collection, 4);
+    launch_column->addWidget(collection);
+    collection->setFixedHeight(80);
     status_column->addWidget(text_label("Installation diagnostics", "title"));
     run_diagnostics_ = text_label("", "hint", true);
     run_diagnostics_->setTextFormat(Qt::PlainText);
@@ -2357,7 +2232,7 @@ class LauncherWindow final : public QMainWindow {
     auto* layout = new QVBoxLayout(content);
     layout->setSpacing(14);
     layout->addWidget(page_header("BUILD", "Versions",
-                                 "The profile this launcher prepares, and what is on disk"));
+                                 "Minecraft, loader and installed client files."));
 
     version_grid_ = new FlowGrid();
     layout->addLayout(version_grid_);
@@ -2434,10 +2309,9 @@ class LauncherWindow final : public QMainWindow {
     auto* layout = new QVBoxLayout(content);
     layout->setSpacing(14);
     layout->addWidget(page_header("FAVOURITES", "Servers",
-                                 "Your list, and each server's own status"));
+                                 "Save multiplayer addresses and check availability."));
 
-    servers_grid_ = new FlowGrid();
-    layout->addLayout(servers_grid_);
+
 
     auto* add = card();
     auto* add_layout = new QVBoxLayout(add);
@@ -2445,7 +2319,7 @@ class LauncherWindow final : public QMainWindow {
     add_layout->setSpacing(8);
     add_layout->addWidget(text_label("Add a server", "big"));
     add_layout->addWidget(
-        text_label("An address such as play.example.com or play.example.com:25565", "hint", true));
+        text_label("Use a hostname or IP with an optional port.", "hint", true));
     auto* fields = new QHBoxLayout();
     fields->setSpacing(8);
     server_name_ = new QLineEdit();
@@ -2472,7 +2346,7 @@ class LauncherWindow final : public QMainWindow {
     fields->addWidget(add_button);
     add_layout->addLayout(fields);
     add_layout->addStretch(1);
-    servers_grid_->add(add);
+    layout->addWidget(add);
 
     auto* list_card = card();
     auto* list_layout = new QVBoxLayout(list_card);
@@ -2497,16 +2371,34 @@ class LauncherWindow final : public QMainWindow {
     });
     list_head->addWidget(refresh);
     list_head->addWidget(remove);
+    remove->setEnabled(false);
+    refresh->setEnabled(false);
+    QObject::connect(remove, &QPushButton::clicked, remove, [remove] { remove->setEnabled(false); });
     list_layout->addLayout(list_head);
     servers_list_ = new QListWidget();
-    servers_list_->setMinimumHeight(220);
+    servers_list_->setMinimumHeight(174);
+    servers_list_->setSpacing(2);
+    QObject::connect(servers_list_, &QListWidget::currentRowChanged, remove,
+                     [remove](int row) { remove->setEnabled(row >= 0); });
+    QObject::connect(servers_list_->model(), &QAbstractItemModel::modelReset, refresh, [refresh] { refresh->setEnabled(false); });
+    QObject::connect(servers_list_->model(), &QAbstractItemModel::rowsInserted, refresh, [refresh] { refresh->setEnabled(true); });
+    QObject::connect(server_address_, &QLineEdit::returnPressed, add_button, &QPushButton::click);
     list_layout->addWidget(servers_list_);
-    servers_empty_ = text_label("No favourites yet", "hint");
+    servers_empty_ = text_label("No saved servers. Enter an address above to add your first server.", "hint");
     list_layout->addWidget(servers_empty_);
-    list_layout->addStretch(1);
-    servers_grid_->add(list_card);
+
+    layout->addWidget(list_card, 1);
     layout->addStretch(1);
     return page_of(content);
+  }
+
+  void show_skin(QImage image, bool slim) {
+    preview_skin_ = image;
+    preview_slim_ = slim;
+    const auto body = skin_body(image, slim, rotate_->isChecked());
+    rotate_->setEnabled(!body.isNull());
+    if (body.isNull()) skins_stage_->setText("Choose a skin file to preview it here.");
+    else skins_stage_->setPixmap(QPixmap::fromImage(body).scaled(144, 288, Qt::KeepAspectRatio, Qt::FastTransformation));
   }
 
   QWidget* build_skins() {
@@ -2549,7 +2441,7 @@ class LauncherWindow final : public QMainWindow {
     skins_address_ = text_label("", "path", true);
     skins_address_->setVisible(false);
     connection_layout->addWidget(skins_address_);
-    connection_layout->addStretch(1);
+
     auto* skins_actions = new QHBoxLayout();
     skins_actions->setSpacing(6);
     skins_connect_ = button("Connect", true);
@@ -2572,7 +2464,10 @@ class LauncherWindow final : public QMainWindow {
     skins_actions->addWidget(skins_refresh);
     skins_actions->addStretch(1);
     connection_layout->addLayout(skins_actions);
-    skins_grid_->add(connection);
+    auto* tools = new QWidget();
+    auto* wardrobe = new QVBoxLayout(tools);
+    wardrobe->addWidget(connection);
+    skins_grid_->add(tools);
 
     auto* preview = card();
     auto* preview_layout = new QVBoxLayout(preview);
@@ -2587,12 +2482,20 @@ class LauncherWindow final : public QMainWindow {
     preview_head->addWidget(skins_face_);
     preview_layout->addLayout(preview_head);
     skins_stage_ = new QLabel();
-    skins_stage_->setFixedSize(200, 400);
+    skins_stage_->setFixedSize(212, 304);
     skins_stage_->setAlignment(Qt::AlignCenter);
     skins_stage_->setWordWrap(true);
-    skins_stage_->setObjectName("card");
+    skins_stage_->setObjectName("skinStage");
     preview_layout->addWidget(skins_stage_, 0, Qt::AlignHCenter);
     preview_layout->addStretch(1);
+    rotate_ = button("View back");
+    rotate_->setCheckable(true);
+    rotate_->setEnabled(false);
+    preview_layout->addWidget(rotate_, 0, Qt::AlignHCenter);
+    QObject::connect(rotate_, &QPushButton::toggled, this, [this](bool back) {
+      rotate_->setText(back ? "View front" : "View back");
+      show_skin(preview_skin_, preview_slim_);
+    });
     skins_grid_->add(preview);
 
     auto* texture = card();
@@ -2623,17 +2526,15 @@ class LauncherWindow final : public QMainWindow {
       }
       chosen_skin_base64_ = bytes.toBase64().toStdString();
       chosen_skin_ready_ = true;
-      const QImage body = skin_body(image, false);
-      if (!body.isNull()) {
-        skins_stage_->setPixmap(QPixmap::fromImage(body).scaled(200, 400, Qt::KeepAspectRatio,
-                                                                Qt::FastTransformation));
-      }
+      show_skin(image, skins_model_->currentIndex() == 1);
       skins_file_hint_->setText(QFileInfo(file).fileName());
       skins_upload_->setEnabled(true);
     });
     skins_model_ = new QComboBox();
     skins_model_->addItem("Classic", "classic");
     skins_model_->addItem("Slim", "slim");
+    QObject::connect(skins_model_, &QComboBox::currentIndexChanged, this,
+                     [this](int model) { show_skin(preview_skin_, model == 1); });
     skins_upload_ = button("Set the skin");
     skins_upload_->setEnabled(false);
     QObject::connect(skins_upload_, &QPushButton::clicked, this, [this] {
@@ -2660,7 +2561,8 @@ class LauncherWindow final : public QMainWindow {
     skins_file_hint_ = text_label("No file chosen", "hint");
     texture_layout->addWidget(skins_file_hint_);
     texture_layout->addStretch(1);
-    layout->addWidget(texture);
+    wardrobe->addWidget(texture);
+    wardrobe->addStretch();
 
     auto* history = card();
     auto* history_layout = new QVBoxLayout(history);
@@ -2679,11 +2581,7 @@ class LauncherWindow final : public QMainWindow {
       const QString url = item->data(Qt::UserRole).toString();
       if (url.isEmpty()) return;
       load_texture(url, [this](const QImage& texture) {
-        const QImage body = skin_body(texture, false);
-        if (!body.isNull()) {
-          skins_stage_->setPixmap(QPixmap::fromImage(body).scaled(200, 400, Qt::KeepAspectRatio,
-                                                                  Qt::FastTransformation));
-        }
+        show_skin(texture, skins_model_->currentIndex() == 1);
         const QImage face = skin_face(texture);
         if (!face.isNull()) {
           skins_face_->setPixmap(QPixmap::fromImage(face).scaled(48, 48, Qt::KeepAspectRatio,
@@ -2705,37 +2603,38 @@ class LauncherWindow final : public QMainWindow {
     auto* layout = new QVBoxLayout(content);
     layout->setSpacing(14);
     layout->addWidget(page_header("NEBULA", "News & updates",
-                                 "Release notes and version status from the signed release manifests"));
+                                 "Check either component for a signed release and read its notes."));
 
-    auto* actions = new QHBoxLayout();
     auto* check_launcher = button("Check launcher updates");
     QObject::connect(check_launcher, &QPushButton::clicked, this,
                      [this] { act("update.check", "{\"component\":\"launcher\"}"); });
     auto* check_client = button("Check client updates", true);
     QObject::connect(check_client, &QPushButton::clicked, this,
                      [this] { act("update.check", "{\"component\":\"client\"}"); });
-    actions->addWidget(check_launcher);
-    actions->addWidget(check_client);
-    actions->addStretch(1);
-    layout->addLayout(actions);
-
     auto* launcher_card = card();
     auto* launcher_layout = new QVBoxLayout(launcher_card);
     launcher_layout->setContentsMargins(20, 18, 20, 18);
     launcher_layout->setSpacing(8);
-    launcher_layout->addWidget(text_label("LAUNCHER RELEASE", "eyebrow"));
-    news_launcher_ = text_label("No release check has been run yet", "big", true);
+    auto* launcherHead = new QHBoxLayout();
+    launcherHead->addWidget(text_label("Launcher", "big"), 1);
+    launcherHead->addWidget(check_launcher);
+    launcher_layout->addLayout(launcherHead);
+    news_launcher_ = text_label("Updates have not been checked.", "sub", true);
     news_launcher_notes_ = text_label("", "hint", true);
     launcher_layout->addWidget(news_launcher_);
     launcher_layout->addWidget(news_launcher_notes_);
     layout->addWidget(launcher_card);
+    layout->addWidget(hairline());
 
     auto* client_card = card();
     auto* client_layout = new QVBoxLayout(client_card);
     client_layout->setContentsMargins(20, 18, 20, 18);
     client_layout->setSpacing(8);
-    client_layout->addWidget(text_label("NEBULA CLIENT RELEASE", "eyebrow"));
-    news_client_ = text_label("No release check has been run yet", "big", true);
+    auto* clientHead = new QHBoxLayout();
+    clientHead->addWidget(text_label("Nebula Client", "big"), 1);
+    clientHead->addWidget(check_client);
+    client_layout->addLayout(clientHead);
+    news_client_ = text_label("Updates have not been checked.", "sub", true);
     news_client_notes_ = text_label("", "hint", true);
     client_layout->addWidget(news_client_);
     client_layout->addWidget(news_client_notes_);
@@ -2751,7 +2650,7 @@ class LauncherWindow final : public QMainWindow {
     layout->addWidget(page_header("NEBULA", "About Nebula",
                                  "A Minecraft 1.8.9 client and launcher"));
 
-    auto* hero = new OrbitScene();
+    auto* hero = new HomeSurface(home_art(501), true);
     hero->setObjectName("hero");
     auto* hero_layout = new QHBoxLayout(hero);
     hero_layout->setContentsMargins(26, 24, 26, 24);
@@ -2766,7 +2665,7 @@ class LauncherWindow final : public QMainWindow {
     copy->setSpacing(5);
     copy->addWidget(text_label("NEBULA", "big"));
     copy->addWidget(text_label("Independent Minecraft 1.8.9 client", "sub"));
-    copy->addWidget(text_label("Launcher, installer and client maintained as one product", "hint", true));
+
     hero_layout->addWidget(mark);
     hero_layout->addLayout(copy, 1);
     layout->addWidget(hero);
@@ -2782,7 +2681,8 @@ class LauncherWindow final : public QMainWindow {
     details_layout->addWidget(about_launcher_);
     details_layout->addWidget(about_client_);
     details_layout->addWidget(about_game_);
-    layout->addWidget(details);
+    auto* resources = new QHBoxLayout();
+    resources->addWidget(details, 1);
 
     auto* links = card();
     auto* links_layout = new QVBoxLayout(links);
@@ -2794,7 +2694,8 @@ class LauncherWindow final : public QMainWindow {
       act("shell.open", "{\"which\":\"url\",\"url\":\"https://nebula.xyz.ci\"}");
     });
     links_layout->addWidget(website, 0, Qt::AlignLeft);
-    layout->addWidget(links);
+    resources->addWidget(links);
+    layout->addLayout(resources);
     layout->addStretch(1);
     return page_of(content);
   }
@@ -3111,6 +3012,7 @@ class LauncherWindow final : public QMainWindow {
   QWidget* dock_ = nullptr;
   QSizeGrip* grip_ = nullptr;
   QWidget* caption_ = nullptr;
+  std::vector<QPushButton*> routes_;
   QWidget* navigation_ = nullptr;
   QMenu* theme_menu_ = nullptr;
   QMenu* account_menu_ = nullptr;
@@ -3131,7 +3033,6 @@ class LauncherWindow final : public QMainWindow {
 
   FlowGrid* tile_grid_ = nullptr;
   FlowGrid* version_grid_ = nullptr;
-  FlowGrid* servers_grid_ = nullptr;
   FlowGrid* skins_grid_ = nullptr;
 
   // home
@@ -3220,6 +3121,9 @@ class LauncherWindow final : public QMainWindow {
   QPushButton* skins_cancel_ = nullptr;
   QPushButton* skins_disconnect_ = nullptr;
   QLabel* skins_face_ = nullptr;
+  QImage preview_skin_;
+  bool preview_slim_ = false;
+  QPushButton* rotate_ = nullptr;
   QLabel* skins_stage_ = nullptr;
   QComboBox* skins_model_ = nullptr;
   QPushButton* skins_upload_ = nullptr;
