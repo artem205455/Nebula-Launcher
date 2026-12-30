@@ -661,7 +661,7 @@ int selftest() {
             read_text(nebula::path_join(nebula::path_join(update_dir, kBackupDir),
                                         "backup.json"),
                       backup_text) &&
-            backup_text.find(nebula::path_join("mods", "hello.txt")) != std::string::npos &&
+            backup_text.find(nebula::json_quote(nebula::path_join("mods", "hello.txt"))) != std::string::npos &&
             backup_text.find("retired.txt") == std::string::npos,
         "apply backup");
 
@@ -857,7 +857,8 @@ int apply(const Options& options) {
       if (file == kRecordFile) continue;
       bool still_there = false;
       for (const std::string& staged_file : staged) {
-        if (nebula::equal_fold(staged_file, file)) {
+        if (nebula::equal_fold(nebula::utf8_path(nebula::fs_path(staged_file).make_preferred()),
+                               nebula::utf8_path(nebula::fs_path(file).make_preferred()))) {
           still_there = true;
           break;
         }

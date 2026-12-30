@@ -910,7 +910,8 @@ class Minecraft final : public nebula::Module {
     const auto document = nebula::parse_json(answer, nullptr);
     hex = nebula::lower(document && document->is_object() ? document->string_or("hex")
                                                          : std::string());
-    if (!nebula::is_hex_digest(hex)) {
+    const size_t digest_bytes = std::string_view(algorithm) == "sha1" ? 20 : 32;
+    if (!nebula::is_hex_digest(hex, digest_bytes)) {
       error = "Nebula.Security answered without a digest for " + path;
       return NEBULA_E_INTEGRITY;
     }
@@ -1460,6 +1461,16 @@ class Minecraft final : public nebula::Module {
       if (name.empty()) continue;
       const JsonValue* downloads = library.get("downloads");
       const JsonValue* artifact = downloads != nullptr ? downloads->get("artifact") : nullptr;
+      const JsonValue* classifiers = downloads != nullptr ? downloads->get("classifiers") : nullptr;
+      const JsonValue* natives = library.get("natives");
+      if (artifact == nullptr && classifiers != nullptr && classifiers->is_object() &&
+          natives != nullptr && natives->is_object()) {
+        // Mojang declares some libraries only as native classifiers.
+        // ensure_natives handles them without adding a Java classpath entry.
+        ++done;
+        report("libraries", name, done, total);
+        continue;
+      }
       std::string relative;
       std::string url;
       std::string digest;
@@ -1549,8 +1560,11 @@ class Minecraft final : public nebula::Module {
       const std::string name = nebula::trim(library.string_or("name"));
       const JsonValue* natives = library.get("natives");
       if (natives == nullptr || !natives->is_object()) continue;
-      const std::string classifier = nebula::trim(natives->string_or("windows"));
+      if (!allowed_on_windows(library)) continue;
+      std::string classifier = nebula::trim(natives->string_or("windows"));
       if (classifier.empty()) continue;
+      const size_t arch = classifier.find("${arch}");
+      if (arch != std::string::npos) classifier.replace(arch, 7, "64");
       const JsonValue* downloads = library.get("downloads");
       const JsonValue* classifiers = downloads != nullptr ? downloads->get("classifiers") : nullptr;
       const JsonValue* artifact =
@@ -1962,18 +1976,30 @@ class Minecraft final : public nebula::Module {
     }
     if (make_dir(cache, error) != NEBULA_OK) return NEBULA_E_IO;
     const std::string name = nebula::starts_with(version, "v") ? version.substr(1) : version;
-    const std::string archive =
-        nebula::path_join(cache, "NebulaClient-" + name + ".steinmod");
-    std::string answer;
-    std::string download_args = "{\"url\":" + nebula::json_quote(url) +
-                                 ",\"dest\":" + nebula::json_quote(archive) +
-                                 ",\"sha256\":" + nebula::json_quote(digest);
+    std::string archive = nebula::path_join(cache, "NebulaClient-" + name + ".steinmod");
     const int64_t size = args.integer_or("size", 0);
-    if (size > 0) download_args += ",\"size\":" + std::to_string(size);
-    download_args += "}";
-    if (bridge("Nebula.Network", "download", download_args, answer, error) != NEBULA_OK) {
+    const auto download = [&](std::string_view source) {
+      std::string request = "{\"url\":" + nebula::json_quote(source) +
+                            ",\"dest\":" + nebula::json_quote(archive) +
+                            ",\"sha256\":" + nebula::json_quote(digest);
+      if (size > 0) request += ",\"size\":" + std::to_string(size);
+      std::string answer;
+      return bridge("Nebula.Network", "download", request + "}", answer, error);
+    };
+    int32_t status = download(url);
+    if (status == NEBULA_E_NETWORK &&
+        url == "https://installer.nebula.xyz.ci:39079/client/stable/NebulaClient.steinmod") {
+      // The rolling GitHub release carries the same package. Check it against
+      // the original signed manifest, including when the release is changing.
+      const std::string mirror =
+          "https://github.com/artem205455/Nebula-Client/releases/download/"
+          "client-stable/NebulaClient.steinmod";
+      archive = nebula::path_join(cache, "NebulaClient-" + name + "-github.steinmod");
+      status = download(mirror);
+    }
+    if (status != NEBULA_OK) {
       error = "the client package cannot be downloaded: " + error;
-      return NEBULA_E_NETWORK;
+      return status;
     }
     // The manifest inside the mod is read before anything is written to mods/:
     // a jar that is not the Nebula Stein mod is refused, not installed.
@@ -2450,6 +2476,10 @@ class Minecraft final : public nebula::Module {
     std::string digest_error;
     const bool hashed = write_fixture(embedded_jar, "embedded client") &&
                         digest_file(embedded_jar, "sha256", jar_digest, digest_error) == NEBULA_OK;
+    std::string sha1_digest;
+    const bool sha1_ok = hashed &&
+                         digest_file(embedded_jar, "sha1", sha1_digest, digest_error) == NEBULA_OK &&
+                         sha1_digest == "29247193ae1416fbb71a854ff748b3e0067cd277";
     auto run_client_check = [this, &scratch](const std::string& digest) {
       const std::string check_args = "{\"gameDir\":" + nebula::json_quote(scratch) +
                                      ",\"version\":\"1.0.0\",\"sha256\":" +
@@ -2571,6 +2601,7 @@ class Minecraft final : public nebula::Module {
     note(embedded, "embedded");
     note(client_embedded_relative() == expected_relative, "embedded-path");
     note(mods_clean, "mods-clean");
+    note(sha1_ok, "minecraft-sha1");
     note(client_check_ok, "client-check");
     note(embedded_launch, "embedded-launch");
 
