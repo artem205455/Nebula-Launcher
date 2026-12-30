@@ -94,6 +94,13 @@ const char kClientManifestURL[] =
     "https://installer.nebula.xyz.ci:39079/client/stable/client-manifest.json";
 const char kLauncherManifestURL[] =
     "https://installer.nebula.xyz.ci:39079/launcher/stable/launcher-manifest.json";
+// The release database the product publishes from: the Nebula Web server keeps
+// releases/ in its database and lists every file there with its size and its
+// SHA-256, so the digest a Play verifies the package against is the one the
+// database holds.
+const char kReleaseIndexURL[] = "https://nebula.moonblue.space/releases";
+// The client package that database publishes.
+const char kClientReleaseFile[] = "NebulaClient.steinmod";
 // The public half of `launcher-release-1`, the key the installer's own keyring
 // carries. A public key is not a secret, and shipping it is what lets the
 // launcher verify its own update without a setting a player would have to find.
@@ -2725,6 +2732,39 @@ class Core final : public nebula::Module {
     return NEBULA_OK;
   }
 
+  // One file the release database publishes: its address, its size and the
+  // SHA-256 the database holds. The list carries everything a download needs,
+  // so no second document and no key stand between the database and the file.
+  bool release_file_from_database(const std::string& name, std::string& url, std::string& digest,
+                                  int64_t& size, std::string& error) {
+    std::string body;
+    if (http_get(kReleaseIndexURL, 1 << 20, body, error) != NEBULA_OK) return false;
+    const auto document = nebula::parse_json(body, nullptr);
+    const JsonValue* files = document && document->is_object() ? document->get("files") : nullptr;
+    if (files == nullptr || !files->is_array()) {
+      error = "the release database did not answer with a file list";
+      return false;
+    }
+    for (const JsonValue& item : files->array) {
+      if (!item.is_object() || nebula::trim(item.string_or("name")) != name) continue;
+      url = nebula::trim(item.string_or("url"));
+      if (url.empty()) url = std::string(kReleaseIndexURL) + "/" + name;
+      digest = nebula::lower(nebula::trim(item.string_or("sha256")));
+      size = item.integer_or("size", 0);
+      if (!nebula::starts_with(url, "https://")) {
+        error = "the release database names " + name + " at an address that is not https";
+        return false;
+      }
+      if (!nebula::is_hex_digest(digest) || size <= 0) {
+        error = "the release database lists " + name + " without a usable SHA-256";
+        return false;
+      }
+      return true;
+    }
+    error = "the release database lists no " + name;
+    return false;
+  }
+
   // Whether a file the launcher wrote is on disk and not empty, through
   // Storage rather than <filesystem> so the answer goes through the same
   // path conversion every module uses.
@@ -3295,11 +3335,11 @@ class Core final : public nebula::Module {
     }
     if (step == "client") {
       // Play owns the complete first-run path. A healthy installed client is
-      // what an offline player has: when the release host cannot be reached,
-      // it is enough to launch what is on disk. Otherwise the signed release
-      // is verified, the installed jar is checked against its jar digest, and
-      // the package is downloaded when it is missing, damaged or behind the
-      // stable release.
+      // what an offline player has: when the release database cannot be
+      // reached, it is enough to launch what is on disk. Otherwise the file
+      // list is read from the database, the installed jar is checked against
+      // the digest the database holds for the package, and the package is
+      // downloaded when it is missing, damaged or of another digest.
       std::string installed_version = nebula::trim(launch_args_.string_or("clientVersion"));
       std::string installed_digest =
           nebula::lower(nebula::trim(launch_args_.string_or("clientSha256")));
@@ -3316,53 +3356,34 @@ class Core final : public nebula::Module {
           healthy = check && check->bool_or("healthy", false);
         }
       }
-      JsonValue release_args = object_value();
-      set_field(release_args, "component", text_value("client"));
-      std::string release_text;
+      // The client comes from the release database: the same file list the
+      // installer reads, with the size and the SHA-256 the database holds for
+      // the package. A healthy installation whose jar already hashes to that
+      // digest is left alone; anything else downloads and installs the package.
+      std::string package_url;
+      std::string package_digest;
+      int64_t package_size = 0;
       std::string release_error;
-      const int32_t release_status =
-          update_check_now(release_args, release_text, release_error);
-      if (release_status != NEBULA_OK) {
-        if (release_status == NEBULA_E_NETWORK && healthy) return {};
-        failure = release_error.empty() ? "the signed client release could not be checked"
+      if (!release_file_from_database(kClientReleaseFile, package_url, package_digest,
+                                      package_size, release_error)) {
+        if (healthy) return {};
+        failure = release_error.empty() ? "the client release database could not be read"
                                         : release_error;
         return failure;
       }
-      const auto release = nebula::parse_json(release_text, nullptr);
-      const JsonValue* package = release && release->is_object() ? release->get("package") : nullptr;
-      const std::string latest = release && release->is_object()
-                                     ? nebula::trim(release->string_or("latest"))
-                                     : std::string();
-      const std::string package_url =
-          package != nullptr && package->is_object() ? nebula::trim(package->string_or("url"))
-                                                      : std::string();
-      const std::string package_digest =
-          package != nullptr && package->is_object()
-              ? nebula::lower(nebula::trim(package->string_or("sha256")))
-              : std::string();
-      const int64_t package_size =
-          package != nullptr && package->is_object() ? package->integer_or("size", 0) : 0;
-      if (latest.empty() || package_url.empty() || !nebula::is_hex_digest(package_digest) ||
-          package_size <= 0) {
-        failure = release && release->is_object()
-                      ? release->string_or("message", "the signed client release has no usable package")
-                      : "the signed client release is not a valid document";
-        return failure;
-      }
 
-      const bool update_available = release->bool_or("available", false);
+      const bool update_available = package_digest != installed_digest;
       if (!healthy || update_available) {
         if (cancel_requested_) {
           failure = "the run was cancelled";
           return failure;
         }
-        publish("client", 0, "downloading Nebula Client " + latest);
+        publish("client", 0, "downloading Nebula Client");
         JsonValue install_args = object_value();
         set_field(install_args, "gameDir", text_value(game_dir));
         set_field(install_args, "url", text_value(package_url));
         set_field(install_args, "sha256", text_value(package_digest));
         set_field(install_args, "size", integer_value(package_size));
-        set_field(install_args, "version", text_value(latest));
         std::string install_answer;
         std::string install_error;
         if (module_call("Nebula.Minecraft", "client.install", nebula::json_write(install_args),

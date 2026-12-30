@@ -1951,8 +1951,8 @@ class Minecraft final : public nebula::Module {
   }
 
   // client.install: the published Nebula Client .steinmod, whose SHA-256 comes
-  // from a signed manifest Core has already verified. It is installed inside the
-  // Stein runtime (versions/1.8.9-SteinLoader/nebula/), never in mods/: its own
+  // from the release database Core has read. It is installed inside the Stein
+  // runtime (versions/1.8.9-SteinLoader/nebula/), never in mods/: its own
   // steinmod.json and its embedded Stein Loader Boot are checked before a byte
   // is copied. The record the launcher and the client share is written from the
   // file that is now on disk, never from the package's name.
@@ -1961,12 +1961,12 @@ class Minecraft final : public nebula::Module {
     const std::string url = nebula::trim(args.string_or("url"));
     const std::string digest = nebula::lower(nebula::trim(args.string_or("sha256")));
     const std::string version = nebula::trim(args.string_or("version"));
-    if (game_dir.empty() || url.empty() || version.empty()) {
-      error = "client.install needs the game folder, the package address and its version";
+    if (game_dir.empty() || url.empty()) {
+      error = "client.install needs the game folder and the package address";
       return NEBULA_E_ARGUMENT;
     }
     if (!nebula::is_hex_digest(digest)) {
-      error = "client.install needs the SHA-256 the signed manifest states";
+      error = "client.install needs the SHA-256 the release database states";
       return NEBULA_E_ARGUMENT;
     }
     const std::string cache = host().path("cache");
@@ -1975,8 +1975,14 @@ class Minecraft final : public nebula::Module {
       return NEBULA_E_STATE;
     }
     if (make_dir(cache, error) != NEBULA_OK) return NEBULA_E_IO;
-    const std::string name = nebula::starts_with(version, "v") ? version.substr(1) : version;
-    std::string archive = nebula::path_join(cache, "NebulaClient-" + name + ".steinmod");
+    // A caller that names a version pins the package it asked for; a caller
+    // that names none takes the version the package carries in its own
+    // steinmod.json, and the cached copy is then named by its digest.
+    const std::string pinned = nebula::starts_with(version, "v") ? version.substr(1) : version;
+    const std::string cached_name =
+        pinned.empty() ? "NebulaClient-" + digest.substr(0, 12) + ".steinmod"
+                       : "NebulaClient-" + pinned + ".steinmod";
+    std::string archive = nebula::path_join(cache, cached_name);
     const int64_t size = args.integer_or("size", 0);
     const auto download = [&](std::string_view source) {
       std::string request = "{\"url\":" + nebula::json_quote(source) +
@@ -1994,7 +2000,10 @@ class Minecraft final : public nebula::Module {
       const std::string mirror =
           "https://github.com/artem205455/Nebula-Client/releases/download/"
           "client-stable/NebulaClient.steinmod";
-      archive = nebula::path_join(cache, "NebulaClient-" + name + "-github.steinmod");
+      const std::string mirror_name =
+          pinned.empty() ? "NebulaClient-" + digest.substr(0, 12) + "-github.steinmod"
+                         : "NebulaClient-" + pinned + "-github.steinmod";
+      archive = nebula::path_join(cache, mirror_name);
       status = download(mirror);
     }
     if (status != NEBULA_OK) {
@@ -2016,6 +2025,11 @@ class Minecraft final : public nebula::Module {
       return NEBULA_E_INTEGRITY;
     }
     const std::string mod_version = nebula::trim(steinmod->string_or("version"));
+    const std::string name = pinned.empty() ? mod_version : pinned;
+    if (name.empty()) {
+      error = "the client package names no version";
+      return NEBULA_E_INTEGRITY;
+    }
     if (!mod_version.empty() && mod_version != name) {
       error = "the client package is version " + mod_version + ", not " + name;
       return NEBULA_E_INTEGRITY;
