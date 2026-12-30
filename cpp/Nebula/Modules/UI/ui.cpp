@@ -105,6 +105,8 @@
 #include <QtWidgets/QWidget>
 
 #include <QtGui/QEnterEvent>
+#include <QtGui/qcursor.h>
+#include <QtGui/qscreen.h>
 #include "home_art.hpp"
 #include <cmath>
 #include <cstdio>
@@ -333,13 +335,34 @@ QMenu::item { padding: 8px 24px 8px 14px; border-radius: 4px; }
 QMenu::item:selected, QListWidget::item:selected { background: #2A2144; color: #edf2f8; }
 QMessageBox, QDialog { background: #101c2e; color: #edf2f8; }
 QWidget#skinStage { background: rgba(58,91,130,40); border-radius: 8px; }
-QWidget#routeBar { background: #0a151b; }
-QWidget#routeBar QPushButton { border: none; background: transparent; padding: 9px 10px; color: #bcd0ce; border-radius: 0; border-bottom: 2px solid transparent; }
-QWidget#routeBar QPushButton:checked { color: white; border-bottom-color: #8fe3cd; }
-QWidget#routeBar QPushButton:hover, QWidget#routeBar QPushButton:focus { color: white; background: #203338; }
-QWidget#library QPushButton#startGame, QPushButton#play { background: #653BD4; color: #ffffff; border: none; border-radius: 4px; }
-QWidget#library QPushButton#startGame:hover, QPushButton#play:hover { background: #d3fff0; }
-QWidget#library QPushButton#startGame:disabled, QPushButton#play:disabled { background: #374d51; color:#bacccb; }
+QWidget#routeBar { background: #151023; border-bottom: 1px solid #302445; }
+QWidget#routeBar QPushButton {
+  border: 1px solid transparent; background: transparent;
+  padding: 7px 11px; color: #CEC2E3; border-radius: 10px;
+}
+QWidget#routeBar QPushButton:hover { color: white; background: #251A38; }
+QWidget#routeBar QPushButton:checked { color: #F9F3FF; background: #32204D; border-color: #4F3475; }
+QWidget#routeBar QPushButton:focus { border-color: #a3a5ff; }
+QWidget#library QPushButton#startGame, QPushButton#play {
+  background: #653BD4; color: #ffffff; border: none; border-radius: 15px;
+}
+QWidget#library QPushButton#startGame:hover, QPushButton#play:hover { background: #7950DF; }
+QWidget#library QPushButton#startGame:pressed, QPushButton#play:pressed { background: #135563; }
+QWidget#library QPushButton#startGame:disabled, QPushButton#play:disabled { background: #302642; color: #CBC0DF; }
+QWidget#caption QPushButton#captionControl, QWidget#library QPushButton#captionControl {
+  background: #21182F; color: #DED2F1; border: 1px solid #39294D;
+  border-radius: 16px; padding: 0;
+}
+QWidget#caption QPushButton#captionControl:hover, QWidget#library QPushButton#captionControl:hover {
+  color: white; background: #3A2654; border-color: #6E4D98;
+}
+QWidget#caption QPushButton#captionControl:focus, QWidget#library QPushButton#captionControl:focus {
+  border-color: #a3a5ff;
+}
+QWidget#caption QPushButton#captionControl[closeControl="true"]:hover,
+QWidget#library QPushButton#captionControl[closeControl="true"]:hover {
+  background: #712E49; border-color: #B15877;
+}
 QWidget#library QWidget#collection { background: rgba(8,20,27,140); }
 QLabel[role="title"] { color:#f4faf5; font-size:26px; }
 QWidget#launchDock { background:#091519; }
@@ -1628,8 +1651,8 @@ class LauncherWindow final : public QMainWindow {
     auto* caption = new CaptionStrip(this);
     caption->setObjectName("caption");
     auto* row = new QHBoxLayout(caption);
-    row->setContentsMargins(16, 3, 5, 3);
-    row->setSpacing(2);
+    row->setContentsMargins(16, 5, 9, 5);
+    row->setSpacing(6);
     auto* title = text_label("Nebula Launcher", "hint");
     title->setAttribute(Qt::WA_TransparentForMouseEvents);
     title->setVisible(show_title);
@@ -1653,7 +1676,7 @@ class LauncherWindow final : public QMainWindow {
     exit->setAccessibleName("Close launcher");
     for (auto* control : {minimize, maximize, exit}) {
       control->setObjectName("captionControl");
-      control->setFixedSize(38, 30);
+      control->setFixedSize(32, 32);
       row->addWidget(control);
     }
     exit->setProperty("closeControl", true);
@@ -3222,6 +3245,14 @@ class UI final : public nebula::Module {
       return host().call("Nebula.Core", command, args, answer);
     };
     LauncherWindow window(call, [] {});
+    QScreen* screen = QGuiApplication::screenAt(QCursor::pos());
+    if (screen == nullptr) screen = QGuiApplication::primaryScreen();
+    if (screen != nullptr) {
+      const QRect bounds = screen->availableGeometry();
+      window.resize(window.size().boundedTo(bounds.size()));
+      window.move(bounds.x() + qMax(0, (bounds.width() - window.width()) / 2),
+                  bounds.y() + qMax(0, (bounds.height() - window.height()) / 2));
+    }
     window.show();
     // Core asks the window to close when NebulaUpdater.exe is about to replace
     // or remove the files that are running: the updater waits for this process
