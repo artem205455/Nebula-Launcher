@@ -5,7 +5,8 @@ namespace {
 QPixmap local_cover() {
     const QString base = qEnvironmentVariable("LOCALAPPDATA");
     if (base.isEmpty()) return {};
-    const QString file = base + "/Nebula/Backdrop.png";
+    const QString preferred = base + "/Nebula/Launcher.png";
+    const QString file = QFileInfo::exists(preferred) ? preferred : base + "/Nebula/Backdrop.png";
     if (!QFileInfo::exists(file) || QFileInfo(file).size() > 16777216) return {};
     QFile input(file);
     if (!input.open(QIODevice::ReadOnly)) return {};
