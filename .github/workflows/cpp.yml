@@ -291,7 +291,7 @@ jobs:
           set -euo pipefail
           cmake -S cpp -B build/tools -DCMAKE_BUILD_TYPE=Release -DNEBULA_BUILD_TESTS=OFF
           cmake --build build/tools --target nebula-manifest nebula-icon nebula-ico-check --parallel "$(nproc)"
-          build/tools/nebula-icon --src cpp/design/logo.png --out build/tools/nebula-app.ico
+          build/tools/nebula-icon --src cpp/design/logo.svg --out build/tools/nebula-app.ico
           echo "NEBULA_ICON=$PWD/build/tools/nebula-app.ico" >> "$GITHUB_ENV"
 
       - name: Configure for Windows x64
@@ -323,7 +323,7 @@ jobs:
 
       # A valid RT_GROUP_ICON/RT_ICON pair is not proof of the right picture:
       # a framework's default icon also has one. This compares every embedded
-      # frame, byte for byte, with the ICO made from the installer's logo.
+      # frame, byte for byte, with the ICO rasterised from cpp/design/logo.svg.
       - name: Check the icons in both executables
         shell: bash
         run: |

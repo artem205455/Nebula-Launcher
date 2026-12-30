@@ -5,7 +5,7 @@
 // leftover resource from another product: counting resources proves nothing.
 // This tool reads the PE resource directory, reads the group icon's own frame
 // list and compares every RT_ICON's bytes with the ICO the build generated from
-// the installer's logo. A different picture, one missing size or a group that
+// the product's logo.svg. A different picture, one missing size or a group that
 // points at another image is a failure with the reason printed.
 //
 //   nebula-ico-check --exe <Nebula.exe> --ico <nebula-app.ico>

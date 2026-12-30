@@ -40,10 +40,10 @@ to start because no Qt platform plugin could be initialized"), which is itself
 worth writing down. Run the launcher as the same Windows user every time: the
 vault is protected by DPAPI for that user, and another account cannot read it.
 
-CI compares every frame embedded in both EXEs with the ICO made from the
-installer's `logo.png`, byte for byte. On Windows, also look at both files in
+CI compares every frame embedded in both EXEs with the ICO rasterised from the
+product's `cpp/design/logo.svg`, byte for byte. On Windows, also look at both files in
 Explorer's large-icon view, in Properties → General and on the taskbar while
-the launcher runs: all three must show the blue Nebula mark, not a default
+the launcher runs: all three must show the purple-and-blue Nebula sparkle, not a default
 Windows icon. The window title bar and the sidebar use the same mark.
 
 The log's folder opens from Settings → Launcher → Logs, and the file itself is

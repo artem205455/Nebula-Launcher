@@ -98,8 +98,8 @@ The artefact is [nebula-cpp-windows (zip, 22 744 760 bytes)](https://github.com/
 `manifest.json` and `SHA256SUMS`. `SHA256SUMS` names exactly the 22 shipped
 files besides itself, and the build verifies that before upload.
 
-The icon is the installer's own 1024×1024 `logo.png`, resampled into seven
-ICO frames (16–256 px) by `nebula-icon` with the vendored puff inflate. Both
+The icon is the product's `cpp/design/logo.svg`, rasterised into seven
+ICO frames (16–256 px) by `nebula-icon`. Both
 EXEs compile it as a real `RT_GROUP_ICON`/`RT_ICON` resource;
 `nebula-ico-check` reads each PE's resource directory and compares every
 frame with the ICO's bytes, so a default Windows icon or a stub cannot pass.
@@ -139,10 +139,10 @@ machine.
 ## Earlier history
 
 Work began on top of `08e5854` (green CI and artefact):
-the installer's original `logo.png` is now compiled into a seven-frame ICO and
+the product's `cpp/design/logo.svg` is now rasterised into a seven-frame ICO and
 embedded as an `RT_GROUP_ICON`/`RT_ICON` resource in both `Nebula.exe` and
 `NebulaUpdater.exe`; the PE resource frames are checked byte for byte in CI.
-`cpp/design/logo.png` is the installer's mark (same 1024x1024 PNG), and the
+`cpp/design/logo.svg` is the single mark source, and the
 window reads the EXE's own icon resource so Explorer, Properties, taskbar and
 title bar agree.
 

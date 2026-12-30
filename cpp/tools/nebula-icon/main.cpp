@@ -1,18 +1,19 @@
-// The Nebula icon: decode the installer's original PNG and write a multi-frame
-// ICO for both Windows executables.
+// The Nebula icon: rasterise the product's SVG logo (or decode an older PNG)
+// and write a multi-frame ICO for both Windows executables.
 //
-// The picture is never redrawn here. The PNG is the product's mark (the
-// launcher's 1360x1157 mark is padded with transparent pixels to a square);
-// this tool only resamples it with an area average to the sizes Windows uses
-// for Explorer, the taskbar and the large-icon view. Frames are PNGs, which
+// The picture is never redrawn here. The SVG is the single source of the mark;
+// the PNG path is kept so older inputs still produce an icon. This tool
+// resamples the raster with an area average to the sizes Windows uses for
+// Explorer, the taskbar and the large-icon view. Frames are PNGs, which
 // Windows 10 and 11 read at any of these sizes. The inflate is the same
 // vendored puff.c the launcher uses for ZIP entries: no new dependency.
 //
-//   nebula-icon --src <logo.png> --out <app.ico>
+//   nebula-icon --src <logo.svg> --out <app.ico>
 #include "puff.h"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -290,6 +291,592 @@ bool write_file(const std::string& path, const std::vector<uint8_t>& bytes, std:
   return true;
 }
 
+// ---------------------------------------------------------------------------
+// SVG input: the launcher's mark is a small, flat SVG (paths, solid paints,
+// linear gradients and strokes). The rasteriser below implements exactly that
+// subset so the icon is still generated from the source logo, with no external
+// SVG library and no committed raster copy to fall out of step.
+// ---------------------------------------------------------------------------
+
+struct SvgPoint {
+  double x = 0.0;
+  double y = 0.0;
+};
+
+struct SvgColour {
+  double r = 0.0, g = 0.0, b = 0.0, a = 1.0;
+};
+
+struct SvgStop {
+  double offset = 0.0;
+  SvgColour colour;
+};
+
+struct SvgGradient {
+  std::string id;
+  double x1 = 0.0, y1 = 0.0, x2 = 1.0, y2 = 0.0;
+  std::vector<SvgStop> stops;
+};
+
+struct SvgPaint {
+  bool none = false;
+  bool gradient = false;
+  std::string gradient_id;
+  SvgColour colour;
+};
+
+struct SvgShape {
+  std::vector<std::vector<SvgPoint>> subpaths;
+  SvgPaint fill;
+  SvgPaint stroke;
+  double fill_opacity = 1.0;
+  double stroke_opacity = 1.0;
+  double opacity = 1.0;
+  double stroke_width = 1.0;
+  double min_x = 0.0, min_y = 0.0, max_x = 0.0, max_y = 0.0;
+};
+
+std::string trim_copy(const std::string& text) {
+  size_t begin = 0, end = text.size();
+  while (begin < end && (text[begin] == ' ' || text[begin] == '\t' || text[begin] == '\r' ||
+                         text[begin] == '\n')) {
+    ++begin;
+  }
+  while (end > begin && (text[end - 1] == ' ' || text[end - 1] == '\t' ||
+                         text[end - 1] == '\r' || text[end - 1] == '\n')) {
+    --end;
+  }
+  return text.substr(begin, end - begin);
+}
+
+std::string svg_attribute(const std::string& tag, const std::string& name) {
+  const std::string needle = " " + name + "=\"";
+  size_t at = tag.find(needle);
+  if (at == std::string::npos) {
+    if (tag.rfind(name + "=\"", 0) == 0) at = 0;
+    else return {};
+    const size_t value = at + name.size() + 2;
+    const size_t close = tag.find('"', value);
+    return close == std::string::npos ? std::string() : tag.substr(value, close - value);
+  }
+  const size_t value = at + needle.size();
+  const size_t close = tag.find('"', value);
+  return close == std::string::npos ? std::string() : tag.substr(value, close - value);
+}
+
+double parse_number(const std::string& text, double fallback) {
+  try {
+    size_t used = 0;
+    const double value = std::stod(text, &used);
+    return used == 0 ? fallback : value;
+  } catch (...) {
+    return fallback;
+  }
+}
+
+SvgColour parse_colour(const std::string& text, SvgColour fallback) {
+  std::string value = trim_copy(text);
+  if (value.size() < 2 || value[0] != '#') return fallback;
+  value = value.substr(1);
+  if (value.size() == 3) {
+    value = std::string{value[0], value[0], value[1], value[1], value[2], value[2]};
+  }
+  if (value.size() != 6) return fallback;
+  auto component = [&value](size_t at) {
+    return double(std::stoi(value.substr(at, 2), nullptr, 16)) / 255.0;
+  };
+  try {
+    SvgColour colour;
+    colour.r = component(0);
+    colour.g = component(2);
+    colour.b = component(4);
+    colour.a = 1.0;
+    return colour;
+  } catch (...) {
+    return fallback;
+  }
+}
+
+SvgPaint parse_paint(const std::string& text, bool default_black) {
+  SvgPaint paint;
+  const std::string value = trim_copy(text);
+  if (value == "none") {
+    paint.none = true;
+    return paint;
+  }
+  if (value.rfind("url(#", 0) == 0 && value.size() > 6) {
+    paint.gradient = true;
+    paint.gradient_id = value.substr(5, value.find(')', 5) - 5);
+    return paint;
+  }
+  if (value.empty()) {
+    if (!default_black) {
+      paint.none = true;
+      return paint;
+    }
+    paint.colour = SvgColour{0.0, 0.0, 0.0, 1.0};
+    return paint;
+  }
+  paint.colour = parse_colour(value, SvgColour{0.0, 0.0, 0.0, 1.0});
+  return paint;
+}
+
+SvgColour gradient_colour(const SvgGradient& gradient, double t) {
+  if (gradient.stops.empty()) return SvgColour{0.0, 0.0, 0.0, 1.0};
+  if (t <= gradient.stops.front().offset) return gradient.stops.front().colour;
+  if (t >= gradient.stops.back().offset) return gradient.stops.back().colour;
+  for (size_t i = 1; i < gradient.stops.size(); ++i) {
+    const SvgStop& right = gradient.stops[i];
+    if (t > right.offset) continue;
+    const SvgStop& left = gradient.stops[i - 1];
+    const double span = right.offset - left.offset;
+    const double k = span <= 0.0 ? 0.0 : (t - left.offset) / span;
+    SvgColour out;
+    out.r = left.colour.r + (right.colour.r - left.colour.r) * k;
+    out.g = left.colour.g + (right.colour.g - left.colour.g) * k;
+    out.b = left.colour.b + (right.colour.b - left.colour.b) * k;
+    out.a = left.colour.a + (right.colour.a - left.colour.a) * k;
+    return out;
+  }
+  return gradient.stops.back().colour;
+}
+
+bool paint_colour(const SvgPaint& paint, double x, double y, const SvgShape& shape,
+                  const std::vector<SvgGradient>& gradients, double opacity, SvgColour& out) {
+  if (paint.none) return false;
+  if (!paint.gradient) {
+    out = paint.colour;
+    out.a *= opacity;
+    return true;
+  }
+  for (const SvgGradient& gradient : gradients) {
+    if (gradient.id != paint.gradient_id) continue;
+    const double width = std::max(1e-9, shape.max_x - shape.min_x);
+    const double height = std::max(1e-9, shape.max_y - shape.min_y);
+    const double u = (x - shape.min_x) / width;
+    const double v = (y - shape.min_y) / height;
+    const double dx = gradient.x2 - gradient.x1;
+    const double dy = gradient.y2 - gradient.y1;
+    const double length2 = dx * dx + dy * dy;
+    double t = length2 <= 1e-12 ? 0.0 : ((u - gradient.x1) * dx + (v - gradient.y1) * dy) / length2;
+    t = std::max(0.0, std::min(1.0, t));
+    out = gradient_colour(gradient, t);
+    out.a *= opacity;
+    return true;
+  }
+  return false;
+}
+
+class SvgPathReader {
+ public:
+  explicit SvgPathReader(const std::string& data) : data_(data) {}
+
+  bool read_number(double& value) {
+    skip_separators();
+    if (position_ >= data_.size()) return false;
+    const char first = data_[position_];
+    if (!(first == '-' || first == '+' || first == '.' || (first >= '0' && first <= '9'))) {
+      return false;
+    }
+    const size_t start = position_;
+    if (data_[position_] == '-' || data_[position_] == '+') ++position_;
+    while (position_ < data_.size() &&
+           ((data_[position_] >= '0' && data_[position_] <= '9') || data_[position_] == '.')) {
+      ++position_;
+    }
+    if (position_ < data_.size() && (data_[position_] == 'e' || data_[position_] == 'E')) {
+      ++position_;
+      if (position_ < data_.size() && (data_[position_] == '-' || data_[position_] == '+')) {
+        ++position_;
+      }
+      while (position_ < data_.size() && data_[position_] >= '0' && data_[position_] <= '9') {
+        ++position_;
+      }
+    }
+    try {
+      value = std::stod(data_.substr(start, position_ - start));
+      return true;
+    } catch (...) {
+      return false;
+    }
+  }
+
+  bool at_end() {
+    skip_separators();
+    return position_ >= data_.size();
+  }
+
+  char command() {
+    skip_separators();
+    if (position_ >= data_.size()) return 0;
+    const char c = data_[position_];
+    if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
+      ++position_;
+      return c;
+    }
+    return 0;
+  }
+
+  bool has_number() {
+    skip_separators();
+    if (position_ >= data_.size()) return false;
+    const char c = data_[position_];
+    return c == '-' || c == '+' || c == '.' || (c >= '0' && c <= '9');
+  }
+
+ private:
+  void skip_separators() {
+    while (position_ < data_.size() &&
+           (data_[position_] == ' ' || data_[position_] == '\t' || data_[position_] == '\r' ||
+            data_[position_] == '\n' || data_[position_] == ',')) {
+      ++position_;
+    }
+  }
+
+  const std::string& data_;
+  size_t position_ = 0;
+};
+
+SvgPoint cubic_point(const SvgPoint& p0, const SvgPoint& p1, const SvgPoint& p2,
+                     const SvgPoint& p3, double t) {
+  const double u = 1.0 - t;
+  const double b0 = u * u * u;
+  const double b1 = 3.0 * u * u * t;
+  const double b2 = 3.0 * u * t * t;
+  const double b3 = t * t * t;
+  return SvgPoint{b0 * p0.x + b1 * p1.x + b2 * p2.x + b3 * p3.x,
+                  b0 * p0.y + b1 * p1.y + b2 * p2.y + b3 * p3.y};
+}
+
+void append_cubic(std::vector<SvgPoint>& out, const SvgPoint& p0, const SvgPoint& p1,
+                  const SvgPoint& p2, const SvgPoint& p3) {
+  constexpr int kSegments = 16;
+  for (int i = 1; i <= kSegments; ++i) {
+    out.push_back(cubic_point(p0, p1, p2, p3, double(i) / kSegments));
+  }
+}
+
+bool parse_path_data(const std::string& data, std::vector<std::vector<SvgPoint>>& subpaths) {
+  SvgPathReader reader(data);
+  std::vector<SvgPoint> current_path;
+  SvgPoint current{0.0, 0.0};
+  SvgPoint start{0.0, 0.0};
+  SvgPoint previous_cubic_control{0.0, 0.0};
+  bool had_cubic = false;
+  char command = 0;
+
+  auto flush = [&]() {
+    if (!current_path.empty()) {
+      subpaths.push_back(current_path);
+      current_path.clear();
+    }
+  };
+  auto number = [&](double& value) { return reader.read_number(value); };
+
+  while (!reader.at_end()) {
+    const char next = reader.command();
+    if (next != 0) command = next;
+    if (command == 0) break;
+
+    if (command == 'Z' || command == 'z') {
+      current = start;
+      flush();
+      command = 0;
+      continue;
+    }
+    if (command == 'M' || command == 'm') {
+      double x = 0.0, y = 0.0;
+      if (!number(x) || !number(y)) return false;
+      flush();
+      if (command == 'm') {
+        x += current.x;
+        y += current.y;
+      }
+      current = SvgPoint{x, y};
+      start = current;
+      current_path.push_back(current);
+      command = command == 'M' ? 'L' : 'l';
+      had_cubic = false;
+      continue;
+    }
+    if (command == 'L' || command == 'l') {
+      double x = 0.0, y = 0.0;
+      if (!number(x) || !number(y)) return false;
+      if (command == 'l') {
+        x += current.x;
+        y += current.y;
+      }
+      current = SvgPoint{x, y};
+      current_path.push_back(current);
+      had_cubic = false;
+      continue;
+    }
+    if (command == 'H' || command == 'h') {
+      double x = 0.0;
+      if (!number(x)) return false;
+      current.x = command == 'h' ? current.x + x : x;
+      current_path.push_back(current);
+      had_cubic = false;
+      continue;
+    }
+    if (command == 'V' || command == 'v') {
+      double y = 0.0;
+      if (!number(y)) return false;
+      current.y = command == 'v' ? current.y + y : y;
+      current_path.push_back(current);
+      had_cubic = false;
+      continue;
+    }
+    if (command == 'C' || command == 'c' || command == 'S' || command == 's') {
+      SvgPoint c1{current.x, current.y};
+      SvgPoint c2{0.0, 0.0};
+      SvgPoint end{0.0, 0.0};
+      const bool smooth = command == 'S' || command == 's';
+      const bool relative = command == 'c' || command == 's';
+      if (!smooth) {
+        if (!number(c1.x) || !number(c1.y)) return false;
+      }
+      if (!number(c2.x) || !number(c2.y) || !number(end.x) || !number(end.y)) return false;
+      if (relative) {
+        if (!smooth) {
+          c1.x += current.x;
+          c1.y += current.y;
+        }
+        c2.x += current.x;
+        c2.y += current.y;
+        end.x += current.x;
+        end.y += current.y;
+      }
+      if (smooth) {
+        if (had_cubic) {
+          c1.x = 2.0 * current.x - previous_cubic_control.x;
+          c1.y = 2.0 * current.y - previous_cubic_control.y;
+        } else {
+          c1 = current;
+        }
+      }
+      append_cubic(current_path, current, c1, c2, end);
+      previous_cubic_control = c2;
+      had_cubic = true;
+      current = end;
+      continue;
+    }
+    // An unsupported command: stop at the first bytes this renderer cannot read.
+    return false;
+  }
+  flush();
+  return !subpaths.empty();
+}
+
+bool point_in_polygon(const std::vector<SvgPoint>& polygon, double x, double y) {
+  bool inside = false;
+  for (size_t i = 0, j = polygon.size() - 1; i < polygon.size(); j = i++) {
+    const SvgPoint& a = polygon[i];
+    const SvgPoint& b = polygon[j];
+    if (((a.y > y) != (b.y > y)) &&
+        x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+double distance_to_segment(double px, double py, const SvgPoint& a, const SvgPoint& b) {
+  const double dx = b.x - a.x;
+  const double dy = b.y - a.y;
+  const double length2 = dx * dx + dy * dy;
+  double t = length2 <= 1e-12 ? 0.0 : ((px - a.x) * dx + (py - a.y) * dy) / length2;
+  t = std::max(0.0, std::min(1.0, t));
+  const double cx = a.x + dx * t;
+  const double cy = a.y + dy * t;
+  const double ex = px - cx;
+  const double ey = py - cy;
+  return std::sqrt(ex * ex + ey * ey);
+}
+
+void composite(SvgColour& destination, const SvgColour& source) {
+  if (source.a <= 0.0) return;
+  const double out_alpha = source.a + destination.a * (1.0 - source.a);
+  if (out_alpha <= 1e-12) return;
+  destination.r = (source.r * source.a + destination.r * destination.a * (1.0 - source.a)) /
+                  out_alpha;
+  destination.g = (source.g * source.a + destination.g * destination.a * (1.0 - source.a)) /
+                  out_alpha;
+  destination.b = (source.b * source.a + destination.b * destination.a * (1.0 - source.a)) /
+                  out_alpha;
+  destination.a = out_alpha;
+}
+
+bool parse_svg(const std::string& text, double& view_x, double& view_y, double& view_width,
+               double& view_height, std::vector<SvgGradient>& gradients,
+               std::vector<SvgShape>& shapes) {
+  const size_t svg_tag = text.find("<svg");
+  if (svg_tag == std::string::npos) return false;
+  const size_t svg_end = text.find('>', svg_tag);
+  if (svg_end == std::string::npos) return false;
+  const std::string svg_head = text.substr(svg_tag, svg_end - svg_tag);
+  const std::string view_box = svg_attribute(svg_head, "viewBox");
+  if (!view_box.empty()) {
+    SvgPathReader box(view_box);
+    if (!box.read_number(view_x) || !box.read_number(view_y) ||
+        !box.read_number(view_width) || !box.read_number(view_height)) {
+      return false;
+    }
+  } else {
+    view_x = 0.0;
+    view_y = 0.0;
+    view_width = parse_number(svg_attribute(svg_head, "width"), 64.0);
+    view_height = parse_number(svg_attribute(svg_head, "height"), 64.0);
+  }
+  if (view_width <= 0.0 || view_height <= 0.0) return false;
+
+  size_t position = 0;
+  while ((position = text.find("<linearGradient", position)) != std::string::npos) {
+    const size_t tag_end = text.find('>', position);
+    if (tag_end == std::string::npos) return false;
+    const std::string head = text.substr(position, tag_end - position);
+    SvgGradient gradient;
+    gradient.id = svg_attribute(head, "id");
+    gradient.x1 = parse_number(svg_attribute(head, "x1"), 0.0);
+    gradient.y1 = parse_number(svg_attribute(head, "y1"), 0.0);
+    gradient.x2 = parse_number(svg_attribute(head, "x2"), 1.0);
+    gradient.y2 = parse_number(svg_attribute(head, "y2"), 0.0);
+    const size_t close = text.find("</linearGradient>", tag_end);
+    const size_t limit = close == std::string::npos ? text.size() : close;
+    size_t stop_at = tag_end;
+    while ((stop_at = text.find("<stop", stop_at)) != std::string::npos && stop_at < limit) {
+      const size_t stop_end = text.find('>', stop_at);
+      if (stop_end == std::string::npos || stop_end > limit) break;
+      const std::string stop_tag = text.substr(stop_at, stop_end - stop_at);
+      SvgStop stop;
+      stop.offset = parse_number(svg_attribute(stop_tag, "offset"), 0.0);
+      if (stop.offset > 1.0) stop.offset /= 100.0;
+      stop.colour =
+          parse_colour(svg_attribute(stop_tag, "stop-color"), SvgColour{0.0, 0.0, 0.0, 1.0});
+      stop.colour.a = parse_number(svg_attribute(stop_tag, "stop-opacity"), 1.0);
+      gradient.stops.push_back(stop);
+      stop_at = stop_end + 1;
+    }
+    std::sort(gradient.stops.begin(), gradient.stops.end(),
+              [](const SvgStop& a, const SvgStop& b) { return a.offset < b.offset; });
+    gradients.push_back(gradient);
+    position = limit;
+  }
+
+  position = 0;
+  while ((position = text.find("<path", position)) != std::string::npos) {
+    const size_t tag_end = text.find('>', position);
+    if (tag_end == std::string::npos) return false;
+    const std::string tag = text.substr(position, tag_end - position);
+    position = tag_end + 1;
+    SvgShape shape;
+    const std::string data = svg_attribute(tag, "d");
+    if (data.empty()) continue;
+    if (!parse_path_data(data, shape.subpaths)) {
+      return false;
+    }
+    shape.fill = parse_paint(svg_attribute(tag, "fill"), true);
+    shape.stroke = parse_paint(svg_attribute(tag, "stroke"), false);
+    shape.fill_opacity = parse_number(svg_attribute(tag, "fill-opacity"), 1.0);
+    shape.stroke_opacity = parse_number(svg_attribute(tag, "stroke-opacity"), 1.0);
+    shape.opacity = parse_number(svg_attribute(tag, "opacity"), 1.0);
+    shape.stroke_width = parse_number(svg_attribute(tag, "stroke-width"), 1.0);
+    shape.min_x = shape.min_y = 1e30;
+    shape.max_x = shape.max_y = -1e30;
+    for (const auto& path : shape.subpaths) {
+      for (const SvgPoint& point : path) {
+        shape.min_x = std::min(shape.min_x, point.x);
+        shape.min_y = std::min(shape.min_y, point.y);
+        shape.max_x = std::max(shape.max_x, point.x);
+        shape.max_y = std::max(shape.max_y, point.y);
+      }
+    }
+    shapes.push_back(shape);
+  }
+  return !shapes.empty();
+}
+
+bool decode_svg(const std::string& path, Png& image, std::string& error) {
+  std::ifstream input(path, std::ios::binary);
+  if (!input) {
+    error = "cannot open " + path;
+    return false;
+  }
+  const std::string text((std::istreambuf_iterator<char>(input)),
+                         std::istreambuf_iterator<char>());
+  double view_x = 0.0, view_y = 0.0, view_width = 0.0, view_height = 0.0;
+  std::vector<SvgGradient> gradients;
+  std::vector<SvgShape> shapes;
+  if (!parse_svg(text, view_x, view_y, view_width, view_height, gradients, shapes)) {
+    error = path + " is not an SVG this tool can rasterise";
+    return false;
+  }
+  constexpr int kCanvas = 256;
+  constexpr int kSamples = 4;
+  image.width = kCanvas;
+  image.height = kCanvas;
+  image.rgba.resize(size_t(kCanvas) * kCanvas * 4, 0);
+  const double extent = std::max(view_width, view_height);
+  const double scale = double(kCanvas) / extent;
+  const double offset_x = (double(kCanvas) - view_width * scale) * 0.5;
+  const double offset_y = (double(kCanvas) - view_height * scale) * 0.5;
+  for (int py = 0; py < kCanvas; ++py) {
+    for (int px = 0; px < kCanvas; ++px) {
+      double sum_r = 0.0, sum_g = 0.0, sum_b = 0.0, sum_a = 0.0;
+      for (int sy = 0; sy < kSamples; ++sy) {
+        for (int sx = 0; sx < kSamples; ++sx) {
+          const double target_x = (px + (sx + 0.5) / kSamples - offset_x) / scale + view_x;
+          const double target_y = (py + (sy + 0.5) / kSamples - offset_y) / scale + view_y;
+          SvgColour result{0.0, 0.0, 0.0, 0.0};
+          for (const SvgShape& shape : shapes) {
+            bool inside = false;
+            for (const auto& polygon : shape.subpaths) {
+              if (polygon.size() >= 3 && point_in_polygon(polygon, target_x, target_y)) {
+                inside = true;
+                break;
+              }
+            }
+            SvgColour fill;
+            if (inside && paint_colour(shape.fill, target_x, target_y, shape, gradients,
+                                       shape.opacity * shape.fill_opacity, fill)) {
+              composite(result, fill);
+            }
+            if (!shape.stroke.none && shape.stroke_width > 0.0) {
+              bool on_stroke = false;
+              const double half = shape.stroke_width * 0.5;
+              for (const auto& polygon : shape.subpaths) {
+                for (size_t i = 1; i < polygon.size() && !on_stroke; ++i) {
+                  if (distance_to_segment(target_x, target_y, polygon[i - 1], polygon[i]) <= half) {
+                    on_stroke = true;
+                  }
+                }
+                if (on_stroke) break;
+              }
+              SvgColour stroke;
+              if (on_stroke && paint_colour(shape.stroke, target_x, target_y, shape, gradients,
+                                            shape.opacity * shape.stroke_opacity, stroke)) {
+                composite(result, stroke);
+              }
+            }
+          }
+          sum_r += result.r * result.a;
+          sum_g += result.g * result.a;
+          sum_b += result.b * result.a;
+          sum_a += result.a;
+        }
+      }
+      uint8_t* pixel = image.rgba.data() + (size_t(py) * kCanvas + px) * 4;
+      if (sum_a > 1e-12) {
+        pixel[0] = uint8_t(std::max(0.0, std::min(255.0, sum_r / sum_a * 255.0 + 0.5)));
+        pixel[1] = uint8_t(std::max(0.0, std::min(255.0, sum_g / sum_a * 255.0 + 0.5)));
+        pixel[2] = uint8_t(std::max(0.0, std::min(255.0, sum_b / sum_a * 255.0 + 0.5)));
+        pixel[3] = uint8_t(std::max(0.0, std::min(255.0, sum_a / (kSamples * kSamples) * 255.0 + 0.5)));
+      }
+    }
+  }
+  return true;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -301,12 +888,14 @@ int main(int argc, char** argv) {
     else if (argument == "--out" && i + 1 < argc) destination = argv[++i];
   }
   if (source.empty() || destination.empty()) {
-    std::fprintf(stderr, "usage: nebula-icon --src <logo.png> --out <app.ico>\n");
+    std::fprintf(stderr, "usage: nebula-icon --src <logo.svg|logo.png> --out <app.ico>\n");
     return 2;
   }
   Png image;
   std::string error;
-  if (!decode_png(source, image, error)) {
+  const bool svg = source.size() >= 4 && source.compare(source.size() - 4, 4, ".svg") == 0;
+  const bool decoded = svg ? decode_svg(source, image, error) : decode_png(source, image, error);
+  if (!decoded) {
     std::fprintf(stderr, "nebula-icon: %s\n", error.c_str());
     return 1;
   }

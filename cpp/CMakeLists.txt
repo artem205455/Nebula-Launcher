@@ -73,7 +73,7 @@ if(WIN32)
 endif()
 
 # ---------------------------------------------------------------------------
-# The Windows icon: the installer's own logo, decoded from PNG and written as
+# The Windows icon: the product's SVG logo, rasterised and written as
 # an ICO with every frame Windows asks for. It is built for the host on the
 # runner (the cross compiler cannot run there), then given to the Windows
 # resource compiler for both executables. One source, one icon, no redrawing.
@@ -102,10 +102,10 @@ if(WIN32)
   if(NOT NEBULA_ICON_PATH)
     add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/nebula-app.ico
       COMMAND $<TARGET_FILE:nebula-icon>
-              --src ${CMAKE_CURRENT_SOURCE_DIR}/design/logo.png
+              --src ${CMAKE_CURRENT_SOURCE_DIR}/design/logo.svg
               --out ${CMAKE_BINARY_DIR}/nebula-app.ico
-      DEPENDS nebula-icon ${CMAKE_CURRENT_SOURCE_DIR}/design/logo.png
-      COMMENT "Preparing the Windows icon from the installer's logo")
+      DEPENDS nebula-icon ${CMAKE_CURRENT_SOURCE_DIR}/design/logo.svg
+      COMMENT "Preparing the Windows icon from the Nebula logo")
     add_custom_target(nebula_ico DEPENDS ${CMAKE_BINARY_DIR}/nebula-app.ico)
     set(NEBULA_ICON_PATH "${CMAKE_BINARY_DIR}/nebula-app.ico")
   elseif(NOT EXISTS "${NEBULA_ICON_PATH}")
