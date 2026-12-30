@@ -568,15 +568,28 @@ bool ping_server(const std::string& address, int timeout_ms, std::string& out, s
   const JsonValue* version = document->get("version");
   const JsonValue* description = document->get("description");
   std::string motd;
-  if (description != nullptr) {
-    if (description->is_string()) motd = description->text;
-    else motd = description->string_or("text");
-  }
+  const auto append_text = [&motd](auto&& self, const JsonValue& node, int depth) -> void {
+    if (depth > 12 || motd.size() >= 1024) return;
+    if (node.is_string()) motd.append(node.text, 0, 1024 - motd.size());
+    if (node.is_object()) {
+      if (const JsonValue* text = node.get("text")) self(self, *text, depth + 1);
+      if (const JsonValue* extra = node.get("extra")) self(self, *extra, depth + 1);
+    }
+    if (node.is_array()) {
+      for (const auto& child : node.array) {
+        if (motd.size() >= 1024) break;
+        self(self, child, depth + 1);
+      }
+    }
+  };
+  if (description != nullptr) append_text(append_text, *description, 0);
+  std::string favicon = document->string_or("favicon");
+  if (favicon.size() > 32768 || !favicon.starts_with("data:image/png;base64,")) favicon.clear();
   out = "{\"online\":true,\"players\":" +
         std::to_string(players != nullptr ? players->integer_or("online", 0) : 0) + ",\"max\":" +
         std::to_string(players != nullptr ? players->integer_or("max", 0) : 0) + ",\"version\":" +
         nebula::json_quote(version != nullptr ? version->string_or("name") : "") + ",\"motd\":" +
-        nebula::json_quote(motd) + ",\"latencyMs\":" + std::to_string(latency) + "}";
+        nebula::json_quote(motd) + ",\"favicon\":" + nebula::json_quote(favicon) + ",\"latencyMs\":" + std::to_string(latency) + "}";
   return true;
 }
 #endif

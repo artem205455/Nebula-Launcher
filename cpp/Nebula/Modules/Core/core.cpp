@@ -667,6 +667,7 @@ class Core final : public nebula::Module {
     set_field(view, "name", text_value(signed_in ? account_.string_or("name") : ""));
     set_field(view, "uuid", text_value(signed_in ? uuid : ""));
     set_field(view, "skin", text_value(signed_in ? account_.string_or("skin") : ""));
+    set_field(view, "accountType", text_value(signed_in ? account_.string_or("accountType") : ""));
     // A Nebula Account plays Minecraft's offline mode: it owns the game it
     // starts, so no Microsoft entitlement stands between it and the button.
     const bool offline = nebula::equal_fold(
@@ -2122,7 +2123,12 @@ class Core final : public nebula::Module {
 
   int32_t servers_refresh(std::string& out, std::string& error) {
     if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    if (servers_check_pending_.exchange(true)) {
+      out = state_json();
+      return NEBULA_OK;
+    }
     if (host().post("core:servers", &Core::servers_task, this) == nullptr) {
+      servers_check_pending_.store(false);
       error = "the favourites cannot be checked";
       return NEBULA_E_STATE;
     }
@@ -2132,7 +2138,12 @@ class Core final : public nebula::Module {
 
   static void NEBULA_CALL servers_task(void* user) {
     if (user == nullptr) return;
-    static_cast<Core*>(user)->run_ping();
+    auto* core = static_cast<Core*>(user);
+    struct ResetPending {
+      std::atomic<bool>& pending;
+      ~ResetPending() { pending.store(false); }
+    } reset{core->servers_check_pending_};
+    core->run_ping();
   }
 
   // One query per favourite, each bounded by its own three seconds: a server
@@ -3722,6 +3733,7 @@ class Core final : public nebula::Module {
   JsonValue last_launch_;
   JsonValue servers_;
   JsonValue server_status_;
+  std::atomic<bool> servers_check_pending_{false};
   JsonValue update_;
   JsonValue job_args_;
   std::string sign_in_state_ = "idle";
