@@ -571,7 +571,7 @@ class FlowGrid final : public QGridLayout {
 // re-laying anything out by hand.
 class NavButton final : public QPushButton {
  public:
-  enum class Glyph { Home, News, Versions, Servers, Skins, Settings, About };
+  enum class Glyph { Home, News, Versions, Servers, Skins, Accounts, Settings, About };
 
   NavButton(Glyph glyph, const QString& name) : QPushButton(name), glyph_(glyph) {
     setCheckable(true);
@@ -667,6 +667,13 @@ class NavButton final : public QPushButton {
         painter.drawRoundedRect(QRectF(x - 5, y - 1, 10, 9), 2.5, 2.5);
         break;
       }
+      case Glyph::Accounts: {
+        painter.drawEllipse(QPointF(x - 2, y - 5.0), 3.0, 3.0);
+        painter.drawArc(QRectF(x - 8.5, y - 1.5, 13.0, 12.0), 15 * 16, 150 * 16);
+        painter.drawLine(QPointF(x + 6, y + 4), QPointF(x + 6, y + 10));
+        painter.drawLine(QPointF(x + 3, y + 7), QPointF(x + 9, y + 7));
+        break;
+      }
       case Glyph::News: {
         painter.drawRoundedRect(QRectF(x - 7, y - 9, 14, 18), 2, 2);
         painter.drawLine(QPointF(x - 4, y - 4), QPointF(x + 4, y - 4));
@@ -725,6 +732,12 @@ QIcon route_icon(int route) {
       p.drawRoundedRect(QRectF(4, 3, 13, 15), 1.5, 1.5);
       p.drawLine(7, 8, 14, 8);
       p.drawLine(7, 12, 14, 12);
+      break;
+    case 8:
+      p.drawEllipse(QPointF(8.5, 7), 2.6, 2.6);
+      p.drawArc(QRectF(3.5, 10, 10, 10), 20 * 16, 140 * 16);
+      p.drawLine(15, 12, 15, 17);
+      p.drawLine(12.5, 14.5, 17.5, 14.5);
       break;
     default:
       p.drawLine(4, 5, 17, 5);
@@ -938,7 +951,7 @@ class LauncherWindow final : public QMainWindow {
     routeMark->setPixmap(brand_icon().pixmap(QSize(23, 23), devicePixelRatioF()));
     links->addWidget(routeMark);
     links->addSpacing(10);
-    for (int i : {0, 3, 2, 1, 5}) {
+    for (int i : {0, 8, 3, 2, 1, 5}) {
       if (i == 5) links->addStretch();
       auto* b = button(QString());
       b->setObjectName("iconRoute");
@@ -995,6 +1008,7 @@ class LauncherWindow final : public QMainWindow {
     pages_->addWidget(build_settings());
     pages_->addWidget(build_about());
     pages_->addWidget(page_of(installation_));
+    pages_->addWidget(build_accounts());
     layout->addWidget(pages_, 1);
     dock_ = build_launch_dock();
 
@@ -1605,6 +1619,7 @@ class LauncherWindow final : public QMainWindow {
       account_switch_->setVisible(account_switch_->count() > 1);
     }
 
+    refresh_accounts_page();
     set_busy(busy);
     setWindowTitle("Nebula · " + player);
   }
@@ -2034,7 +2049,8 @@ class LauncherWindow final : public QMainWindow {
                  {NavButton::Glyph::Skins, "Skins"},
                  {NavButton::Glyph::Settings, "Settings"},
                  {NavButton::Glyph::About, "About"},
-                 {NavButton::Glyph::Settings, "Diagnostics"}};
+                 {NavButton::Glyph::Settings, "Diagnostics"},
+                 {NavButton::Glyph::Accounts, "Accounts"}};
     for (int index = 0; index < static_cast<int>(std::size(pages)); ++index) {
       auto* item = new NavButton(pages[index].glyph, qt(pages[index].name));
       QObject::connect(item, &QPushButton::clicked, this, [this, index] { set_page(index); });
@@ -3052,6 +3068,145 @@ class LauncherWindow final : public QMainWindow {
     return page_of(content);
   }
 
+  QWidget* build_accounts() {
+    auto* content = new QWidget();
+    auto* layout = new QVBoxLayout(content);
+    layout->setSpacing(14);
+    layout->addWidget(page_header("NEBULA", "Accounts",
+                                  "Offline accounts by nickname: create as many as you need and "
+                                  "switch between them."));
+
+    auto* create_card = card();
+    auto* create_layout = new QVBoxLayout(create_card);
+    create_layout->setContentsMargins(20, 18, 20, 18);
+    create_layout->setSpacing(8);
+    create_layout->addWidget(text_label("NEW ACCOUNT", "eyebrow"));
+    auto* form = new QHBoxLayout();
+    form->setSpacing(8);
+    accounts_nick_ = new QLineEdit();
+    accounts_nick_->setPlaceholderText("Nickname");
+    accounts_nick_->setMaxLength(16);
+    form->addWidget(accounts_nick_, 1);
+    auto* create = button("Create account", true);
+    QObject::connect(create, &QPushButton::clicked, this, [this] { create_offline_account(); });
+    QObject::connect(accounts_nick_, &QLineEdit::returnPressed, this,
+                     [this] { create_offline_account(); });
+    form->addWidget(create);
+    create_layout->addLayout(form);
+    create_layout->addWidget(text_label(
+        "No password and no sign-in: an offline account plays Minecraft under that nickname.",
+        "hint", true));
+    accounts_hint_ = text_label("", "hint", true);
+    create_layout->addWidget(accounts_hint_);
+    layout->addWidget(create_card);
+
+    auto* list_card = card();
+    auto* list_layout = new QVBoxLayout(list_card);
+    list_layout->setContentsMargins(20, 18, 20, 18);
+    list_layout->setSpacing(8);
+    list_layout->addWidget(text_label("YOUR ACCOUNTS", "eyebrow"));
+    accounts_list_ = new QVBoxLayout();
+    accounts_list_->setSpacing(8);
+    list_layout->addLayout(accounts_list_);
+    layout->addWidget(list_card);
+    layout->addStretch(1);
+    return page_of(content);
+  }
+
+  void create_offline_account() {
+    if (accounts_nick_ == nullptr) return;
+    const QString typed = accounts_nick_->text().trimmed();
+    const std::string nick = typed.toStdString();
+    if (nick.empty() || nick.size() > 16) {
+      if (accounts_hint_ != nullptr) {
+        accounts_hint_->setText(QStringLiteral("Enter a nickname of 1 to 16 characters"));
+      }
+      return;
+    }
+    if (accounts_hint_ != nullptr) accounts_hint_->setText(QString());
+    accounts_nick_->clear();
+    if (act("account.login", "{\"nick\":" + nebula::json_quote(nick) + "}")) {
+      if (accounts_hint_ != nullptr) {
+        accounts_hint_->setText(QStringLiteral("Account ") + typed +
+                                QStringLiteral(" is created and signed in"));
+      }
+    }
+  }
+
+  void refresh_accounts_page() {
+    if (accounts_list_ == nullptr) return;
+    const JsonValue* accounts = state_.get("accounts");
+    QStringList signature;
+    if (accounts != nullptr && accounts->is_array()) {
+      for (const JsonValue& entry : accounts->array) {
+        if (!entry.is_object()) continue;
+        signature << field(entry, "uuid") << field(entry, "name") << field(entry, "accountType")
+                  << (flag(entry, "active", false) ? QStringLiteral("1") : QStringLiteral("0"));
+      }
+    }
+    const QString joined = signature.join(QLatin1Char('\n'));
+    if (joined == accounts_rows_signature_) return;
+    accounts_rows_signature_ = joined;
+    while (accounts_list_->count() > 0) {
+      QLayoutItem* item = accounts_list_->takeAt(0);
+      if (item == nullptr) continue;
+      if (item->widget() != nullptr) delete item->widget();
+      delete item;
+    }
+    int shown = 0;
+    if (accounts != nullptr && accounts->is_array()) {
+      for (const JsonValue& entry : accounts->array) {
+        if (!entry.is_object()) continue;
+        const QString uuid = field(entry, "uuid");
+        const QString name = field(entry, "name");
+        if (uuid.isEmpty() || name.isEmpty()) continue;
+        ++shown;
+        const bool active = flag(entry, "active", false);
+        const QString type = field(entry, "accountType").toLower();
+        const QString kind = type == "nebula"
+                                 ? QStringLiteral("Offline account")
+                                 : (type == "microsoft" ? QStringLiteral("Microsoft account")
+                                                        : QStringLiteral("Account"));
+        auto* row = tile();
+        auto* row_layout = new QHBoxLayout(row);
+        row_layout->setContentsMargins(14, 10, 14, 10);
+        row_layout->setSpacing(12);
+        auto* avatar = text_label(name.left(1).toUpper(), "big");
+        avatar->setFixedWidth(32);
+        avatar->setAlignment(Qt::AlignCenter);
+        row_layout->addWidget(avatar);
+        auto* texts = new QVBoxLayout();
+        texts->setSpacing(1);
+        texts->addWidget(text_label(name, "label"));
+        texts->addWidget(text_label(active ? kind + QStringLiteral(" · signed in") : kind,
+                                    "hint", true));
+        row_layout->addLayout(texts, 1);
+        if (active) {
+          auto* badge = text_label("Active", "hint");
+          badge->setObjectName("pill");
+          row_layout->addWidget(badge);
+        }
+        auto* use = button(active ? QStringLiteral("In use") : QStringLiteral("Use"));
+        use->setEnabled(!active);
+        QObject::connect(use, &QPushButton::clicked, this, [this, uuid] {
+          act("account.switch", "{\"uuid\":" + nebula::json_quote(uuid.toStdString()) + "}");
+        });
+        row_layout->addWidget(use);
+        auto* remove = button("Remove");
+        remove->setProperty("danger", true);
+        QObject::connect(remove, &QPushButton::clicked, this, [this, uuid] {
+          act("account.remove", "{\"uuid\":" + nebula::json_quote(uuid.toStdString()) + "}");
+        });
+        row_layout->addWidget(remove);
+        accounts_list_->addWidget(row);
+      }
+    }
+    if (shown == 0) {
+      accounts_list_->addWidget(text_label(
+          "No accounts yet. Type a nickname above and create the first one.", "hint", true));
+    }
+  }
+
   QWidget* build_settings() {
     auto* content = new QWidget();
     auto* root_layout = new QVBoxLayout(content);
@@ -3477,6 +3632,12 @@ class LauncherWindow final : public QMainWindow {
   QLabel* profile_state_ = nullptr;
   QLabel* profile_dir_ = nullptr;
   QListWidget* versions_list_ = nullptr;
+
+  // accounts
+  QLineEdit* accounts_nick_ = nullptr;
+  QLabel* accounts_hint_ = nullptr;
+  QVBoxLayout* accounts_list_ = nullptr;
+  QString accounts_rows_signature_;
 
   // servers
   QLineEdit* server_name_ = nullptr;

@@ -232,6 +232,7 @@ class Core final : public nebula::Module {
     if (command == "account.signout") return account_signout(out, error);
     if (command == "account.refresh") return account_refresh(out, error);
     if (command == "account.switch") return account_switch(*document, out, error);
+    if (command == "account.remove") return account_remove(*document, out, error);
     if (command == "skins.connect") return skins_connect(out, error);
     if (command == "skins.cancel") return skins_cancel(out, error);
     if (command == "skins.disconnect") return skins_disconnect(out, error);
@@ -692,6 +693,22 @@ class Core final : public nebula::Module {
     return document;
   }
 
+  // The remembered accounts with the active one marked, computed from the
+  // session that is signed in now: the flag was written once at load, so a
+  // switch or a new offline account left the list naming the previous one.
+  JsonValue accounts_view_locked() const {
+    JsonValue list = accounts_;
+    if (list.kind != JsonValue::Kind::Array) list.kind = JsonValue::Kind::Array;
+    const std::string active = nebula::trim(account_.string_or("uuid"));
+    for (JsonValue& entry : list.array) {
+      if (!entry.is_object()) continue;
+      set_field(entry, "active",
+                bool_value(!active.empty() &&
+                           nebula::equal_fold(entry.string_or("uuid"), active)));
+    }
+    return list;
+  }
+
   // The Nebula Account form's own state, as the window reads it: a sign-in that
   // is in flight, or the sentence the service refused it with. It is a document
   // of its own, so the Microsoft button never shows a Nebula Account's state.
@@ -728,7 +745,7 @@ class Core final : public nebula::Module {
     set_field(document, "servers", servers_view());
     set_field(document, "update", update_);
     set_field(document, "account", account_view_locked());
-    set_field(document, "accounts", accounts_);
+    set_field(document, "accounts", accounts_view_locked());
     set_field(document, "signIn", sign_in_document_locked());
     set_field(document, "namedSignIn", named_sign_in_document_locked());
     set_field(document, "skins", skins_view_);
@@ -1009,17 +1026,20 @@ class Core final : public nebula::Module {
     if (!list.is_array()) list.kind = JsonValue::Kind::Array;
     const std::string uuid = nebula::trim(session.string_or("uuid"));
     const std::string name = nebula::trim(session.string_or("name"));
+    const std::string type = nebula::trim(session.string_or("accountType"));
     bool replaced = false;
     for (JsonValue& entry : list.array) {
       if (!entry.is_object()) continue;
       if (!nebula::equal_fold(entry.string_or("uuid"), uuid)) continue;
       set_field(entry, "name", text_value(name));
+      if (!type.empty()) set_field(entry, "accountType", text_value(type));
       replaced = true;
     }
     if (!replaced) {
       JsonValue entry = object_value();
       set_field(entry, "uuid", text_value(uuid));
       set_field(entry, "name", text_value(name));
+      if (!type.empty()) set_field(entry, "accountType", text_value(type));
       list.array.push_back(std::move(entry));
     }
     accounts_ = std::move(list);
@@ -1298,6 +1318,53 @@ class Core final : public nebula::Module {
                            nebula::trim(session.string_or("name")),
                            microsoft ? nebula::trim(session.string_or("skin")) : std::string(),
                            microsoft ? nebula::trim(session.string_or("cape")) : std::string());
+    out = state_json();
+    host().emit("core:state", out);
+    return NEBULA_OK;
+  }
+
+  // One remembered account is forgotten: its session is removed from the vault
+  // and its name from the list. Removing the one that is signed in signs the
+  // launcher out too, so the game is never started as an account that is gone.
+  int32_t account_remove(const JsonValue& args, std::string& out, std::string& error) {
+    if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
+    const std::string uuid = nebula::trim(args.string_or("uuid"));
+    if (uuid.empty()) {
+      error = "account.remove needs the account's UUID";
+      return NEBULA_E_ARGUMENT;
+    }
+    bool active = false;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      active = nebula::equal_fold(nebula::trim(account_.string_or("uuid")), uuid);
+    }
+    vault_remove("account-" + uuid);
+    JsonValue patch = object_value();
+    if (active) set_field(patch, "accountUUID", text_value(""));
+    std::string settings_error;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      JsonValue kept;
+      kept.kind = JsonValue::Kind::Array;
+      for (const JsonValue& entry : accounts_.array) {
+        if (entry.is_object() && nebula::equal_fold(entry.string_or("uuid"), uuid)) continue;
+        kept.array.push_back(entry);
+      }
+      accounts_ = std::move(kept);
+      set_field(patch, "accounts", accounts_);
+    }
+    save_settings(patch, settings_error);
+    if (active) {
+      {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        account_ = object_value();
+      }
+      std::string removed;
+      std::string remove_error;
+      module_call("Nebula.Skins", "client.remove",
+                  "{\"gameDir\":" + nebula::json_quote(game_dir_lockfree()) + "}", removed,
+                  remove_error);
+    }
     out = state_json();
     host().emit("core:state", out);
     return NEBULA_OK;
