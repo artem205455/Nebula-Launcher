@@ -1722,16 +1722,14 @@ class LauncherWindow final : public QMainWindow {
       statusBar()->showMessage(
           info != nullptr && info->is_string()
               ? qt(info->text)
-              : qt("no client release is configured: a signed release manifest and key are "
-                   "needed before a package is trusted"),
+              : qt("no client release is available: the release database lists no client package"),
           8000);
       return false;
     }
     return act("client.install",
                "{\"url\":" + nebula::json_quote(package->string_or("url")) +
                    ",\"sha256\":" + nebula::json_quote(package->string_or("sha256")) +
-                   ",\"size\":" + std::to_string(package->integer_or("size", 0)) +
-                   ",\"version\":" + nebula::json_quote(latest) + "}");
+                   ",\"size\":" + std::to_string(package->integer_or("size", 0)) + "}");
   }
 
   // Repair rewrites the launcher files that do not match the signed release the
@@ -1750,7 +1748,7 @@ class LauncherWindow final : public QMainWindow {
       return;
     }
     if (QMessageBox::question(this, "Repair the installation",
-                              "Write the launcher files that do not match the signed release "
+                              "Write the launcher files that do not match the published release "
                               "again?\n\nThe launcher closes while NebulaUpdater.exe repairs "
                               "it, and starts again afterwards. Worlds, mods, screenshots "
                               "and the game folder are not touched.") != QMessageBox::Yes) {
@@ -2587,7 +2585,7 @@ class LauncherWindow final : public QMainWindow {
     auto* profile_texts = new QVBoxLayout();
     profile_texts->setSpacing(2);
     profile_name_ = text_label("1.8.9-SteinLoader", "big");
-    profile_sub_ = text_label("Minecraft 1.8.9 · Stein Loader 0.1.58", "hint");
+    profile_sub_ = text_label("Minecraft 1.8.9 · Stein Loader 0.1.60", "hint");
     profile_texts->addWidget(profile_name_);
     profile_texts->addWidget(profile_sub_);
     profile_state_ = text_label("Not prepared", "hint");
@@ -2954,7 +2952,7 @@ class LauncherWindow final : public QMainWindow {
     auto* layout = new QVBoxLayout(content);
     layout->setSpacing(14);
     layout->addWidget(page_header("NEBULA", "News & updates",
-                                 "Check either component for a signed release and read its notes."));
+                                 "Check either component against the published release and read its notes."));
 
     auto* check_launcher = button("Check launcher updates");
     QObject::connect(check_launcher, &QPushButton::clicked, this,
@@ -3031,7 +3029,7 @@ class LauncherWindow final : public QMainWindow {
     details_layout->addWidget(text_label("INSTALLED COMPONENTS", "eyebrow"));
     about_launcher_ = text_label("Launcher 1.0.0", "value");
     about_client_ = text_label("Client not installed", "hint");
-    about_game_ = text_label("Minecraft 1.8.9 · Stein Loader 0.1.58", "hint");
+    about_game_ = text_label("Minecraft 1.8.9 · Stein Loader 0.1.60", "hint");
     details_layout->addWidget(about_launcher_);
     details_layout->addWidget(about_client_);
     details_layout->addWidget(about_game_);

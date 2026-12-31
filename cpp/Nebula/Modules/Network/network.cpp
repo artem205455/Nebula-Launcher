@@ -1066,23 +1066,44 @@ class Network final : public nebula::Module {
     {
       std::error_code filesystem_error;
       const auto existing = std::filesystem::file_size(nebula::fs_path(partial), filesystem_error);
-      if (!filesystem_error) already = existing;
+      if (!filesystem_error && existing > 0 &&
+          (size <= 0 || existing < static_cast<uint64_t>(size))) {
+        already = existing;
+      } else if (!filesystem_error) {
+        std::filesystem::remove(nebula::fs_path(partial), filesystem_error);
+      }
     }
-    std::vector<std::wstring> headers;
-    if (already > 0) headers.push_back(L"Range: bytes=" + std::to_wstring(already) + L"-");
-    std::ofstream sink(nebula::fs_path(partial),
-                       std::ios::binary | (already > 0 ? std::ios::app : std::ios::trunc));
-    if (!sink) {
-      error = "the download cannot be written";
-      return NEBULA_E_IO;
-    }
+    // One request into the partial file. `skip` is deliberately not passed to
+    // the HTTP layer: a host that ignores Range answers 200 with the whole file
+    // and the limit would then count the bytes the file already held.
+    auto attempt = [&](uint64_t resume_from, HttpResult& result) -> bool {
+      std::vector<std::wstring> headers;
+      if (resume_from > 0) headers.push_back(L"Range: bytes=" + std::to_wstring(resume_from) + L"-");
+      std::ofstream sink(nebula::fs_path(partial),
+                         std::ios::binary | (resume_from > 0 ? std::ios::app : std::ios::trunc));
+      if (!sink) {
+        error = "the download cannot be written";
+        return false;
+      }
+      const bool ok = http_request("GET", url, headers, "", static_cast<uint64_t>(size > 0 ? size : (2ll << 30)),
+                                   0, &sink, result, error);
+      sink.flush();
+      sink.close();
+      return ok;
+    };
     HttpResult result;
-    if (!http_request("GET", url, headers, "", static_cast<uint64_t>(size > 0 ? size : (2ll << 30)),
-                      already, &sink, result, error)) {
-      return NEBULA_E_NETWORK;
+    bool requested = attempt(already, result);
+    if (requested && already > 0 && result.status == 200) {
+      // The host sent the whole file instead of the rest of it, so what the
+      // partial file held is not a prefix of this answer: start it again.
+      std::error_code ignored;
+      std::filesystem::remove(nebula::fs_path(partial), ignored);
+      error.clear();
+      already = 0;
+      result = HttpResult{};
+      requested = attempt(0, result);
     }
-    sink.flush();
-    sink.close();
+    if (!requested) return NEBULA_E_NETWORK;
     if (result.status != 200 && result.status != 206) {
       error = "the host answered " + std::to_string(result.status);
       return NEBULA_E_NETWORK;
@@ -1091,6 +1112,7 @@ class Network final : public nebula::Module {
       std::error_code filesystem_error;
       const auto written = std::filesystem::file_size(nebula::fs_path(partial), filesystem_error);
       if (filesystem_error || written != static_cast<uint64_t>(size)) {
+        if (!filesystem_error) std::filesystem::remove(nebula::fs_path(partial), filesystem_error);
         error = "the download is not the size the manifest states";
         return NEBULA_E_INTEGRITY;
       }

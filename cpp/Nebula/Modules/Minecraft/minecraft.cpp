@@ -75,19 +75,19 @@ const char kVersionManifestURL[] =
 const char kLibrariesBase[] = "https://libraries.minecraft.net/";
 const char kResourcesBase[] = "https://resources.download.minecraft.net/";
 // Stein: the official installer and the Java 25 runtime its release publishes,
-// pinned by the SHA-256 that release states (0.1.58, Bridge 0.1.38, Loader 0.2.4).
-const char kSteinInstallerVersion[] = "0.1.58";
-const char kSteinBridgeVersion[] = "0.1.38";
-const char kSteinLoaderVersion[] = "0.2.4";
+// pinned by the SHA-256 that release states (0.1.60, Bridge 0.1.40, Loader 0.2.6).
+const char kSteinInstallerVersion[] = "0.1.60";
+const char kSteinBridgeVersion[] = "0.1.40";
+const char kSteinLoaderVersion[] = "0.2.6";
 const char kSteinInstallerSha256[] =
-    "54ba73346f4490a6a7891ba1969759bbb5213e5afd78b46ce56f46626e7ca408";
+    "f522e6c55351f557f3785611c6e5f36fa15b31cb0d6fb5edbd3c492de3f6e902";
 const char kSteinRuntimeSha256[] =
     "c12c762a7f96ee35300f1b48187cc73ce4197e5c4ffa7b6c9d84f8dfed095f74";
 const char kSteinInstallerURL[] =
-    "https://github.com/stein-project/installer/releases/download/v0.1.58/"
+    "https://github.com/stein-project/installer/releases/download/v0.1.60/"
     "SteinLoader-Installer.jar";
 const char kSteinRuntimeURL[] =
-    "https://github.com/stein-project/installer/releases/download/v0.1.58/"
+    "https://github.com/stein-project/installer/releases/download/v0.1.60/"
     "runtime-windows.zip";
 const char kGameVersion[] = "1.8.9";
 const char kSteinProfile[] = "1.8.9-SteinLoader";
@@ -1993,10 +1993,9 @@ class Minecraft final : public nebula::Module {
       return bridge("Nebula.Network", "download", request + "}", answer, error);
     };
     int32_t status = download(url);
-    if (status == NEBULA_E_NETWORK &&
-        url == "https://installer.nebula.xyz.ci:39079/client/stable/NebulaClient.steinmod") {
+    if (status != NEBULA_OK) {
       // The rolling GitHub release carries the same package. Check it against
-      // the original signed manifest, including when the release is changing.
+      // the same digest, including when the release is changing.
       const std::string mirror =
           "https://github.com/artem205455/Nebula-Client/releases/download/"
           "client-stable/NebulaClient.steinmod";
@@ -2375,8 +2374,8 @@ class Minecraft final : public nebula::Module {
 
   int32_t selftest(std::string& out, std::string& error) {
     std::string path;
-    const bool maven = maven_relative_path("dev.xavier.stein:steinloader:0.2.4", path, error) &&
-                       path == "dev/xavier/stein/steinloader/0.2.4/steinloader-0.2.4.jar";
+    const bool maven = maven_relative_path("dev.xavier.stein:steinloader:0.2.6", path, error) &&
+                       path == "dev/xavier/stein/steinloader/0.2.6/steinloader-0.2.6.jar";
     std::string classifier;
     const bool natives =
         maven_relative_path("dev.xavier.stein.lwjgl:lwjgl-natives-windows:3.4.3", classifier,
@@ -2419,7 +2418,7 @@ class Minecraft final : public nebula::Module {
     const auto published = nebula::parse_json(
         "{\"id\":\"1.8.9-SteinLoader\","
         "\"mainClass\":\"dev.xavier.stein.bridge.launch.Main\","
-        "\"libraries\":[{\"name\":\"dev.xavier.stein:steinloader:0.2.4\"}]}", nullptr);
+        "\"libraries\":[{\"name\":\"dev.xavier.stein:steinloader:0.2.6\"}]}", nullptr);
     const auto legacy = nebula::parse_json(
         "{\"id\":\"1.8.9-forge\","
         "\"mainClass\":\"net.minecraft.launchwrapper.Launch\","
@@ -2466,7 +2465,7 @@ class Minecraft final : public nebula::Module {
     const std::string mods = nebula::path_join(scratch, "mods");
     const std::string old_steinmod = nebula::path_join(mods, "NebulaClient.steinmod");
     const std::string old_jar = nebula::path_join(mods, "NebulaClient-1.0.0.jar");
-    const std::string old_bridge = nebula::path_join(mods, "SteinBridge-0.1.38.jar");
+    const std::string old_bridge = nebula::path_join(mods, "SteinBridge-0.1.40.jar");
     const std::string player_mod = nebula::path_join(mods, "othermod-1.0.jar");
     const bool fixture = write_fixture(old_steinmod, "legacy") &&
                          write_fixture(old_jar, "legacy") &&
@@ -2536,8 +2535,8 @@ class Minecraft final : public nebula::Module {
         kClientBootDir);
     const std::string stein_loader =
         nebula::path_join(nebula::path_join(nebula::path_join(scratch, "libraries"),
-                                            "dev/xavier/stein/steinloader/0.2.4"),
-                          "steinloader-0.2.4.jar");
+                                            "dev/xavier/stein/steinloader/0.2.6"),
+                          "steinloader-0.2.6.jar");
     const std::string game_jar =
         nebula::path_join(nebula::path_join(nebula::path_join(scratch, "versions"), kSteinProfile),
                           std::string(kSteinProfile) + ".jar");

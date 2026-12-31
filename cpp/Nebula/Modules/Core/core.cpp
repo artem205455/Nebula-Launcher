@@ -86,21 +86,17 @@ const char kMicrosoftClientID[] = "ff21113e-815a-4837-bd33-5b32978c4e19";
 // Account, the Dashboard and every cosmetics read answer. The distribution host
 // keeps the releases, so no cosmetics call goes there.
 const char kSkinsBaseURL[] = "https://nebula.xyz.ci/api/skins";
-// The two release manifests, on the same gateway address the Skins API answers
-// on: the client's and the launcher's own. The installer's release documents
-// publish them under these names, so a build that names no address still reads
-// what the product publishes rather than nothing.
-const char kClientManifestURL[] =
-    "https://installer.nebula.xyz.ci:39079/client/stable/client-manifest.json";
-const char kLauncherManifestURL[] =
-    "https://installer.nebula.xyz.ci:39079/launcher/stable/launcher-manifest.json";
 // The release database the product publishes from: the Nebula Web server keeps
 // releases/ in its database and lists every file there with its size and its
-// SHA-256, so the digest a Play verifies the package against is the one the
-// database holds.
+// SHA-256, so the digest a download verifies against is the one the database
+// holds. The installer reads the same list (Nebula-Installer's releaseindex),
+// so the launcher's own update, the client's and a first install all name one
+// release.
 const char kReleaseIndexURL[] = "https://nebula.moonblue.space/releases";
 // The client package that database publishes.
 const char kClientReleaseFile[] = "NebulaClient.steinmod";
+// The launcher package that database publishes.
+const char kLauncherReleaseFile[] = "NebulaLauncher.zip";
 // The public half of `launcher-release-1`, the key the installer's own keyring
 // carries. A public key is not a secret, and shipping it is what lets the
 // launcher verify its own update without a setting a player would have to find.
@@ -110,13 +106,9 @@ const char kLauncherReleaseKey[] = "QRLwl4JbczGKMglqb0FinCIuM6VvGzaxt+k0jiac1zI=
 // that names no key still verifies a client release, and a build that names
 // another key in its settings still trusts that one instead.
 const char kClientReleaseKey[] = "QRLwl4JbczGKMglqb0FinCIuM6VvGzaxt+k0jiac1zI=";
-// The manifest schema the installer writes and understands (`manifest.SupportedSchema`),
-// so a release of a newer format is refused here as well rather than verified
-// against a document whose fields may mean something else now.
-constexpr int kReleaseSchema = 2;
 // The Stein profile this launcher prepares, and the release that installs it.
 const char kSteinProfile[] = "1.8.9-SteinLoader";
-const char kSteinVersion[] = "0.1.58";
+const char kSteinVersion[] = "0.1.60";
 
 // A JVM argument that names the class path or the jar would start something
 // other than the game.
@@ -2492,6 +2484,36 @@ class Core final : public nebula::Module {
     host().emit("core:state", state_json());
   }
 
+  // The release a component is installed from, as the release database names
+  // it: the package's address, its size and the SHA-256 the database holds. The
+  // database carries no version number of its own, so the first twelve hex
+  // digits of that digest name the release, exactly as the installer names a
+  // launcher it installed (Nebula-Installer's releaseVersion).
+  static std::string release_label(const std::string& digest) {
+    const std::string hex = nebula::lower(nebula::trim(digest));
+    return hex.size() >= 12 ? hex.substr(0, 12) : std::string();
+  }
+
+  // The launcher package that is on disk: the installer's installation record
+  // names the digest it wrote, and an update the launcher applied itself is
+  // remembered in the settings.
+  std::string installed_launcher_digest() const {
+    std::string answer;
+    std::string record_error;
+    if (module_call("Nebula.Storage", "record.load", "{\"name\":\"install\"}", answer,
+                    record_error) == NEBULA_OK) {
+      const auto envelope = nebula::parse_json(answer, nullptr);
+      if (envelope && envelope->is_object() && envelope->bool_or("present", false)) {
+        const auto record = nebula::parse_json(envelope->string_or("data"), nullptr);
+        if (record && record->is_object()) {
+          const std::string digest = nebula::lower(nebula::trim(record->string_or("sha256")));
+          if (nebula::is_hex_digest(digest)) return digest;
+        }
+      }
+    }
+    return std::string();
+  }
+
   int32_t update_check_now(const JsonValue& args, std::string& out, std::string& error) {
     if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
     const std::string component =
@@ -2500,142 +2522,62 @@ class Core final : public nebula::Module {
       error = "a release is the launcher's or the client's, not " + component;
       return NEBULA_E_ARGUMENT;
     }
-    std::string url = nebula::trim(args.string_or("url"));
-    std::string key = nebula::trim(args.string_or("publicKey"));
-    std::string current = nebula::trim(args.string_or("current"));
+    const bool launcher = component == "launcher";
+    std::string index_url = nebula::trim(args.string_or("url"));
+    std::string current = nebula::lower(nebula::trim(args.string_or("current")));
     {
       std::lock_guard<std::mutex> lock(state_mutex_);
-      if (url.empty()) url = nebula::trim(settings_.string_or(component + "ReleaseUrl"));
-      if (key.empty()) key = nebula::trim(settings_.string_or(component + "Key"));
+      if (index_url.empty()) index_url = nebula::trim(settings_.string_or(component + "ReleaseUrl"));
       if (current.empty()) {
-        current = component == "launcher"
-                      ? std::string("1.0.0")
-                      : nebula::trim(client_.string_or("version"));
+        current = nebula::lower(nebula::trim(launcher
+                                                 ? settings_.string_or("launcherSha256")
+                                                 : client_.string_or("sha256")));
       }
     }
-    if (url.empty()) {
-      url = component == "launcher" ? kLauncherManifestURL : kClientManifestURL;
+    if (index_url.empty()) index_url = kReleaseIndexURL;
+    if (current.empty() && launcher) {
+      current = nebula::lower(nebula::trim(settings_.string_or("launcherSha256")));
+      if (current.empty()) current = installed_launcher_digest();
     }
-    if (key.empty()) key = component == "launcher" ? kLauncherReleaseKey : kClientReleaseKey;
     JsonValue info = object_value();
     set_field(info, "component", text_value(component));
-    set_field(info, "current", text_value(current));
+    set_field(info, "current", text_value(release_label(current)));
     set_field(info, "latest", text_value(""));
     set_field(info, "channel", text_value("stable"));
     set_field(info, "notes", text_value(""));
     set_field(info, "releasedAt", text_value(""));
     set_field(info, "size", integer_value(0));
     set_field(info, "available", bool_value(false));
-    if (key.empty() || url.empty()) {
-      set_field(info, "configured", bool_value(false));
-      set_field(info, "message",
-                text_value("this build has no " + component +
-                           " release address and key, so a release cannot be verified"));
-      set_update(component, info);
-      out = nebula::json_write(info);
-      return NEBULA_OK;
-    }
     set_field(info, "configured", bool_value(true));
-    std::string body;
-    if (http_get(url, 1 << 20, body, error) != NEBULA_OK) {
-      set_field(info, "message", text_value(error));
+    std::string url;
+    std::string digest;
+    std::string updated;
+    int64_t size = 0;
+    std::string release_error;
+    const std::string file = launcher ? kLauncherReleaseFile : kClientReleaseFile;
+    if (!release_file_from_url(index_url, file, url, digest, size, &updated, release_error)) {
+      const std::string message = release_error.empty() ? "the release database could not be read"
+                                                        : release_error;
+      set_field(info, "message", text_value(message));
       set_update(component, info);
+      error = message;
       return NEBULA_E_NETWORK;
     }
-    const auto document = nebula::parse_json(body, nullptr);
-    if (!document || !document->is_object()) {
-      set_field(info, "message", text_value("the release manifest is not a JSON object"));
-      set_update(component, info);
-      return NEBULA_E_INTEGRITY;
-    }
-    const std::string manifest_component =
-        nebula::lower(nebula::trim(document->string_or("component")));
-    const std::string manifest_channel =
-        nebula::lower(nebula::trim(document->string_or("channel")));
-    const std::string manifest_key_id =
-        nebula::trim(document->string_or("key_id",
-                                         component == "launcher" ? "launcher-release-1"
-                                                                 : "client-release-1"));
-    const std::string expected_key_id =
-        component == "launcher" ? "launcher-release-1" : "client-release-1";
-    if (manifest_component != component || manifest_channel != "stable" ||
-        manifest_key_id != expected_key_id) {
-      const std::string message =
-          "the release manifest is not the stable " + component +
-          " release signed under " + expected_key_id;
-      set_field(info, "message", text_value(message));
-      set_update(component, info);
-      error = message;
-      return NEBULA_E_INTEGRITY;
-    }
-    const int schema = static_cast<int>(document->integer_or("schema", 0));
-    if (schema != kReleaseSchema) {
-      const std::string message = "the release manifest has schema " + std::to_string(schema) +
-                                  "; this launcher understands " + std::to_string(kReleaseSchema);
-      set_field(info, "message", text_value(message));
-      set_update(component, info);
-      error = message;
-      return NEBULA_E_ARGUMENT;
-    }
-    const std::string signature = nebula::trim(document->string_or("signature"));
-    if (signature.empty()) {
-      set_field(info, "message", text_value("the release manifest carries no signature"));
-      set_update(component, info);
-      return NEBULA_E_INTEGRITY;
-    }
-    std::string verified;
-    std::string verify_error;
-    const std::string request = "{\"signature\":" + nebula::json_quote(release_hex(signature)) +
-                                ",\"publicKey\":" + nebula::json_quote(release_hex(key)) +
-                                ",\"message\":" + nebula::json_quote(release_payload(*document)) +
-                                "}";
-    if (module_call("Nebula.Security", "verify", request, verified, verify_error) != NEBULA_OK) {
-      set_field(info, "message", text_value("the release manifest's signature does not verify"));
-      set_update(component, info);
-      error = "the release manifest's signature does not verify";
-      return NEBULA_E_INTEGRITY;
-    }
-    const auto answer = nebula::parse_json(verified, nullptr);
-    if (!answer || !answer->is_object() || !answer->bool_or("configured", false)) {
-      set_field(info, "configured", bool_value(false));
-      set_field(info, "message",
-                text_value("that key is not a configured release key, so nothing is believed"));
-      set_update(component, info);
-      out = nebula::json_write(info);
-      return NEBULA_OK;
-    }
-    const std::string version = nebula::trim(document->string_or("version"));
-    const JsonValue* package = document->get("package");
-    set_field(info, "latest", text_value(version));
-    set_field(info, "channel", text_value(document->string_or("channel", "stable")));
-    set_field(info, "notes", text_value(document->string_or("notes")));
-    std::string released = document->string_or("released_at");
-    if (released.empty()) released = document->string_or("releasedAt");
-    set_field(info, "releasedAt", text_value(released));
-    if (package != nullptr && package->is_object()) {
-      const bool is_client = component == "client";
-      const std::string expected_format = is_client ? "jar" : "zip";
-      const std::string format = nebula::lower(nebula::trim(
-          package->string_or("format", is_client ? "" : "zip")));
-      if (format != expected_format || package->bool_or("encrypted", false)) {
-        const std::string message = is_client
-                                        ? "the signed client package must be an unencrypted Stein mod (JAR)"
-                                        : "the signed launcher package must be an unencrypted ZIP archive";
-        set_field(info, "message", text_value(message));
-        set_update(component, info);
-        error = message;
-        return NEBULA_E_INTEGRITY;
-      }
-      set_field(info, "size", integer_value(package->integer_or("size", 0)));
-      set_field(info, "package", *package);
-    }
-    const bool available = nebula::is_newer(version, current);
+    const std::string latest = release_label(digest);
+    const bool known = nebula::is_hex_digest(current);
+    const bool available = !known || current != digest;
+    set_field(info, "latest", text_value(latest));
+    set_field(info, "releasedAt", text_value(updated));
+    set_field(info, "size", integer_value(size));
     set_field(info, "available", bool_value(available));
+    JsonValue package = object_value();
+    set_field(package, "url", text_value(url));
+    set_field(package, "size", integer_value(size));
+    set_field(package, "sha256", text_value(digest));
+    set_field(package, "format", text_value(launcher ? "zip" : "jar"));
+    set_field(info, "package", std::move(package));
     set_field(info, "message",
-              text_value(current.empty() ? "no version is installed yet; " + version +
-                                               " will be installed"
-                                         : (available ? "version " + version + " is available"
-                                                      : "up to date")));
+              text_value(available ? "version " + latest + " is available" : "up to date"));
     set_update(component, info);
     out = nebula::json_write(info);
     return NEBULA_OK;
@@ -2664,13 +2606,16 @@ class Core final : public nebula::Module {
     return NEBULA_OK;
   }
 
-  // One file the release database publishes: its address, its size and the
-  // SHA-256 the database holds. The list carries everything a download needs,
-  // so no second document and no key stand between the database and the file.
-  bool release_file_from_database(const std::string& name, std::string& url, std::string& digest,
-                                  int64_t& size, std::string& error) {
+  // One file a release database publishes: its address, its size, the SHA-256
+  // the database holds and when it was stored. The list carries everything a
+  // download needs, so no second document and no key stand between the database
+  // and the file. `index_url` is the list's own address; the installer reads the
+  // same document, so the launcher and the installer believe one source.
+  bool release_file_from_url(const std::string& index_url, const std::string& name,
+                             std::string& url, std::string& digest, int64_t& size,
+                             std::string* updated, std::string& error) {
     std::string body;
-    if (http_get(kReleaseIndexURL, 1 << 20, body, error) != NEBULA_OK) return false;
+    if (http_get(index_url, 1 << 20, body, error) != NEBULA_OK) return false;
     const auto document = nebula::parse_json(body, nullptr);
     const JsonValue* files = document && document->is_object() ? document->get("files") : nullptr;
     if (files == nullptr || !files->is_array()) {
@@ -2680,9 +2625,10 @@ class Core final : public nebula::Module {
     for (const JsonValue& item : files->array) {
       if (!item.is_object() || nebula::trim(item.string_or("name")) != name) continue;
       url = nebula::trim(item.string_or("url"));
-      if (url.empty()) url = std::string(kReleaseIndexURL) + "/" + name;
+      if (url.empty()) url = nebula::trim(index_url) + "/" + name;
       digest = nebula::lower(nebula::trim(item.string_or("sha256")));
       size = item.integer_or("size", 0);
+      if (updated != nullptr) *updated = nebula::trim(item.string_or("updatedAt"));
       if (!nebula::starts_with(url, "https://")) {
         error = "the release database names " + name + " at an address that is not https";
         return false;
@@ -2790,8 +2736,14 @@ class Core final : public nebula::Module {
     }
     end_job(true, "the launcher package is downloaded");
     const int32_t started = start_updater(
-        "--package \"" + package + "\" --version \"" + version + "\"", error);
+        "--package \"" + package + "\" --version \"" + version + "\" --sha256 " + digest, error);
     if (started != NEBULA_OK) return started;
+    // The digest is what names the release the launcher runs after the updater
+    // replaced its files, so the next check compares against this one.
+    JsonValue patch = object_value();
+    set_field(patch, "launcherSha256", text_value(digest));
+    std::string settings_error;
+    save_settings(patch, settings_error);
     out = "{\"started\":true,\"version\":" + nebula::json_quote(version) + "}";
     host().emit("core:quit", "{\"restart\":true}");
     return NEBULA_OK;
@@ -3296,8 +3248,8 @@ class Core final : public nebula::Module {
       std::string package_digest;
       int64_t package_size = 0;
       std::string release_error;
-      if (!release_file_from_database(kClientReleaseFile, package_url, package_digest,
-                                      package_size, release_error)) {
+      if (!release_file_from_url(kReleaseIndexURL, kClientReleaseFile, package_url,
+                                 package_digest, package_size, nullptr, release_error)) {
         if (healthy) return {};
         failure = release_error.empty() ? "the client release database could not be read"
                                         : release_error;
@@ -3612,6 +3564,11 @@ class Core final : public nebula::Module {
     note(release_hex(kLauncherReleaseKey).size() == 64 &&
              release_hex(kClientReleaseKey).size() == 64,
          "release-keys");
+    // A release is named by the first twelve hex digits of its package digest,
+    // which is how the installer labels a launcher it put in place.
+    note(release_label("52E5CD13FFEC2B64D46022384816BC5AA881C5E605055A8B9515848E455D09BB") ==
+             "52e5cd13ffec",
+         "release-label");
     // A setting that survives a restart must survive normalization too: the
 
     // mode, start-anyway and the remembered accounts are part of that contract.

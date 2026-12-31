@@ -336,9 +336,9 @@ bool Engine::load_settings(std::string& failure) {
   settings_["version.launcher"] = "1.0.0";
   settings_["channel"] = "stable";
   settings_["minecraft.version"] = "1.8.9";
-  settings_["stein.installer.version"] = "0.1.58";
-  settings_["stein.bridge.version"] = "0.1.38";
-  settings_["stein.loader.version"] = "0.2.4";
+  settings_["stein.installer.version"] = "0.1.60";
+  settings_["stein.bridge.version"] = "0.1.40";
+  settings_["stein.loader.version"] = "0.2.6";
   settings_["version.dir"] = "1.8.9-SteinLoader";
   settings_["launcher.entrypoint"] = "Nebula.exe";
   settings_["client.metadataDir"] = ".nebula";
@@ -362,10 +362,10 @@ bool Engine::load_settings(std::string& failure) {
   settings_["url.mojangLibraries"] = "https://libraries.minecraft.net/";
   settings_["url.mojangResources"] = "https://resources.download.minecraft.net/";
   settings_["url.steinInstaller"] =
-      "https://github.com/stein-project/installer/releases/download/v0.1.58/"
+      "https://github.com/stein-project/installer/releases/download/v0.1.60/"
       "SteinLoader-Installer.jar";
   settings_["url.steinRuntime"] =
-      "https://github.com/stein-project/installer/releases/download/v0.1.58/"
+      "https://github.com/stein-project/installer/releases/download/v0.1.60/"
       "runtime-windows.zip";
   settings_["devMode"] = "0";
 
