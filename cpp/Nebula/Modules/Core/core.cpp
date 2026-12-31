@@ -2835,7 +2835,7 @@ class Core final : public nebula::Module {
       return NEBULA_E_STATE;
     }
     std::string url = nebula::trim(args.string_or("url"));
-    const std::string digest = nebula::lower(nebula::trim(args.string_or("sha256")));
+    std::string digest = nebula::lower(nebula::trim(args.string_or("sha256")));
     std::string version = nebula::trim(args.string_or("version"));
     if (version.empty() && nebula::is_hex_digest(digest)) version = digest.substr(0, 12);
     JsonValue size;
