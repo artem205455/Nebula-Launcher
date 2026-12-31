@@ -2591,6 +2591,9 @@ class Core final : public nebula::Module {
     }
     const bool launcher = component == "launcher";
     std::string index_url = nebula::trim(args.string_or("url"));
+    // A release check uses the digest database as the source of truth. The
+    // installer marker is authoritative for a fresh install; the setting is
+    // written before handoff so an updater restart cannot lose the comparison.
     std::string current = nebula::lower(nebula::trim(args.string_or("current")));
     {
       std::lock_guard<std::mutex> lock(state_mutex_);
@@ -2771,7 +2774,8 @@ class Core final : public nebula::Module {
     if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
     const std::string url = nebula::trim(args.string_or("url"));
     const std::string digest = nebula::lower(nebula::trim(args.string_or("sha256")));
-    const std::string version = nebula::trim(args.string_or("version"));
+    std::string version = nebula::trim(args.string_or("version"));
+    if (version.empty() && nebula::is_hex_digest(digest)) version = digest.substr(0, 12);
     if (url.empty() || version.empty() || !nebula::is_hex_digest(digest)) {
       error = "update.apply needs the package's address, its SHA-256 and its version";
       return NEBULA_E_ARGUMENT;
@@ -2831,8 +2835,9 @@ class Core final : public nebula::Module {
       return NEBULA_E_STATE;
     }
     std::string url = nebula::trim(args.string_or("url"));
-    std::string digest = nebula::lower(nebula::trim(args.string_or("sha256")));
+    const std::string digest = nebula::lower(nebula::trim(args.string_or("sha256")));
     std::string version = nebula::trim(args.string_or("version"));
+    if (version.empty() && nebula::is_hex_digest(digest)) version = digest.substr(0, 12);
     JsonValue size;
     const JsonValue* given_size = args.get("size");
     if (given_size != nullptr && given_size->is_number()) size = *given_size;

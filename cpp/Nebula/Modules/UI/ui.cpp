@@ -1165,8 +1165,9 @@ class LauncherWindow final : public QMainWindow {
     hero_client_->setText(client_version.isEmpty() ? QString() : "v" + client_version);
     hero_client_->setVisible(!client_version.isEmpty());
     qApp->setProperty("homeMotion", flag(state_, "animations", true));
-    const bool ready = prepared && client_healthy && java_found && client_installed;
-    QString status = QStringLiteral("Play will prepare this profile");
+    const bool ready = prepared && client_healthy && java_found && client_installed && signed_in;
+    QString status = QStringLiteral("Sign in with Microsoft or use an offline nickname");
+    if (signed_in) status = QStringLiteral("Play will prepare this profile");
     if (running_game) status = QStringLiteral("Minecraft is running");
     else if (working) status = QStringLiteral("Preparing Minecraft…");
     else if (failed) status = QStringLiteral("Last launch failed");
@@ -1206,7 +1207,7 @@ class LauncherWindow final : public QMainWindow {
     // Cancel stops a preparation between two files; it cannot stop the game,
     // which is the player's own process. Presenting it as Stop was a lie.
     cancel_->setVisible(working);
-    play_->setEnabled(!running && !busy);
+    play_->setEnabled(signed_in && !running && !busy);
     play_->setText(running_game
                        ? QStringLiteral("Minecraft is running")
                        : (working ? QStringLiteral("Preparing…") : QStringLiteral("Play")));

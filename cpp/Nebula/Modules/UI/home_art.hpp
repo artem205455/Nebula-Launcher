@@ -4,23 +4,59 @@
 namespace {
 QPixmap local_cover() {
     const QString base = qEnvironmentVariable("LOCALAPPDATA");
-    if (base.isEmpty()) return {};
-    const QString preferred = base + "/Nebula/Launcher.png";
-    const QString file = QFileInfo::exists(preferred) ? preferred : base + "/Nebula/Backdrop.png";
-    if (!QFileInfo::exists(file) || QFileInfo(file).size() > 16777216) return {};
-    QFile input(file);
-    if (!input.open(QIODevice::ReadOnly)) return {};
-    const QByteArray data = input.read(16777216);
-    if (data.size() < 33 || data.mid(12, 4) != "IHDR") return {};
-    const auto dimension = [&data](int i) {
-        unsigned value = 0;
-        for (int n = 0; n < 4; ++n) value = value * 256u + static_cast<unsigned char>(data.at(i+n));
-        return value;
-    };
-    if (dimension(16) > 4096 || dimension(20) > 2160) return {};
-    QPixmap image;
-    image.loadFromData(data, "PNG");
-    return image;
+    if (!base.isEmpty()) {
+        const QString preferred = base + "/Nebula/Launcher.png";
+        const QString file = QFileInfo::exists(preferred) ? preferred : base + "/Nebula/Backdrop.png";
+        if (QFileInfo::exists(file) && QFileInfo(file).size() <= 16777216) {
+            QFile input(file);
+            if (input.open(QIODevice::ReadOnly)) {
+                const QByteArray data = input.read(16777216);
+                if (data.size() >= 33 && data.mid(12, 4) == "IHDR") {
+                    const auto dimension = [&data](int i) {
+                        unsigned value = 0;
+                        for (int n = 0; n < 4; ++n) {
+                            value = value * 256u + static_cast<unsigned char>(data.at(i+n));
+                        }
+                        return value;
+                    };
+                    if (dimension(16) <= 4096 && dimension(20) <= 2160) {
+                        QPixmap image;
+                        if (image.loadFromData(data, "PNG")) return image;
+                    }
+                }
+            }
+        }
+    }
+
+    // The capture is optional. A release must still have the same useful home
+    // surface on a clean PC, so draw a deterministic Nebula scene as a fallback
+    // instead of leaving the whole background flat and empty.
+    QPixmap fallback(1600, 900);
+    fallback.fill(QColor("#081226"));
+    QPainter painter(&fallback);
+    painter.setRenderHint(QPainter::Antialiasing);
+    QLinearGradient sky(0, 0, 1600, 900);
+    sky.setColorAt(0, QColor("#172a50"));
+    sky.setColorAt(.48, QColor("#101b39"));
+    sky.setColorAt(1, QColor("#090c1b"));
+    painter.fillRect(fallback.rect(), sky);
+    QRadialGradient nebula(QPointF(1200, 240), 560);
+    nebula.setColorAt(0, QColor(95, 70, 220, 120));
+    nebula.setColorAt(1, Qt::transparent);
+    painter.fillRect(fallback.rect(), nebula);
+    for (int i = 0; i < 90; ++i) {
+        const int x = (i * 97 + 31) % fallback.width();
+        const int y = (i * 53 + 19) % 510;
+        const int radius = 1 + (i % 3);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(210, 226, 255, 90 + (i % 5) * 25));
+        painter.drawEllipse(QPointF(x, y), radius, radius);
+    }
+    painter.setPen(QPen(QColor(130, 166, 255, 55), 2));
+    painter.drawEllipse(QRectF(980, 110, 330, 330));
+    painter.drawEllipse(QRectF(1030, 160, 230, 230));
+    painter.end();
+    return fallback;
 }
 
 class HomeSurface final : public QWidget {
