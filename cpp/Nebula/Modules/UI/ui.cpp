@@ -1,3 +1,4 @@
+#include <array>
 // Nebula.UI: the launcher's window, on Qt 6 Widgets.
 //
 // The window is the design in cpp/design — a graphite surface with blue and
@@ -68,7 +69,7 @@
 #include <QtGui/QWindow>
 #include <QtWidgets/QSizeGrip>
 #include <QtGui/QPixmap>
-#include <QtGui/QLinearGradient>
+#include <QtGui/qbrush.h>
 #include <QtGui/QShortcut>
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
@@ -1103,10 +1104,12 @@ class LauncherWindow final : public QMainWindow {
     // account: it is hidden once either identity is signed in, so one window
     // shows one way in at a time.
     if (named_nick_ != nullptr) {
-      named_nick_->setVisible(!signed_in);
-      named_password_->setVisible(!signed_in);
-      named_button_->setVisible(!signed_in);
-      named_error_->setVisible(!signed_in);
+      const bool show_named = !signed_in || add_named_->isChecked();
+      add_named_->setVisible(signed_in);
+      named_nick_->setVisible(show_named);
+      named_password_->setVisible(show_named);
+      named_button_->setVisible(show_named);
+      named_error_->setVisible(show_named);
     }
     // The form follows Core's own state: a request that is in flight keeps the
     // button disabled, and the sentence a refusal carried is shown under the
@@ -1120,9 +1123,9 @@ class LauncherWindow final : public QMainWindow {
                                     : QStringLiteral("Sign in to Nebula"));
       named_nick_->setEnabled(!waiting);
       named_password_->setEnabled(!waiting);
-      if (!waiting) named_error_->setText(signed_in ? QString() : detail);
+      if (!waiting) named_error_->setText(detail);
     }
-    menu_sign_in_->setVisible(!signed_in);
+    menu_sign_in_->show();
     menu_refresh_->setVisible(signed_in);
     menu_sign_out_->setVisible(signed_in);
     // The product is free: a signed-in account plays, and nothing of it is
@@ -1309,7 +1312,7 @@ class LauncherWindow final : public QMainWindow {
     hero_sign_in_->setText(waiting_sign_in ? QStringLiteral("Cancel sign-in")
                                           : QStringLiteral("Sign in with Microsoft"));
     menu_sign_in_->setText(waiting_sign_in ? QStringLiteral("Cancel sign-in")
-                                          : QStringLiteral("Sign in with Microsoft"));
+                                          : QStringLiteral("Add Microsoft account"));
 
     // --- the last launch --------------------------------------------------
     if (flag(last, "present", false)) {
@@ -1589,7 +1592,7 @@ class LauncherWindow final : public QMainWindow {
         if (!entry.is_object()) continue;
         const QString uuid = field(entry, "uuid");
         if (uuid.isEmpty()) continue;
-        account_names << uuid + "\n" + field(entry, "name");
+        account_names << uuid + "\n" + field(entry, "name") + (flag(entry, "active", false) ? "\nactive" : "");
       }
     }
     if (account_names != account_signature_) {
@@ -2354,6 +2357,16 @@ class LauncherWindow final : public QMainWindow {
     named_button_ = button("Sign in to Nebula");
     named_error_ = text_label("", "libraryHint", true);
     named_error_->setTextFormat(Qt::PlainText);
+    add_named_ = button("Add Nebula account");
+    add_named_->setCheckable(true);
+    add_named_->hide();
+    side->addWidget(add_named_);
+    QObject::connect(add_named_, &QPushButton::toggled, this, [this](bool open) {
+      for (QWidget* field : std::array<QWidget*, 4>{named_nick_, named_password_, named_button_, named_error_}) {
+        field->setVisible(open);
+      }
+      if (open) named_nick_->setFocus();
+    });
     side->addWidget(named_nick_);
     side->addWidget(named_password_);
     side->addWidget(named_button_);
@@ -3448,6 +3461,7 @@ class LauncherWindow final : public QMainWindow {
   QPushButton* manage_account_ = nullptr;
   QLineEdit* named_nick_ = nullptr;
   QLineEdit* named_password_ = nullptr;
+  QPushButton* add_named_ = nullptr;
   QPushButton* named_button_ = nullptr;
   QLabel* named_error_ = nullptr;
   QPushButton* play_ = nullptr;
