@@ -68,7 +68,7 @@
 #include <QtGui/QWindow>
 #include <QtWidgets/QSizeGrip>
 #include <QtGui/QPixmap>
-#include <QtGui/QLinearGradient>
+#include <QtGui/qbrush.h>
 #include <QtGui/QShortcut>
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
@@ -1304,7 +1304,7 @@ class LauncherWindow final : public QMainWindow {
     hero_sign_in_->setText(waiting_sign_in ? QStringLiteral("Cancel sign-in")
                                           : QStringLiteral("Sign in with Microsoft"));
     menu_sign_in_->setText(waiting_sign_in ? QStringLiteral("Cancel sign-in")
-                                          : QStringLiteral("Sign in with Microsoft"));
+                                          : QStringLiteral("Add Microsoft account"));
 
     // --- the last launch --------------------------------------------------
     if (flag(last, "present", false)) {
@@ -1584,7 +1584,7 @@ class LauncherWindow final : public QMainWindow {
         if (!entry.is_object()) continue;
         const QString uuid = field(entry, "uuid");
         if (uuid.isEmpty()) continue;
-        account_names << uuid + "\n" + field(entry, "name");
+        account_names << uuid + "\n" + field(entry, "name") + (flag(entry, "active", false) ? "\nactive" : "");
       }
     }
     if (account_names != account_signature_) {
