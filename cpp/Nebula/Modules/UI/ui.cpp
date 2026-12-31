@@ -1,4 +1,3 @@
-#include <array>
 // Nebula.UI: the launcher's window, on Qt 6 Widgets.
 //
 // The window is the design in cpp/design — a graphite surface with blue and
@@ -1100,31 +1099,6 @@ class LauncherWindow final : public QMainWindow {
     top_account_->setText(player);
     hero_sign_in_->setVisible(!signed_in);
     manage_account_->setVisible(signed_in);
-    // The Nebula Account form is the way in for a player who has no Microsoft
-    // account: it is hidden once either identity is signed in, so one window
-    // shows one way in at a time.
-    if (named_nick_ != nullptr) {
-      const bool show_named = !signed_in || add_named_->isChecked();
-      add_named_->setVisible(signed_in);
-      named_nick_->setVisible(show_named);
-      named_password_->setVisible(show_named);
-      named_button_->setVisible(show_named);
-      named_error_->setVisible(show_named);
-    }
-    // The form follows Core's own state: a request that is in flight keeps the
-    // button disabled, and the sentence a refusal carried is shown under the
-    // form until the next attempt. Nothing here waits for the request itself.
-    const JsonValue& named_sign_in = node("namedSignIn");
-    if (named_button_ != nullptr) {
-      const bool waiting = field(named_sign_in, "state") == "waiting";
-      const QString detail = field(named_sign_in, "detail");
-      named_button_->setEnabled(!waiting);
-      named_button_->setText(waiting ? QStringLiteral("Signing in…")
-                                    : QStringLiteral("Sign in to Nebula"));
-      named_nick_->setEnabled(!waiting);
-      named_password_->setEnabled(!waiting);
-      if (!waiting) named_error_->setText(detail);
-    }
     menu_sign_in_->show();
     menu_refresh_->setVisible(signed_in);
     menu_sign_out_->setVisible(signed_in);
@@ -1651,32 +1625,6 @@ class LauncherWindow final : public QMainWindow {
   // answer with their own document; applying those as state used to wipe the
   // account, the pages and the progress out of the window. The authoritative
   // state always comes from `state`.
-  // A Nebula Account signs in with its nickname and its password. The command
-  // is Core's, and its refusal is shown under the form: a wrong password is
-  // answered by the service there, and the status bar alone hides it.
-  void sign_in_named() {
-    if (named_button_ == nullptr || named_nick_ == nullptr || named_password_ == nullptr) {
-      return;
-    }
-    const std::string nick = named_nick_->text().trimmed().toStdString();
-    const std::string password = named_password_->text().toStdString();
-    if (nick.empty() || password.empty()) {
-      named_error_->setText(QStringLiteral("The nickname and the password are needed"));
-      return;
-    }
-    named_error_->setText(QString());
-    named_button_->setText(QStringLiteral("Signing in…"));
-    named_button_->setEnabled(false);
-    named_nick_->setEnabled(false);
-    named_password_->setEnabled(false);
-    // The command starts the request on Core's worker and answers at once, so
-    // the window keeps drawing while the service answers: the state Core
-    // publishes says when the attempt ended and what it refused.
-    act("account.login", "{\"nick\":" + nebula::json_quote(nick) +
-                             ",\"password\":" + nebula::json_quote(password) + "}");
-    named_password_->clear();
-  }
-
   bool act(std::string_view command, const std::string& args) {
     std::string answer;
     const int32_t status = run(command, args, answer);
@@ -1685,11 +1633,6 @@ class LauncherWindow final : public QMainWindow {
       const auto document = nebula::parse_json(answer, nullptr);
       if (document && document->is_object()) message = document->string_or("error", answer);
       if (message.empty()) message = "the launcher refused the command";
-      if (command == "account.login" && named_error_ != nullptr) {
-        named_error_->setText(qt(message));
-        named_button_->setEnabled(true);
-        named_button_->setText(QStringLiteral("Sign in with a Nebula Account"));
-      }
       statusBar()->showMessage(qt(message), 8000);
       poll();
       return false;
@@ -2349,30 +2292,6 @@ class LauncherWindow final : public QMainWindow {
     QObject::connect(hero_sign_in_, &QPushButton::clicked, this, [this] {
       act(field(node("signIn"), "state") == "waiting" ? "account.cancel" : "account.signin", "{}");
     });
-    named_nick_ = new QLineEdit();
-    named_nick_->setPlaceholderText("Nebula nickname");
-    named_password_ = new QLineEdit();
-    named_password_->setEchoMode(QLineEdit::Password);
-    named_password_->setPlaceholderText("Password");
-    named_button_ = button("Sign in to Nebula");
-    named_error_ = text_label("", "libraryHint", true);
-    named_error_->setTextFormat(Qt::PlainText);
-    add_named_ = button("Add Nebula account");
-    add_named_->setCheckable(true);
-    add_named_->hide();
-    side->addWidget(add_named_);
-    QObject::connect(add_named_, &QPushButton::toggled, this, [this](bool open) {
-      for (QWidget* field : std::array<QWidget*, 4>{named_nick_, named_password_, named_button_, named_error_}) {
-        field->setVisible(open);
-      }
-      if (open) named_nick_->setFocus();
-    });
-    side->addWidget(named_nick_);
-    side->addWidget(named_password_);
-    side->addWidget(named_button_);
-    side->addWidget(named_error_);
-    QObject::connect(named_button_, &QPushButton::clicked, this, [this] { sign_in_named(); });
-    QObject::connect(named_password_, &QLineEdit::returnPressed, this, [this] { sign_in_named(); });
     side->addSpacing(20);
     side->addWidget(text_label("Saved servers", "libraryHead"));
     server_filter_ = new QLineEdit();
@@ -3459,11 +3378,6 @@ class LauncherWindow final : public QMainWindow {
   QLabel* hero_account_detail_ = nullptr;
   QPushButton* hero_sign_in_ = nullptr;
   QPushButton* manage_account_ = nullptr;
-  QLineEdit* named_nick_ = nullptr;
-  QLineEdit* named_password_ = nullptr;
-  QPushButton* add_named_ = nullptr;
-  QPushButton* named_button_ = nullptr;
-  QLabel* named_error_ = nullptr;
   QPushButton* play_ = nullptr;
   QLabel* play_hint_ = nullptr;
 
