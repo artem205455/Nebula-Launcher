@@ -1291,11 +1291,16 @@ class Core final : public nebula::Module {
       std::lock_guard<std::mutex> lock(state_mutex_);
       nebula_uuid = nebula::trim(skins_pair_.string_or("uuid"));
     }
-    // A session in the vault carries its own type, so the mod draws that
-    // account's own cosmetics: the catalog's for a Nebula Account, Mojang's for
-    // a Microsoft one, whose two official addresses this profile recorded.
+    // An offline account has no Nebula Skins link to name an identity, so its
+    // own offline UUID is the one its cosmetics document carries.
     const std::string type = nebula::lower(nebula::trim(session.string_or("accountType")));
     const bool microsoft = !nebula::equal_fold(type, "nebula");
+    if (!microsoft && nebula_uuid.empty()) {
+      nebula_uuid = nebula::lower(nebula::trim(session.string_or("nebulaUuid")));
+    }
+    // A session in the vault carries its own type, so the mod draws that
+    // account's own cosmetics: the catalog's for an offline account, Mojang's
+    // for a Microsoft one, whose two official addresses this profile recorded.
     write_client_document(nebula_uuid, microsoft ? "microsoft" : "nebula",
                            nebula::trim(session.string_or("uuid")),
                            nebula::trim(session.string_or("name")),
@@ -1306,145 +1311,72 @@ class Core final : public nebula::Module {
     return NEBULA_OK;
   }
 
-  // A Nebula Account signs in with its nickname and its password: the answer is
-  // the account and its tokens, and the game it starts is Minecraft's own
-  // offline mode. Its session is kept in the vault like a Microsoft one, so both
-  // are restored after a restart the same way, and the two never mix: a Nebula
-  // Account has no Minecraft token, no official skin and no entitlement.
-  static JsonValue named_session_document(const JsonValue& user, const JsonValue& tokens,
-                                          const std::string& nick) {
+  // An offline account signs in with its nickname alone: no password, no
+  // request, no service. The session is kept in the vault like a Microsoft one,
+  // so it is restored after a restart the same way, and it never mixes with
+  // either real account: it has no Minecraft token, no official skin and no
+  // entitlement, and the game it starts is Minecraft's own offline mode, with
+  // the offline UUID of that nickname.
+  static JsonValue offline_session_document(const std::string& nick) {
     JsonValue document = object_value();
-    const std::string identity = nebula::lower(nebula::trim(user.string_or("uuid")));
-    set_field(document, "uuid", text_value(nebula::offline_uuid(nick)));
+    const std::string uuid = nebula::offline_uuid(nick);
+    set_field(document, "uuid", text_value(uuid));
     set_field(document, "name", text_value(nick));
-    set_field(document, "nebulaUuid", text_value(identity));
+    set_field(document, "nebulaUuid", text_value(uuid));
     set_field(document, "accountType", text_value("nebula"));
     set_field(document, "skin", text_value(""));
     set_field(document, "cape", text_value(""));
-    set_field(document, "access", text_value(tokens.string_or("access")));
-    set_field(document, "refresh", text_value(tokens.string_or("refresh")));
-    set_field(document, "expiresAt", text_value(iso_after(tokens.integer_or("expiresIn", 0))));
+    set_field(document, "access", text_value(""));
+    set_field(document, "refresh", text_value(""));
+    set_field(document, "expiresAt", text_value(""));
+    set_field(document, "entitled", bool_value(true));
     set_field(document, "signedInAt", text_value(iso_now()));
     return document;
   }
 
-  // The form's command: its two values are taken here, the request runs on the
-  // worker, and the window is not blocked while it is in flight. One sign-in at
-  // a time, and the password lives in memory only until the request is made.
+  // The form's command: the nickname is the whole account. Nothing is asked
+  // over the network, so the answer is ready at once and the window never waits
+  // for a service: the session is written to the vault, remembered and the
+  // launcher is signed in.
   int32_t account_signin_named(const JsonValue& args, std::string& out, std::string& error) {
     if (int32_t status = ensure_loaded(error); status != NEBULA_OK) return status;
     const std::string nick = nebula::trim(args.string_or("nick"));
-    const std::string password = args.string_or("password");
-    if (nick.empty() || password.empty()) {
-      error = "account.login needs the nickname and the password";
+    if (nick.empty() || nick.size() > 16) {
+      error = "account.login needs a Minecraft name of 1 to 16 characters";
       return NEBULA_E_ARGUMENT;
     }
-    bool busy = false;
-    {
-      std::lock_guard<std::mutex> lock(state_mutex_);
-      busy = named_task_ != nullptr;
-      if (!busy) {
-        named_nick_ = nick;
-        named_password_ = password;
-        named_state_ = "waiting";
-        named_detail_.clear();
-        named_task_ = host().post("core:account.login", &Core::account_login_task, this);
-        if (named_task_ == nullptr) {
-          named_nick_.clear();
-          named_password_.clear();
-          named_state_ = "idle";
-          busy = true;
-        }
-      }
-    }
-    if (busy) {
-      error = "a Nebula Account sign-in is already running";
+    const JsonValue session = offline_session_document(nick);
+    const std::string uuid = nebula::trim(session.string_or("uuid"));
+    if (uuid.empty()) {
+      error = "the offline UUID of that nickname is not one this build writes";
       return NEBULA_E_STATE;
     }
-    out = state_json();
-    return NEBULA_OK;
-  }
-
-  static void NEBULA_CALL account_login_task(void* user) {
-    if (user == nullptr) return;
-    static_cast<Core*>(user)->run_signin_named();
-  }
-
-  // One attempt on the worker. The password is used once and dropped
-  // immediately: it is never kept, never stored in the vault and never written
-  // to the log. A refusal — a wrong nickname, a wrong password, a 429 or a
-  // service that cannot be reached — is the service's own sentence, and the
-  // window shows it under the form.
-  void run_signin_named() {
-    std::string nick;
-    std::string password;
-    {
-      std::lock_guard<std::mutex> lock(state_mutex_);
-      nick = named_nick_;
-      password = named_password_;
-      named_nick_.clear();
-      named_password_.clear();
+    if (!vault_save("account-" + uuid, session)) {
+      error = "the session cannot be stored";
+      return NEBULA_E_IO;
     }
-    std::string failure;
-    do {
-      std::string answer;
-      const std::string request = "{\"baseUrl\":" + nebula::json_quote(skins_base_url()) +
-                                  ",\"nick\":" + nebula::json_quote(nick) +
-                                  ",\"password\":" + nebula::json_quote(password) + "}";
-      password.clear();
-      if (module_call("Nebula.Skins", "account.login", request, answer, failure) != NEBULA_OK) {
-        break;
-      }
-      const auto document = nebula::parse_json(answer, nullptr);
-      const JsonValue* user = document ? document->get("user") : nullptr;
-      const JsonValue* tokens = document ? document->get("tokens") : nullptr;
-      if (user == nullptr || !user->is_object() || tokens == nullptr || !tokens->is_object()) {
-        failure = "the Nebula Account answer is not one this build reads";
-        break;
-      }
-      const JsonValue session = named_session_document(*user, *tokens, nick);
-      const std::string uuid = nebula::trim(session.string_or("uuid"));
-      if (uuid.empty()) {
-        failure = "the offline UUID of that nickname is not one this build writes";
-        break;
-      }
-      if (!vault_save("account-" + uuid, session)) {
-        failure = "the session cannot be stored";
-        break;
-      }
-      JsonValue patch = object_value();
-      set_field(patch, "accountUUID", text_value(uuid));
-      std::string settings_error;
-      {
-        std::lock_guard<std::mutex> lock(state_mutex_);
-        remember_account_locked(session);
-        set_field(patch, "accounts", accounts_);
-      }
-      save_settings(patch, settings_error);
-      {
-        std::lock_guard<std::mutex> lock(state_mutex_);
-        account_ = session;
-      }
-      // The file the mod reads: a Nebula Account draws the catalog's
-      // cosmetics, so its type, its Nebula UUID, its nickname and the offline
-      // Minecraft UUID of that nickname are written, and no official address is.
-      write_client_document(nebula::lower(nebula::trim(user->string_or("uuid"))), "nebula",
-                             uuid, nick, "", "");
-    } while (false);
+    JsonValue patch = object_value();
+    set_field(patch, "accountUUID", text_value(uuid));
+    std::string settings_error;
     {
       std::lock_guard<std::mutex> lock(state_mutex_);
-      named_task_ = nullptr;
+      remember_account_locked(session);
+      set_field(patch, "accounts", accounts_);
+    }
+    save_settings(patch, settings_error);
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      account_ = session;
       named_state_ = "idle";
-      named_detail_ = failure;
+      named_detail_.clear();
     }
-    std::string ignored;
-    refresh_locked(ignored);
-    host().emit("core:state", state_json());
-    if (!failure.empty()) {
-      host().error("sign-in: " + failure);
-      host().emit("core:error",
-                  "{\"code\":\"account\",\"message\":" + nebula::json_quote(failure) + "}");
-    }
+    // The file the mod reads: an offline account draws the catalog's cosmetics,
+    // so its type, its nickname and its offline Minecraft UUID are written, and
+    // no official address is.
+    write_client_document(uuid, "nebula", uuid, nick, "", "");
+    out = state_json();
+    host().emit("core:state", out);
+    return NEBULA_OK;
   }
 
   int32_t account_refresh(std::string& out, std::string& error) {
@@ -1458,12 +1390,12 @@ class Core final : public nebula::Module {
       error = "no account is signed in";
       return NEBULA_E_STATE;
     }
-    // A Nebula Account's token is the Skins service's, and the Microsoft
-    // chain knows nothing of it: the window renews it by connecting again, and
-    // this command says so instead of asking Auth for a token it never issued.
+    // An offline account and a Nebula Account have no Microsoft session to
+    // renew: the Microsoft chain knows nothing of them, and this command says
+    // so instead of asking Auth for a token it never issued.
     if (nebula::equal_fold(nebula::lower(nebula::trim(session.string_or("accountType"))),
                            "nebula")) {
-      error = "a Nebula Account's session is renewed by Nebula Skins";
+      error = "an offline account's session needs no renewal";
       return NEBULA_E_STATE;
     }
     void* task = host().post("core:refresh", &Core::refresh_task, this);
@@ -3701,21 +3633,15 @@ class Core final : public nebula::Module {
          "jvm");
     note(plan_json().find("\"shares\":[20,22,6,46,6]") != std::string::npos, "plan-json");
 
-    // A Nebula Account's session: the offline UUID of its nickname, its type,
-    // its Nebula UUID and its tokens, and none of the Microsoft fields. The
-    // offline UUID is the game's own rule, so a launch passes it as --uuid.
-    JsonValue named_user = object_value();
-    set_field(named_user, "uuid", text_value("7c9e6679-7425-40de-944b-e07fc1f90ae7"));
-    JsonValue named_tokens = object_value();
-    set_field(named_tokens, "access", text_value("nb_at_marker"));
-    set_field(named_tokens, "refresh", text_value("nb_rt_marker"));
-    set_field(named_tokens, "expiresIn", integer_value(3600));
-    const JsonValue named = named_session_document(named_user, named_tokens, "Notch");
+    // An offline account signs in with its nickname alone: its session is the
+    // offline UUID of that nickname, its type, and no token and no Microsoft
+    // field. The offline UUID is the game's own rule, so a launch passes it as
+    // --uuid.
+    const JsonValue named = offline_session_document("Notch");
     note(named.string_or("accountType") == "nebula" &&
              named.string_or("uuid") == nebula::offline_uuid("Notch") &&
-             named.string_or("nebulaUuid") == "7c9e6679-7425-40de-944b-e07fc1f90ae7" &&
-             named.string_or("name") == "Notch" && !named.string_or("access").empty() &&
-             !named.string_or("refresh").empty() && named.string_or("skin").empty() &&
+             named.string_or("name") == "Notch" && named.string_or("access").empty() &&
+             named.string_or("refresh").empty() && named.string_or("skin").empty() &&
              named.string_or("cape").empty(),
          "named-session");
 
@@ -3760,11 +3686,9 @@ class Core final : public nebula::Module {
   std::string sign_in_state_ = "idle";
   std::string sign_in_detail_;
   void* sign_in_task_ = nullptr;
-  // The Nebula Account sign-in in flight: the two values are held only until
-  // the worker takes them, and they are cleared the moment it does.
-  void* named_task_ = nullptr;
-  std::string named_nick_;
-  std::string named_password_;
+  // The offline account form's own state, as the window reads it: the sentence
+  // the last attempt was refused with, if any. It is a document of its own, so
+  // the Microsoft button never shows an offline account's state.
   std::string named_state_ = "idle";
   std::string named_detail_;
   std::atomic<bool> sign_in_cancel_{false};

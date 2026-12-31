@@ -1070,7 +1070,7 @@ class LauncherWindow final : public QMainWindow {
     if (!skin_uuid.isEmpty() && skin_url.isEmpty() && !avatar_profile_requested_) {
       fetch_official_avatar(skin_uuid);
     }
-    hero_face_->setToolTip(nebula_account ? "Nebula nickname avatar"
+    hero_face_->setToolTip(nebula_account ? "Offline account avatar"
                                         : (skin_url.isEmpty() ? "No official skin on this session"
                                                               : "Official Minecraft skin"));
     if (avatar_identity_changed || !signed_in || hero_face_->pixmap().isNull()) {
@@ -1099,35 +1099,30 @@ class LauncherWindow final : public QMainWindow {
     top_account_->setText(player);
     hero_sign_in_->setVisible(!signed_in);
     manage_account_->setVisible(signed_in);
-    // The Nebula Account form is the way in for a player who has no Microsoft
-    // account: it is hidden once either identity is signed in, so one window
-    // shows one way in at a time.
+    // The offline account form: a nickname alone, no password, and it is hidden
+    // once either identity is signed in, so one window shows one way in at a
+    // time.
     if (named_nick_ != nullptr) {
       named_nick_->setVisible(!signed_in);
-      named_password_->setVisible(!signed_in);
       named_button_->setVisible(!signed_in);
       named_error_->setVisible(!signed_in);
     }
-    // The form follows Core's own state: a request that is in flight keeps the
-    // button disabled, and the sentence a refusal carried is shown under the
-    // form until the next attempt. Nothing here waits for the request itself.
+    // The form follows Core's own state: a refusal is shown under the form
+    // until the next attempt, and the nickname stays editable.
     const JsonValue& named_sign_in = node("namedSignIn");
     if (named_button_ != nullptr) {
-      const bool waiting = field(named_sign_in, "state") == "waiting";
       const QString detail = field(named_sign_in, "detail");
-      named_button_->setEnabled(!waiting);
-      named_button_->setText(waiting ? QStringLiteral("Signing in…")
-                                    : QStringLiteral("Sign in to Nebula"));
-      named_nick_->setEnabled(!waiting);
-      named_password_->setEnabled(!waiting);
-      if (!waiting) named_error_->setText(signed_in ? QString() : detail);
+      named_button_->setEnabled(true);
+      named_button_->setText(QStringLiteral("Sign in"));
+      named_nick_->setEnabled(true);
+      named_error_->setText(signed_in ? QString() : detail);
     }
     menu_sign_in_->setVisible(!signed_in);
     menu_refresh_->setVisible(signed_in);
     menu_sign_out_->setVisible(signed_in);
     // The product is free: a signed-in account plays, and nothing of it is
     // checked before the button works.
-    const QString account_detail = signed_in ? (nebula_account ? QStringLiteral("Nebula Account") : QStringLiteral("Minecraft Java Edition"))
+    const QString account_detail = signed_in ? (nebula_account ? QStringLiteral("Offline account") : QStringLiteral("Minecraft Java Edition"))
                                              : field(sign_in, "detail");
     hero_account_detail_->setText(account_detail);
     hero_status_copy_->setText(signed_in ? field(account, "name") + " · Minecraft 1.8.9"
@@ -1648,30 +1643,17 @@ class LauncherWindow final : public QMainWindow {
   // answer with their own document; applying those as state used to wipe the
   // account, the pages and the progress out of the window. The authoritative
   // state always comes from `state`.
-  // A Nebula Account signs in with its nickname and its password. The command
-  // is Core's, and its refusal is shown under the form: a wrong password is
-  // answered by the service there, and the status bar alone hides it.
+  // An offline account: the nickname is the whole account, with no password
+  // and no service behind it. Core's refusal is shown under the form.
   void sign_in_named() {
-    if (named_button_ == nullptr || named_nick_ == nullptr || named_password_ == nullptr) {
-      return;
-    }
+    if (named_button_ == nullptr || named_nick_ == nullptr) return;
     const std::string nick = named_nick_->text().trimmed().toStdString();
-    const std::string password = named_password_->text().toStdString();
-    if (nick.empty() || password.empty()) {
-      named_error_->setText(QStringLiteral("The nickname and the password are needed"));
+    if (nick.empty()) {
+      named_error_->setText(QStringLiteral("Enter a nickname"));
       return;
     }
     named_error_->setText(QString());
-    named_button_->setText(QStringLiteral("Signing in…"));
-    named_button_->setEnabled(false);
-    named_nick_->setEnabled(false);
-    named_password_->setEnabled(false);
-    // The command starts the request on Core's worker and answers at once, so
-    // the window keeps drawing while the service answers: the state Core
-    // publishes says when the attempt ended and what it refused.
-    act("account.login", "{\"nick\":" + nebula::json_quote(nick) +
-                             ",\"password\":" + nebula::json_quote(password) + "}");
-    named_password_->clear();
+    act("account.login", "{\"nick\":" + nebula::json_quote(nick) + "}");
   }
 
   bool act(std::string_view command, const std::string& args) {
@@ -1685,7 +1667,7 @@ class LauncherWindow final : public QMainWindow {
       if (command == "account.login" && named_error_ != nullptr) {
         named_error_->setText(qt(message));
         named_button_->setEnabled(true);
-        named_button_->setText(QStringLiteral("Sign in with a Nebula Account"));
+        named_button_->setText(QStringLiteral("Sign in"));
       }
       statusBar()->showMessage(qt(message), 8000);
       poll();
@@ -2347,19 +2329,16 @@ class LauncherWindow final : public QMainWindow {
       act(field(node("signIn"), "state") == "waiting" ? "account.cancel" : "account.signin", "{}");
     });
     named_nick_ = new QLineEdit();
-    named_nick_->setPlaceholderText("Nebula nickname");
-    named_password_ = new QLineEdit();
-    named_password_->setEchoMode(QLineEdit::Password);
-    named_password_->setPlaceholderText("Password");
-    named_button_ = button("Sign in to Nebula");
+    named_nick_->setPlaceholderText("Nickname");
+    named_nick_->setMaxLength(16);
+    named_button_ = button("Sign in");
     named_error_ = text_label("", "libraryHint", true);
     named_error_->setTextFormat(Qt::PlainText);
     side->addWidget(named_nick_);
-    side->addWidget(named_password_);
     side->addWidget(named_button_);
     side->addWidget(named_error_);
     QObject::connect(named_button_, &QPushButton::clicked, this, [this] { sign_in_named(); });
-    QObject::connect(named_password_, &QLineEdit::returnPressed, this, [this] { sign_in_named(); });
+    QObject::connect(named_nick_, &QLineEdit::returnPressed, this, [this] { sign_in_named(); });
     side->addSpacing(20);
     side->addWidget(text_label("Saved servers", "libraryHead"));
     server_filter_ = new QLineEdit();
@@ -3447,7 +3426,6 @@ class LauncherWindow final : public QMainWindow {
   QPushButton* hero_sign_in_ = nullptr;
   QPushButton* manage_account_ = nullptr;
   QLineEdit* named_nick_ = nullptr;
-  QLineEdit* named_password_ = nullptr;
   QPushButton* named_button_ = nullptr;
   QLabel* named_error_ = nullptr;
   QPushButton* play_ = nullptr;
