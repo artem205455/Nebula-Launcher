@@ -282,7 +282,7 @@
         agreement: "Соглашение",
         agreementText:
           "Установщик ставит лаунчер, лаунчер ставит клиент, клиент работает внутри игры. Каждый из трёх репозиториев владеет своими файлами и не трогает чужие.",
-        license: "Apache License 2.0",
+        license: "Nebula Source-Available License",
       },
       account: {
         none: "Не выполнен вход",
@@ -598,7 +598,7 @@
         agreement: "Agreement",
         agreementText:
           "The installer puts the launcher on disk, the launcher installs the client, the client runs inside the game. Each of the three repositories owns its files and touches nobody else's.",
-        license: "Apache License 2.0",
+        license: "Nebula Source-Available License",
       },
       account: {
         none: "Not signed in",

@@ -1,6 +1,7 @@
 # Third-party components
 
-Nebula Launcher itself is licensed under the Apache License 2.0 (see `LICENSE`).
+Nebula Launcher itself is under the Nebula Source-Available License (see
+`LICENSE`): proprietary, source-available, view-and-review only.
 The components below are used by the build or shipped beside the launcher, and
 remain under their own licences.
 

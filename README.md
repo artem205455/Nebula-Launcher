@@ -161,4 +161,6 @@ launcher keeps its settings, its accounts and its installed client.
 
 ## License
 
-Apache License 2.0 — see [LICENSE](LICENSE).
+Proprietary, source-available — the code may be viewed and reviewed only; it
+may not be copied, forked, modified or used in any project. See
+[LICENSE](LICENSE).
