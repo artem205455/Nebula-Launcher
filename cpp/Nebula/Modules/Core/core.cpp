@@ -2578,7 +2578,14 @@ class Core final : public nebula::Module {
         }
       }
     }
-    return std::string();
+    const std::string configured = nebula::lower(nebula::trim(settings_.string_or("launcherSha256")));
+    if (nebula::is_hex_digest(configured)) return configured;
+
+    // The manifest records per-module hashes, not the original ZIP hash, so it
+    // cannot be used to manufacture a current release package digest here.
+    // With no install marker or stored package digest the state is unknown: the
+    // caller should show a release as available and only act on the database hash.
+    return {};
   }
 
   int32_t update_check_now(const JsonValue& args, std::string& out, std::string& error) {
@@ -2595,6 +2602,7 @@ class Core final : public nebula::Module {
     // installer marker is authoritative for a fresh install; the setting is
     // written before handoff so an updater restart cannot lose the comparison.
     std::string current = nebula::lower(nebula::trim(args.string_or("current")));
+    if (current.empty() && launcher) current = installed_launcher_digest();
     {
       std::lock_guard<std::mutex> lock(state_mutex_);
       if (index_url.empty()) index_url = nebula::trim(settings_.string_or(component + "ReleaseUrl"));
@@ -2605,10 +2613,6 @@ class Core final : public nebula::Module {
       }
     }
     if (index_url.empty()) index_url = kReleaseIndexURL;
-    if (current.empty() && launcher) {
-      current = nebula::lower(nebula::trim(settings_.string_or("launcherSha256")));
-      if (current.empty()) current = installed_launcher_digest();
-    }
     JsonValue info = object_value();
     set_field(info, "component", text_value(component));
     set_field(info, "current", text_value(release_label(current)));

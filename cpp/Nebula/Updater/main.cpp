@@ -45,6 +45,25 @@
 #include <system_error>
 #include <vector>
 
+#ifdef NEBULA_UPDATER_WITH_QT
+#include <QtCore/QCoreApplication>
+#include <QtCore/QTimer>
+#include <QtGui/QColor>
+#include <QtGui/QGuiApplication>
+#include <QtGui/QLinearGradient>
+#include <QtGui/QPainter>
+#include <QtGui/QPainterPath>
+#include <QtGui/QPen>
+#include <QtGui/QPixmap>
+#include <QtGui/QScreen>
+#include <QtWidgets/QApplication>
+#include <QtWidgets/QLabel>
+#include <QtWidgets/QMessageBox>
+#include <QtWidgets/QProgressBar>
+#include <QtWidgets/QVBoxLayout>
+#include <QtWidgets/QWidget>
+#endif
+
 #ifdef _WIN32
 #  include <windows.h>
 #  include <shellapi.h>
@@ -409,9 +428,116 @@ bool wait_for(unsigned long pid, int seconds) {
 }
 
 int fail(const std::string& message) {
+#ifdef NEBULA_UPDATER_WITH_QT
+  if (QApplication::instance() != nullptr) {
+    QMessageBox::critical(nullptr, QStringLiteral("Nebula updater"), QString::fromStdString(message));
+  } else {
+    std::fprintf(stderr, "nebula-updater: %s\n", message.c_str());
+  }
+#else
   std::fprintf(stderr, "nebula-updater: %s\n", message.c_str());
+#endif
   return 2;
 }
+
+#ifdef NEBULA_UPDATER_WITH_QT
+class UpdaterWindow final : public QWidget {
+ public:
+  UpdaterWindow() {
+    setFixedSize(390, 190);
+    setWindowTitle(QStringLiteral("Nebula updater"));
+    setWindowFlags(Qt::Dialog | Qt::CustomizeWindowHint | Qt::WindowTitleHint);
+    setAttribute(Qt::WA_TranslucentBackground);
+    setStyleSheet(QStringLiteral(
+        "QWidget{background:#102026;border:1px solid #244047;border-radius:7px;}"
+        "QLabel{background:transparent;border:none;color:#EDF2F8;font:600 14px 'Segoe UI';}"
+        "QProgressBar{border:0;background:#19182A;border-radius:3px;}"
+        "QProgressBar::chunk{background:#A26CFF;border-radius:3px;}"));
+
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(26, 22, 26, 20);
+    layout->setSpacing(12);
+    auto* logo = new QLabel();
+    logo->setAlignment(Qt::AlignCenter);
+    logo->setFixedHeight(58);
+    QPixmap mark(48, 48);
+    mark.fill(Qt::transparent);
+    QPainter markPainter;
+    markPainter.begin(&mark);
+    markPainter.setRenderHint(QPainter::Antialiasing);
+    const QRectF markBox(2.0, 2.0, 44.0, 44.0);
+    QPainterPath sparkle;
+    sparkle.moveTo(markBox.center().x(), markBox.top());
+    sparkle.cubicTo(markBox.left() + 28.0, markBox.top() + 3.0, markBox.left() + 31.0, markBox.center().y() - 13.0, markBox.right() - 3.0, markBox.center().y() - 9.0);
+    sparkle.cubicTo(markBox.right(), markBox.center().y() - 5.0, markBox.right(), markBox.center().y() + 5.0, markBox.right() - 3.0, markBox.center().y() + 9.0);
+    sparkle.cubicTo(markBox.left() + 31.0, markBox.center().y() + 13.0, markBox.left() + 28.0, markBox.bottom() - 3.0, markBox.center().x(), markBox.bottom());
+    sparkle.cubicTo(markBox.right() - 28.0, markBox.bottom() - 3.0, markBox.right() - 31.0, markBox.center().y() + 13.0, markBox.left() + 3.0, markBox.center().y() + 9.0);
+    sparkle.cubicTo(markBox.left(), markBox.center().y() + 5.0, markBox.left(), markBox.center().y() - 5.0, markBox.left() + 3.0, markBox.center().y() - 9.0);
+    sparkle.cubicTo(markBox.right() - 31.0, markBox.center().y() - 13.0, markBox.right() - 28.0, markBox.top() + 3.0, markBox.center().x(), markBox.top());
+    sparkle.closeSubpath();
+    QLinearGradient markGradient(markBox.topLeft(), markBox.bottomRight());
+    markGradient.setColorAt(0.0, QColor("#D6A8FF"));
+    markGradient.setColorAt(0.48, QColor("#A26CFF"));
+    markGradient.setColorAt(1.0, QColor("#7531ED"));
+    markPainter.fillPath(sparkle, markGradient);
+    QPen outline(QColor("#C29AFF"), 1.2);
+    markPainter.setPen(outline);
+    markPainter.drawPath(sparkle);
+    markPainter.end();
+    logo->setPixmap(mark);
+    layout->addWidget(logo);
+
+    status_ = new QLabel(QStringLiteral("Checking launcher release…"));
+    status_->setAlignment(Qt::AlignCenter);
+    status_->setWordWrap(true);
+    layout->addWidget(status_);
+
+    progress_ = new QProgressBar();
+    progress_->setRange(0, 0);
+    progress_->setTextVisible(false);
+    progress_->setFixedHeight(7);
+    layout->addWidget(progress_);
+    center();
+    show();
+  }
+
+  void message(const QString& text, bool busy) {
+    if (status_ == nullptr || progress_ == nullptr) return;
+    status_->setText(text);
+    progress_->setRange(0, busy ? 0 : 100);
+    progress_->setValue(100);
+    QCoreApplication::processEvents();
+  }
+
+  void finish() {
+    QCoreApplication::processEvents();
+    QTimer::singleShot(900, this, &QWidget::close);
+  }
+
+ private:
+  void center() {
+    const QRect screen = QGuiApplication::primaryScreen()->availableGeometry();
+    move(screen.center() - rect().center());
+  }
+  QLabel* status_ = nullptr;
+  QProgressBar* progress_ = nullptr;
+};
+
+UpdaterWindow* g_window = nullptr;
+void updater_status(std::string_view text, bool busy) {
+  if (g_window != nullptr) g_window->message(QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size())), busy);
+}
+#else
+void updater_status(std::string_view, bool) {}
+#endif
+
+#ifdef NEBULA_UPDATER_WITH_QT
+void updater_finish() {
+  if (g_window != nullptr) g_window->finish();
+}
+#else
+void updater_finish() {}
+#endif
 
 // The launcher the player closed for this process is started again: an update
 // waits for it to exit so the files can be swapped, and a launcher that never
@@ -789,6 +915,7 @@ int restore(const std::string& install, const Record& record) {
 }
 
 int apply(const Options& options) {
+  updater_status("Checking package SHA-256…", true);
   // 1. The package is checked before anything is unpacked.
   if (!options.digest.empty()) {
     const std::string digest = nebula::file_digest(options.package, nebula::DigestKind::Sha256);
@@ -797,6 +924,7 @@ int apply(const Options& options) {
     }
   }
   // 2. The package is unpacked beside the installation, never over it.
+  updater_status("Installing launcher files…", true);
   const std::string staging = nebula::path_join(options.install, kStagingDir);
   std::error_code ignored;
   std::filesystem::remove_all(nebula::fs_path(staging), ignored);
@@ -835,6 +963,8 @@ int apply(const Options& options) {
   // 4. The replacement itself: one file at a time, and every one of them has
   //    a copy on disk before the next one is touched. A failure restores what
   //    was already replaced, so the folder holds one complete launcher again.
+  const size_t replacement_count = staged.size();
+  size_t replaced_count = 0;
   for (const std::string& file : staged) {
     const auto source = nebula::safe_join(staging, file);
     const auto target = nebula::safe_join(options.install, file);
@@ -846,6 +976,8 @@ int apply(const Options& options) {
       restore(options.install, backup_record);
       return fail(error);
     }
+    ++replaced_count;
+    updater_status("Installing launcher files… " + std::to_string((replaced_count * 100) / replacement_count) + "%", true);
   }
   std::printf("nebula-updater: %d file(s) replaced\n", static_cast<int>(staged.size()));
 
@@ -908,6 +1040,7 @@ int repair(const Options& options) {
   list_files(staging, "", staged);
   if (staged.empty()) return fail("the package holds no file");
   int repaired = 0;
+  size_t checked = 0;
   for (const std::string& file : staged) {
     const auto source = nebula::safe_join(staging, file);
     const auto target = nebula::safe_join(options.install, file);
@@ -917,9 +1050,15 @@ int repair(const Options& options) {
         std::filesystem::exists(nebula::fs_path(*target))
             ? nebula::file_digest(*target, nebula::DigestKind::Sha256)
             : std::string();
-    if (!present.empty() && nebula::constant_time_equal(wanted, present)) continue;
+    ++checked;
+    if (!present.empty() && nebula::constant_time_equal(wanted, present)) {
+      updater_status("Checking launcher files… " + std::to_string((checked * 100) / staged.size()) + "%", true);
+      continue;
+    }
     if (!move_file(*source, *target, error)) return fail(error);
     ++repaired;
+    ++checked;
+    updater_status("Repairing launcher files… " + std::to_string((checked * 100) / staged.size()) + "%", true);
   }
   std::printf("nebula-updater: %d file(s) repaired\n", repaired);
   std::filesystem::remove_all(nebula::fs_path(staging), ignored);
@@ -978,27 +1117,51 @@ int rollback(const Options& options) {
 }  // namespace
 
 int main(int argc, char** argv) {
+#ifdef NEBULA_UPDATER_WITH_QT
+  QApplication application(argc, argv);
+  g_window = new UpdaterWindow();
+  g_window->message(QStringLiteral("Reading launcher update package…"), true);
+#endif
   Options options;
   bool selftest_run = false;
   std::string error;
   if (!parse(argc, argv, options, selftest_run, error)) return fail(error);
   if (selftest_run) return selftest();
   if (options.wait_pid != 0) {
+    updater_status("Waiting for Nebula Launcher to close…", true);
     if (!wait_for(options.wait_pid, 600)) {
+      updater_status("Launcher is still running — update cancelled", false);
+      updater_finish();
+#ifdef NEBULA_UPDATER_WITH_QT
+      QTimer::singleShot(900, &application, &QCoreApplication::quit);
+      return application.exec();
+#else
       std::printf("nebula-updater: the launcher was still running; nothing was replaced\n");
       return 4;
+#endif
     }
   }
   int status = 0;
   if (options.uninstall) {
+    updater_status("Removing Nebula Launcher…", true);
     status = uninstall(options);
   } else if (options.rollback) {
+    updater_status("Restoring the previous launcher…", true);
     status = rollback(options);
   } else if (options.repair) {
+    updater_status("Repairing launcher files…", true);
     status = repair(options);
   } else {
     status = apply(options);
   }
   if (!options.uninstall) start_launcher(options.install);
+  updater_status(status == 0 ? "Update complete — starting Nebula…"
+                             : "Update failed — starting the installed launcher…",
+                 false);
+  updater_finish();
+#ifdef NEBULA_UPDATER_WITH_QT
+  return application.exec();
+#else
   return status;
+#endif
 }

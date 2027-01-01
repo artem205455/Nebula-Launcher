@@ -361,6 +361,20 @@ endif()
 # ---------------------------------------------------------------------------
 add_executable(NebulaUpdater Nebula/Updater/main.cpp)
 target_link_libraries(NebulaUpdater PRIVATE nebula_shared)
+if(NEBULA_WITH_QT)
+  target_link_libraries(NebulaUpdater PRIVATE ${NEBULA_QT_LIBS})
+  target_include_directories(NebulaUpdater SYSTEM PRIVATE
+    "${NEBULA_QT_ROOT}/include"
+    "${NEBULA_QT_ROOT}/include/QtCore"
+    "${NEBULA_QT_ROOT}/include/QtGui"
+    "${NEBULA_QT_ROOT}/include/QtWidgets"
+    "${NEBULA_QT_ROOT}/include/QtNetwork"
+    "${NEBULA_QT_ROOT}/mkspecs/win32-g++")
+  target_compile_definitions(NebulaUpdater PRIVATE
+    UNICODE _UNICODE QT_CORE_LIB QT_GUI_LIB QT_WIDGETS_LIB QT_NETWORK_LIB
+    NEBULA_UPDATER_WITH_QT)
+  set_target_properties(NebulaUpdater PROPERTIES WIN32_EXECUTABLE TRUE)
+endif()
 set_target_properties(NebulaUpdater PROPERTIES OUTPUT_NAME "NebulaUpdater")
 if(WIN32)
   if(TARGET nebula_ico)
