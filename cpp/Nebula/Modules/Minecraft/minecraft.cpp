@@ -1067,14 +1067,17 @@ class Minecraft final : public nebula::Module {
   // A Java 25 runtime unpacked from the official runtime zip into folder. The
   // marker is the one the official installer writes too: it tells the installer
   // that this runtime is already the one its release carries.
+  bool runtime_prepared(const std::string& folder) const {
+    std::string mark;
+    return read_text(nebula::path_join(folder, kSteinRuntimeMark), mark) &&
+           nebula::trim(mark) == kSteinRuntimeSha256 &&
+           file_exists(nebula::path_join(nebula::path_join(folder, "bin"), "javaw.exe"));
+  }
+
   int32_t ensure_runtime(const std::string& folder, const std::string& archive,
                          std::string& error) const {
-    std::string mark;
-    if (read_text(nebula::path_join(folder, kSteinRuntimeMark), mark) &&
-        nebula::trim(mark) == kSteinRuntimeSha256 &&
-        file_exists(nebula::path_join(nebula::path_join(folder, "bin"), "javaw.exe"))) {
-      return NEBULA_OK;
-    }
+    if (runtime_prepared(folder)) return NEBULA_OK;
+
     std::error_code filesystem_error;
     std::filesystem::remove_all(nebula::fs_path(folder), filesystem_error);
     if (make_dir(folder, error) != NEBULA_OK) return NEBULA_E_IO;
@@ -1324,6 +1327,43 @@ class Minecraft final : public nebula::Module {
         nebula::path_join(nebula::path_join(game_dir, "versions"), kSteinProfile);
     const std::string json_path =
         nebula::path_join(folder, std::string(kSteinProfile) + ".json");
+    bool installed = false;
+    if (file_exists(json_path) &&
+        file_exists(nebula::path_join(folder,
+                                      std::string(kSteinProfile) + ".jar"))) {
+      std::string manifest_text;
+      if (read_text(nebula::path_join(folder, kSteinInstallManifest), manifest_text)) {
+        const auto manifest = nebula::parse_json(manifest_text, nullptr);
+        installed = manifest && manifest->is_object() &&
+                    nebula::trim(manifest->string_or("version")) == kSteinInstallerVersion;
+      }
+    }
+    // A Java 25 that runs is proved by starting it, not by its folder.
+    auto verify_java = [this](const std::string& runtime, std::string& error) -> int32_t {
+      JsonValue find_args;
+      find_args.kind = JsonValue::Kind::Object;
+      find_args.object.emplace_back("path", string_value(runtime));
+      std::string found;
+      return java_find(find_args, found, error);
+    };
+    const std::string runtime = nebula::path_join(folder, "runtime");
+    const auto read_profile = [&]() {
+      std::string text;
+      if (!read_text(json_path, text)) return false;
+      const auto document = nebula::parse_json(text, nullptr);
+      if (!document || !stein_profile_ok(*document)) return false;
+      profile = *document;
+      return true;
+    };
+    // A healthy installation only needs the game runtime. Bootstrap archives
+    // and the installer are repair inputs, so Play has no reason to read them.
+    if (installed && read_profile()) {
+      std::string ignored;
+      if (runtime_prepared(runtime) && verify_java(runtime, ignored) == NEBULA_OK) return NEBULA_OK;
+    } else {
+      installed = false;
+    }
+
     const std::string cache = host().path("cache");
     if (cache.empty()) {
       error = "the host named no cache folder";
@@ -1341,52 +1381,36 @@ class Minecraft final : public nebula::Module {
       error = "the Stein Java 25 runtime: " + error;
       return NEBULA_E_NETWORK;
     }
-    const std::string bootstrap =
-        nebula::path_join(cache, std::string("stein-bootstrap-") + kSteinInstallerVersion);
-    status = ensure_runtime(bootstrap, runtime_archive, error);
+    status = ensure_runtime(runtime, runtime_archive, error);
     if (status != NEBULA_OK) return status;
-    status = ensure_runtime(nebula::path_join(folder, "runtime"), runtime_archive, error);
-    if (status != NEBULA_OK) return status;
-
-    // A Java 25 that runs is proved by starting it, not by its folder.
-    auto verify_java = [&error](const std::string& runtime) -> int32_t {
-      JsonValue find_args;
-      find_args.kind = JsonValue::Kind::Object;
-      find_args.object.emplace_back("path", string_value(runtime));
-      std::string found;
-      return java_find(find_args, found, error);
-    };
-    if (int32_t first = verify_java(bootstrap); first != NEBULA_OK) {
-      error = "the bootstrap Java 25 runtime: " + error;
-      return first;
-    }
-    if (int32_t first = verify_java(nebula::path_join(folder, "runtime")); first != NEBULA_OK) {
-      error = "the game's Java 25 runtime: " + error;
-      return first;
-    }
-
-    const std::string installer_name =
-        std::string("SteinLoader-Installer-") + kSteinInstallerVersion + ".jar";
-    const std::string installer = nebula::path_join(cache, installer_name);
-    status = fetch_sha256(kSteinInstallerURL, installer, kSteinInstallerSha256, 0, fetched,
-                          error);
+    status = verify_java(runtime, error);
     if (status != NEBULA_OK) {
-      error = "the Stein Loader installer: " + error;
-      return NEBULA_E_NETWORK;
+      error = "the game's Java 25 runtime: " + error;
+      return status;
     }
 
-    bool installed = false;
-    if (file_exists(json_path) &&
-        file_exists(nebula::path_join(folder,
-                                      std::string(kSteinProfile) + ".jar"))) {
-      std::string manifest_text;
-      if (read_text(nebula::path_join(folder, kSteinInstallManifest), manifest_text)) {
-        const auto manifest = nebula::parse_json(manifest_text, nullptr);
-        installed = manifest && manifest->is_object() &&
-                    nebula::trim(manifest->string_or("version")) == kSteinInstallerVersion;
-      }
-    }
     if (!installed) {
+      const std::string bootstrap =
+          nebula::path_join(cache, std::string("stein-bootstrap-") + kSteinInstallerVersion);
+      status = ensure_runtime(bootstrap, runtime_archive, error);
+      if (status != NEBULA_OK) return status;
+      status = verify_java(bootstrap, error);
+      if (status != NEBULA_OK) {
+        error = "the bootstrap Java 25 runtime: " + error;
+        return status;
+      }
+
+      const std::string installer_name =
+          std::string("SteinLoader-Installer-") + kSteinInstallerVersion + ".jar";
+      const std::string installer = nebula::path_join(cache, installer_name);
+      status = fetch_sha256(kSteinInstallerURL, installer, kSteinInstallerSha256, 0, fetched,
+                            error);
+      if (status != NEBULA_OK) {
+        error = "the Stein Loader installer: " + error;
+        return NEBULA_E_NETWORK;
+      }
+
+
 #ifdef _WIN32
       const std::string java =
           nebula::path_join(nebula::path_join(bootstrap, "bin"), "java.exe");
