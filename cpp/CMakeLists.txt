@@ -301,6 +301,13 @@ if(NEBULA_WITH_QT)
       "NEBULA_WITH_QT is on and NEBULA_QT_ROOT (or CROSS_QT) does not name a Qt 6 tree")
   endif()
   add_library(Nebula.UI SHARED Nebula/Modules/UI/ui.cpp)
+  if(WIN32)
+    set(home_cover "${CMAKE_CURRENT_SOURCE_DIR}/Resources/home-cover.png")
+    configure_file(Resources/home-cover.rc.in home-cover.rc @ONLY)
+    set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/home-cover.rc"
+      PROPERTIES OBJECT_DEPENDS "${home_cover}")
+    target_sources(Nebula.UI PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/home-cover.rc")
+  endif()
   # The import libraries are named the way a mingw Qt build names them, which
   # is either `libQt6X.a` or `libQt6X.dll.a`: both are looked for, and a tree
   # that carries neither is a configuration error rather than a link that

@@ -28,6 +28,27 @@ QPixmap local_cover() {
         }
     }
 
+#ifdef _WIN32
+    static const QPixmap bundled = [] {
+        HMODULE module = nullptr;
+        QPixmap image;
+        if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                               GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               reinterpret_cast<LPCWSTR>(&local_cover), &module)) {
+            HRSRC resource = FindResourceW(module, MAKEINTRESOURCEW(101), MAKEINTRESOURCEW(10));
+            if (resource) {
+                HGLOBAL loaded = LoadResource(module, resource);
+                if (loaded) {
+                    image.loadFromData(static_cast<const uchar*>(LockResource(loaded)),
+                                       SizeofResource(module, resource), "PNG");
+                }
+            }
+        }
+        return image;
+    }();
+    if (!bundled.isNull()) return bundled;
+#endif
+
     // The capture is optional. A release must still have the same useful home
     // surface on a clean PC, so draw a deterministic Nebula scene as a fallback
     // instead of leaving the whole background flat and empty.

@@ -46,22 +46,22 @@
 #include <vector>
 
 #ifdef NEBULA_UPDATER_WITH_QT
-#include <QtCore/QCoreApplication>
-#include <QtCore/QTimer>
-#include <QtGui/QColor>
-#include <QtGui/QGuiApplication>
-#include <QtGui/QLinearGradient>
-#include <QtGui/QPainter>
-#include <QtGui/QPainterPath>
-#include <QtGui/QPen>
-#include <QtGui/QPixmap>
-#include <QtGui/QScreen>
-#include <QtWidgets/QApplication>
-#include <QtWidgets/QLabel>
-#include <QtWidgets/QMessageBox>
-#include <QtWidgets/QProgressBar>
-#include <QtWidgets/QVBoxLayout>
-#include <QtWidgets/QWidget>
+#include <QtCore/qcoreapplication.h>
+#include <QtCore/qtimer.h>
+#include <QtGui/qcolor.h>
+#include <QtGui/qguiapplication.h>
+#include <QtGui/qbrush.h>
+#include <QtGui/qpainter.h>
+#include <QtGui/qpainterpath.h>
+#include <QtGui/qpen.h>
+#include <QtGui/qpixmap.h>
+#include <QtGui/qscreen.h>
+#include <QtWidgets/qapplication.h>
+#include <QtWidgets/qlabel.h>
+#include <QtWidgets/qmessagebox.h>
+#include <QtWidgets/qprogressbar.h>
+#include <QtWidgets/qboxlayout.h>
+#include <QtWidgets/qwidget.h>
 #endif
 
 #ifdef _WIN32
